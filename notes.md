@@ -1,5 +1,4 @@
 # 11/08/2024
----
 
 ## Timeline - Big picture
 
@@ -56,4 +55,3 @@ TBD
 
 - Just something I was curious about that I never understood when I used to
   work with OpenGL
-
