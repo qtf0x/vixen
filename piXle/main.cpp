@@ -48,17 +48,27 @@ public:
     vkEnumerateInstanceExtensionProperties(nullptr, &availableExtensionCnt,
                                            availableExtensions.data());
 
+    std::cout << "Available extensions:\n";
+    for (const auto &ext : availableExtensions) {
+      std::cout << '\t' << ext.extensionName << '\n';
+    }
+
     // requested probably smaller than available
+    std::cout << "\nExtensions requested by GLFW:\n";
     for (std::size_t i = 0; i < requestedCnt; ++i) {
+      std::cout << '\t' << requested[i];
+
       bool found = false;
       for (const auto &ext : availableExtensions) {
         if (std::string(ext.extensionName) == std::string(requested[i])) {
+          std::cout << "\t(found)\n";
           found = true;
           break;
         }
       }
 
       if (!found) {
+        std::cout << "\t(not found)\n";
         return false;
       }
     }
