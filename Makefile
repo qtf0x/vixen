@@ -11,7 +11,7 @@ $(TARGET): $(OBJECTS)
 	g++ $(LDFLAGS) -o $@ $^
 
 .cpp.o:
-	g++ $(CFLAGS) -o $@ -c $<
+	g++ $(DEBUG) $(CFLAGS) -o $@ -c $<
 
 test: $(TARGET)
 	./$(TARGET)
