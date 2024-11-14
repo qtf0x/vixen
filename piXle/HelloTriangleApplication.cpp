@@ -1,5 +1,6 @@
 #include "HelloTriangleApplication.hpp"
 
+#include <iomanip>
 #include <iostream> // for cerr
 #include <string>
 #include <vector>
@@ -33,7 +34,10 @@ void HelloTriangleApplication::initWindow(void) {
       glfwCreateWindow(WIDTH, HEIGHT, "Hello, triangle!", nullptr, nullptr);
 }
 
-void HelloTriangleApplication::initVulkan(void) { this->createInstance(); }
+void HelloTriangleApplication::initVulkan(void) {
+  this->createInstance();
+  this->pickPhysicalDevice();
+}
 
 void HelloTriangleApplication::mainLoop(void) {
   // keep the window open, until it shouldn't be
@@ -44,6 +48,7 @@ void HelloTriangleApplication::mainLoop(void) {
 
 void HelloTriangleApplication::cleanup(void) {
   // instance only gets destroyed right before exit
+  // note: physicalDevice implicitly destroyed with instance
   vkDestroyInstance(this->instance, nullptr);
 
   glfwDestroyWindow(this->window); // destroy internal resources
@@ -52,7 +57,7 @@ void HelloTriangleApplication::cleanup(void) {
 
 void HelloTriangleApplication::createInstance(void) {
 #if ENABLE_VALIDATION_LAYERS
-  if (!checkValidationLayerSupport()) {
+  if (!this->checkValidationLayerSupport()) {
     throw std::runtime_error("validation layers requested, but not available!");
   }
 #endif
@@ -74,7 +79,7 @@ void HelloTriangleApplication::createInstance(void) {
       glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
 
   // check if the driver can support the extensions GLFW wants
-  if (!checkExtensionSupport(glfwExtensionCount, glfwExtensions)) {
+  if (!this->checkExtensionSupport(glfwExtensionCount, glfwExtensions)) {
     throw std::runtime_error("GLFW extension requirements not met!");
   }
 
@@ -181,4 +186,84 @@ bool HelloTriangleApplication::checkValidationLayerSupport(void) {
   }
 
   return true;
+}
+
+void HelloTriangleApplication::pickPhysicalDevice(void) {
+  // determine if there are any devices with Vulkan support
+  uint32_t deviceCnt = 0;
+  vkEnumeratePhysicalDevices(this->instance, &deviceCnt, nullptr);
+
+  if (deviceCnt == 0) {
+    throw std::runtime_error("failed to find GPUs with Vulkan support!");
+  }
+
+  // allocate buffer and retrieve devices
+  std::vector<VkPhysicalDevice> devices(deviceCnt);
+  vkEnumeratePhysicalDevices(this->instance, &deviceCnt, devices.data());
+
+  // check if any of the devices meet the requirements we need
+  std::cout << "\nAvailable physical devices:\n";
+  for (const auto &dev : devices) {
+    // just choose the first one we can use
+    if (this->physicalDevice == VK_NULL_HANDLE and
+        this->isDeviceSuitable(dev)) {
+      this->physicalDevice = dev;
+    }
+  }
+
+  // no devices we can use
+  if (this->physicalDevice == VK_NULL_HANDLE) {
+    throw std::runtime_error("failed to find a suitable GPU!");
+  }
+
+  VkPhysicalDeviceProperties devProps;
+  vkGetPhysicalDeviceProperties(this->physicalDevice, &devProps);
+  std::cout << "\nChose physical device " << std::quoted(devProps.deviceName)
+            << '\n';
+}
+
+bool HelloTriangleApplication::isDeviceSuitable(
+    const VkPhysicalDevice &device) {
+  // query for basic properties
+  // (e.g., name, type, supported Vulkan version)
+  VkPhysicalDeviceProperties deviceProperties;
+  vkGetPhysicalDeviceProperties(device, &deviceProperties);
+
+  std::cout << '\t' << deviceProperties.deviceName << '\n';
+
+  // query for optional features
+  // (e.g., texture compression, 64-bit floats, multi-viewport rendering)
+  VkPhysicalDeviceFeatures deviceFeatures;
+  vkGetPhysicalDeviceFeatures(device, &deviceFeatures);
+
+  // there are other things we can query
+  // (e.g., device memory, queue families)
+  const auto indices = this->findQueueFamilies(device);
+
+  return indices.isComplete();
+}
+
+struct HelloTriangleApplication::QueueFamilyIndices
+HelloTriangleApplication::findQueueFamilies(VkPhysicalDevice device) {
+  // assign index to queue familes that could be found
+  struct QueueFamilyIndices indices;
+
+  // query for available queue families
+  uint32_t queueFamilyCnt = 0;
+  vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCnt, nullptr);
+
+  std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCnt);
+  vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCnt,
+                                           queueFamilies.data());
+
+  for (uint32_t i = 0; const auto &queueFamily : queueFamilies) {
+    if (queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+      indices.graphicsFamily = i;
+      break;
+    }
+
+    ++i;
+  }
+
+  return indices;
 }
