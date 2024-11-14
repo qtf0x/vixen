@@ -1,13 +1,22 @@
-CFLAGS = -std=c++20 -O2 -g
+TARGET = VulkanTest
+SRC_FILES = piXle/main.cpp piXle/HelloTriangleApplication.cpp
+OBJECTS = $(SRC_FILES:.cpp=.o)
+
+CFLAGS = -std=c++20 -Og -g
 LDFLAGS = -lglfw -lvulkan -ldl -lpthread -lX11 -lXxf86vm -lXrandr -lXi
 
-VulkanTest: piXle/main.cpp
-	g++ $(CFLAGS) -o VulkanTest piXle/main.cpp $(LDFLAGS)
+all: $(TARGET)
 
-.PHONY: test clean
+$(TARGET): $(OBJECTS)
+	g++ $(LDFLAGS) -o $@ $^
 
-test: VulkanTest
-	./VulkanTest
+.cpp.o:
+	g++ $(CFLAGS) -o $@ -c $<
+
+test: $(TARGET)
+	./$(TARGET)
 
 clean:
-	rm -f VulkanTest
+	rm -f $(TARGET) $(OBJECTS)
+
+.PHONY: all test clean
