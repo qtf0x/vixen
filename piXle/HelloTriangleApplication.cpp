@@ -37,6 +37,7 @@ void HelloTriangleApplication::initWindow(void) {
 void HelloTriangleApplication::initVulkan(void) {
   this->createInstance();
   this->pickPhysicalDevice();
+  this->createLogicalDevice();
 }
 
 void HelloTriangleApplication::mainLoop(void) {
@@ -47,6 +48,11 @@ void HelloTriangleApplication::mainLoop(void) {
 }
 
 void HelloTriangleApplication::cleanup(void) {
+  // logical device doesn't interact directly with instance; need to destroy it
+  // separately
+  // note: queues are implicitly destroyed with device
+  vkDestroyDevice(this->device, nullptr);
+
   // instance only gets destroyed right before exit
   // note: physicalDevice implicitly destroyed with instance
   vkDestroyInstance(this->instance, nullptr);
@@ -266,4 +272,56 @@ HelloTriangleApplication::findQueueFamilies(VkPhysicalDevice device) {
   }
 
   return indices;
+}
+
+void HelloTriangleApplication::createLogicalDevice(void) {
+  // TODO: This seems kinda stupid, no?
+  const auto indices = this->findQueueFamilies(this->physicalDevice);
+
+  // queue priority required even if there's only one queue
+  float queuePriority = 1.0f;
+
+  // create a single queue in the graphics queue family
+  VkDeviceQueueCreateInfo queueCreateInfo = {
+      .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+      .queueFamilyIndex = indices.graphicsFamily.value(),
+      .queueCount = 1,
+      .pQueuePriorities = &queuePriority,
+  };
+
+  // don't need any special features right now
+  VkPhysicalDeviceFeatures deviceFeatures = {};
+
+  VkDeviceCreateInfo createInfo = {
+      .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+
+      // queues
+      .queueCreateInfoCount = 1,
+      .pQueueCreateInfos = &queueCreateInfo,
+
+// validation layers (deprecated, included for compatibility)
+#if ENABLE_VALIDATION_LAYERS
+      .enabledLayerCount = static_cast<uint32_t>(validationLayers.size()),
+      .ppEnabledLayerNames = validationLayers.data(),
+#else
+      .enabledLayerCount = 0,
+#endif
+
+      // extensions (don't need any for now)
+      .enabledExtensionCount = 0,
+
+      // features
+      .pEnabledFeatures = &deviceFeatures,
+  };
+
+  // finally, ask the driver to create the logical device
+  if (vkCreateDevice(this->physicalDevice, &createInfo, nullptr,
+                     &this->device) != VK_SUCCESS) {
+    throw std::runtime_error("failed to create logical device!");
+  }
+
+  // get a handle to the queue created with the device
+  // note: we can just use index 0 since we only have one queue
+  vkGetDeviceQueue(this->device, indices.graphicsFamily.value(), 0,
+                   &this->graphicsQueue);
 }

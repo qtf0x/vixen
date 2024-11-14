@@ -15,9 +15,12 @@ public:
 
 private:
   GLFWwindow *window = nullptr; // the actual window
+
   VkInstance instance =
       VK_NULL_HANDLE; // contains all state for interaction with driver
   VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+  VkDevice device = VK_NULL_HANDLE;
+  VkQueue graphicsQueue = VK_NULL_HANDLE;
 
   /**
    * Stores indices for each of the available queue families, if any.
@@ -86,6 +89,11 @@ private:
    * Check which queue families are supported by the device.
    */
   struct QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
+
+  /**
+   * Create logical device to interface with chose physical device.
+   */
+  void createLogicalDevice(void);
 };
 
 #endif // PIXLE_HELLO_TRIANGLE_APPLICATION_HPP
