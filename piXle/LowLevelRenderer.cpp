@@ -45,6 +45,7 @@ void LowLevelRenderer::initVulkan(void) {
   this->pickPhysicalDevice();
   this->createLogicalDevice();
   this->createSwapChain();
+  this->createImageViews();
 }
 
 void LowLevelRenderer::mainLoop(void) {
@@ -55,6 +56,11 @@ void LowLevelRenderer::mainLoop(void) {
 }
 
 void LowLevelRenderer::cleanup(void) {
+  // unlike images, views are created by us
+  for (auto imageView : this->swapChainImageViews) {
+    vkDestroyImageView(this->logicalDevice, imageView, nullptr);
+  }
+
   // note: swap chain images implicitly destroyed with swap chain
   vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
 
@@ -631,4 +637,46 @@ void LowLevelRenderer::createSwapChain(void) {
   // store the image format and extent for later
   this->swapChainImageFormat = surfaceFormat.format;
   this->swapChainExtent = extent;
+}
+
+void LowLevelRenderer::createImageViews(void) {
+  this->swapChainImageViews.resize(swapChainImages.size());
+
+  for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
+    VkImageViewCreateInfo createInfo = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = this->swapChainImages.at(i),
+
+        // specify how the image should be interpreted
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = this->swapChainImageFormat,
+
+        // allows you to swizzle the color channels around, or map them to
+        // constants
+        .components =
+            {
+                .r = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .g = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .b = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .a = VK_COMPONENT_SWIZZLE_IDENTITY,
+            },
+
+        // describes the image's purpose and which part to access
+        // we'll use them as color targets w/ no mipmapping levels or multiple
+        // layers
+        .subresourceRange =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+    };
+
+    if (vkCreateImageView(this->logicalDevice, &createInfo, nullptr,
+                          &this->swapChainImageViews.at(i)) != VK_SUCCESS) {
+      throw std::runtime_error("failed to create image views!");
+    }
+  }
 }

@@ -31,6 +31,7 @@ private:
 
   VkSwapchainKHR swapChain = VK_NULL_HANDLE;
   std::vector<VkImage> swapChainImages;
+  std::vector<VkImageView> swapChainImageViews;
   VkFormat swapChainImageFormat;
   VkExtent2D swapChainExtent;
 
@@ -169,6 +170,12 @@ private:
    * Create and configure a swap chain appropriate for our surface/window setup.
    */
   void createSwapChain(void);
+
+  /**
+   * Create a basic image view for every image in the swap chian so that we can
+   * use them as color targets.
+   */
+  void createImageViews(void);
 };
 
 #endif // PIXLE_LOW_LEVEL_RENDERER_HPP
