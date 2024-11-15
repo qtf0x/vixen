@@ -176,6 +176,18 @@ private:
    * use them as color targets.
    */
   void createImageViews(void);
+
+  /**
+   * Helper function to build a shader module using bytecode read from SPIR-V
+   * shader.
+   */
+  VkShaderModule createShaderModule(const std::vector<std::byte> &code);
+
+  /**
+   * Create a basic graphics pipeline with a vertex and fragment shader,
+   * suitable for drawing a triangle.
+   */
+  void createGraphicsPipeline(void);
 };
 
 #endif // PIXLE_LOW_LEVEL_RENDERER_HPP

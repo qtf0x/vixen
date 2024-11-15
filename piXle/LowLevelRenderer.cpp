@@ -1,13 +1,18 @@
 #include "LowLevelRenderer.hpp"
 
 #include <algorithm> // for clamp
+#include <fstream>   // for ifstream
 #include <iomanip>
 #include <iostream> // for cerr
 #include <limits>   // for numeric_limits
 #include <string>
 #include <unordered_set>
 
+#include <cstddef> // for byte
+
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
+static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
+                         FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv";
 
 // required validation layers and extensions that must be supported
 static const std::vector<const char *> validationLayers = {
@@ -46,6 +51,7 @@ void LowLevelRenderer::initVulkan(void) {
   this->createLogicalDevice();
   this->createSwapChain();
   this->createImageViews();
+  this->createGraphicsPipeline();
 }
 
 void LowLevelRenderer::mainLoop(void) {
@@ -95,7 +101,7 @@ void LowLevelRenderer::createInstance(void) {
       .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
       .pEngineName = "No Engine",
       .engineVersion = VK_MAKE_VERSION(1, 0, 0),
-      .apiVersion = VK_API_VERSION_1_0,
+      .apiVersion = VK_API_VERSION_1_3,
   };
 
   // need to ask GLFW which extensions in wants
@@ -679,4 +685,92 @@ void LowLevelRenderer::createImageViews(void) {
       throw std::runtime_error("failed to create image views!");
     }
   }
+}
+
+/**
+ * Helper function to load binary data from SPIR-V files.
+ */
+static std::vector<std::byte> readFile(const std::string &filename) {
+  // start at the end of the file, open as binary
+  std::ifstream file(filename, std::ios::ate | std::ios::binary);
+
+  if (!file.is_open()) {
+    throw std::runtime_error("failed to open file!");
+  }
+
+  // from the end, we can allocate a buffer first!
+  std::size_t fileSize = static_cast<std::size_t>(file.tellg());
+  std::vector<std::byte> buffer(fileSize);
+
+  // seek back to the beginning, read all bytes at once
+  file.seekg(0);
+  file.read(reinterpret_cast<char *>(buffer.data()), fileSize);
+
+  file.close();
+  return buffer;
+}
+
+VkShaderModule
+LowLevelRenderer::createShaderModule(const std::vector<std::byte> &code) {
+  VkShaderModuleCreateInfo createInfo = {
+      .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+
+      // size specified in bytes, buffer viewed as uint32_t*
+      .codeSize = code.size(),
+      .pCode = reinterpret_cast<const uint32_t *>(code.data()),
+  };
+
+  VkShaderModule shaderModule = VK_NULL_HANDLE;
+  if (vkCreateShaderModule(this->logicalDevice, &createInfo, nullptr,
+                           &shaderModule) != VK_SUCCESS) {
+    throw std::runtime_error("failed to create shader module!");
+  }
+
+  return shaderModule;
+}
+
+void LowLevelRenderer::createGraphicsPipeline(void) {
+  /* ---------------------------- */
+  /* Programmable Pipeline Stages */
+  /* ---------------------------- */
+
+  // load the bytecode of the two shaders
+  const auto vertShaderCode = readFile(VERTEX_SHADER_FILE),
+             fragShaderCode = readFile(FRAGMENT_SHADER_FILE);
+
+  std::cout << "\nSize of vertex shader:\t" << vertShaderCode.size() << "B\n"
+            << "Size of fragment shader:\t" << fragShaderCode.size() << "B\n";
+
+  // wrap bytecode in shader modules
+  const auto vertShaderModule = this->createShaderModule(vertShaderCode),
+             fragShaderModule = this->createShaderModule(fragShaderCode);
+
+  // create shader pipeline stages
+  VkPipelineShaderStageCreateInfo shaderStages[] = {
+      VkPipelineShaderStageCreateInfo{
+          .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+          .stage = VK_SHADER_STAGE_VERTEX_BIT,
+
+          // shader module and entry point
+          .module = vertShaderModule,
+          .pName = "main",
+      },
+
+      VkPipelineShaderStageCreateInfo{
+          .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+          .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+
+          // shader module and entry point
+          .module = fragShaderModule,
+          .pName = "main",
+      },
+  };
+
+  /* ------------------------------ */
+  /* Fixed-Function Pipeline Stages */
+  /* ------------------------------ */
+
+  // we're allowed to delete the shader modules once the pipeline is created
+  vkDestroyShaderModule(this->logicalDevice, fragShaderModule, nullptr);
+  vkDestroyShaderModule(this->logicalDevice, vertShaderModule, nullptr);
 }
