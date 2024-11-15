@@ -8,6 +8,7 @@
 #include <GLFW/glfw3native.h>
 
 #include <optional>
+#include <vector>
 
 #include <cstdint> // for uint32_t
 #include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
@@ -28,6 +29,11 @@ private:
 
   VkSurfaceKHR surface = VK_NULL_HANDLE;
 
+  VkSwapchainKHR swapChain = VK_NULL_HANDLE;
+  std::vector<VkImage> swapChainImages;
+  VkFormat swapChainImageFormat;
+  VkExtent2D swapChainExtent;
+
   /**
    * Stores indices for each of the available queue families, if any.
    */
@@ -44,9 +50,23 @@ private:
      * could be different.
      */
     bool isComplete(void) const {
-      return this->graphicsFamily.has_value() and
+      return this->graphicsFamily.has_value() &&
              this->presentFamily.has_value();
     }
+  };
+
+  /**
+   * Stores information about surface properties for purposes of determining
+   * swap chain support.
+   */
+  struct SwapChainSupportDetails {
+    // basic surface capabilities (min/max number of images in swap chian,
+    // min/max width and height of images)
+    VkSurfaceCapabilitiesKHR capabilities;
+    // surface formats (pixel format, color space)
+    std::vector<VkSurfaceFormatKHR> formats;
+    // available presentation modes
+    std::vector<VkPresentModeKHR> presentModes;
   };
 
 private:
@@ -111,9 +131,44 @@ private:
   struct QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
 
   /**
+   * Determines whether the requested device extensions are supported by the
+   * driver.
+   */
+  bool checkDeviceExtensionSupport(VkPhysicalDevice device);
+
+  /**
    * Create logical device to interface with chose physical device.
    */
   void createLogicalDevice(void);
+
+  /**
+   * Determines surface support properties.
+   */
+  struct SwapChainSupportDetails querySwapChainSupport(VkPhysicalDevice device);
+
+  /**
+   * Choose best surface format (color depth) from those available.
+   */
+  VkSurfaceFormatKHR chooseSwapSurfaceFormat(
+      const std::vector<VkSurfaceFormatKHR> &availableFormats);
+
+  /**
+   * Choose best presentation mode (conditions for "swapping" images to the
+   * screen) from those available.
+   */
+  VkPresentModeKHR chooseSwapPresentMode(
+      const std::vector<VkPresentModeKHR> &availablePresentModes);
+
+  /**
+   * Choose best swap extent (resolution of images in the swap chain) from thsoe
+   * available.
+   */
+  VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR &capabilities);
+
+  /**
+   * Create and configure a swap chain appropriate for our surface/window setup.
+   */
+  void createSwapChain(void);
 };
 
 #endif // PIXLE_LOW_LEVEL_RENDERER_HPP

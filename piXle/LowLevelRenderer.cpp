@@ -1,16 +1,20 @@
 #include "LowLevelRenderer.hpp"
 
+#include <algorithm> // for clamp
 #include <iomanip>
 #include <iostream> // for cerr
-#include <set>
+#include <limits>   // for numeric_limits
 #include <string>
-#include <vector>
+#include <unordered_set>
 
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 
+// required validation layers and extensions that must be supported
 static const std::vector<const char *> validationLayers = {
     "VK_LAYER_KHRONOS_validation",
 };
+static const std::vector<const char *> deviceExtensions = {
+    VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
 #ifdef NDEBUG
 #define ENABLE_VALIDATION_LAYERS 0
@@ -40,6 +44,7 @@ void LowLevelRenderer::initVulkan(void) {
   this->createSurface();
   this->pickPhysicalDevice();
   this->createLogicalDevice();
+  this->createSwapChain();
 }
 
 void LowLevelRenderer::mainLoop(void) {
@@ -50,6 +55,9 @@ void LowLevelRenderer::mainLoop(void) {
 }
 
 void LowLevelRenderer::cleanup(void) {
+  // note: swap chain images implicitly destroyed with swap chain
+  vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
+
   // logical device doesn't interact directly with instance; need to destroy it
   // separately
   // note: queues are implicitly destroyed with device
@@ -135,7 +143,7 @@ bool LowLevelRenderer::checkExtensionSupport(const uint32_t requestedCnt,
   vkEnumerateInstanceExtensionProperties(nullptr, &availableExtensionCnt,
                                          availableExtensions.data());
 
-  std::cout << "\nAvailable extensions:\n";
+  std::cout << "\nAvailable global extensions:\n";
   for (const auto &ext : availableExtensions) {
     std::cout << '\t' << ext.extensionName << '\n';
   }
@@ -239,8 +247,13 @@ void LowLevelRenderer::pickPhysicalDevice(void) {
   // check if any of the devices meet the requirements we need
   std::cout << "\nAvailable physical devices:\n";
   for (const auto &device : devices) {
+    VkPhysicalDeviceProperties deviceProperties;
+    vkGetPhysicalDeviceProperties(device, &deviceProperties);
+
+    std::cout << '\t' << deviceProperties.deviceName << '\n';
+
     // just choose the first one we can use
-    if (this->physicalDevice == VK_NULL_HANDLE and
+    if (this->physicalDevice == VK_NULL_HANDLE &&
         this->isDeviceSuitable(device)) {
       this->physicalDevice = device;
     }
@@ -260,21 +273,31 @@ void LowLevelRenderer::pickPhysicalDevice(void) {
 bool LowLevelRenderer::isDeviceSuitable(const VkPhysicalDevice &device) {
   // query for basic properties
   // (e.g., name, type, supported Vulkan version)
-  VkPhysicalDeviceProperties deviceProperties;
-  vkGetPhysicalDeviceProperties(device, &deviceProperties);
-
-  std::cout << '\t' << deviceProperties.deviceName << '\n';
+  /* VkPhysicalDeviceProperties deviceProperties;
+   * vkGetPhysicalDeviceProperties(device, &deviceProperties); */
 
   // query for optional features
   // (e.g., texture compression, 64-bit floats, multi-viewport rendering)
-  VkPhysicalDeviceFeatures deviceFeatures;
-  vkGetPhysicalDeviceFeatures(device, &deviceFeatures);
+  /* VkPhysicalDeviceFeatures deviceFeatures;
+   * vkGetPhysicalDeviceFeatures(device, &deviceFeatures); */
 
   // there are other things we can query
   // (e.g., device memory, queue families)
   const auto indices = this->findQueueFamilies(device);
 
-  return indices.isComplete();
+  bool extensionsSupported = checkDeviceExtensionSupport(device);
+
+  // if we have swap chains, see if they're adequate
+  bool swapChainAdequate = false;
+  if (extensionsSupported) {
+    auto swapChainSupport = this->querySwapChainSupport(device);
+    // for now we just want one supported image format and one supported
+    // presentation mode
+    swapChainAdequate = !swapChainSupport.formats.empty() &&
+                        !swapChainSupport.presentModes.empty();
+  }
+
+  return indices.isComplete() && extensionsSupported && swapChainAdequate;
 }
 
 struct LowLevelRenderer::QueueFamilyIndices
@@ -313,6 +336,52 @@ LowLevelRenderer::findQueueFamilies(VkPhysicalDevice device) {
   return indices;
 }
 
+bool LowLevelRenderer::checkDeviceExtensionSupport(VkPhysicalDevice device) {
+  // query for available extensions
+  uint32_t extensionCnt = 0;
+  vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCnt, nullptr);
+
+  std::vector<VkExtensionProperties> availableExtensions(extensionCnt);
+  vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCnt,
+                                       availableExtensions.data());
+
+  /* std::unordered_set<std::string>
+  * requiredExtensions(deviceExtensions.begin(), deviceExtensions.end());
+  * for (const auto &extension : availableExtensions) {
+  *   requiredExtensions.erase(extension.extensionName);
+  * }
+
+  * return requiredExtensions.empty(); */
+
+  // check if requested extensions are among them
+  std::cout << "\nAvailable device extensions:\n";
+  for (const auto &extension : availableExtensions) {
+    std::cout << '\t' << extension.extensionName << '\n';
+  }
+
+  // requested probably smaller than available
+  std::cout << "\nExtensions required by the application:\n";
+  for (const auto &extension : deviceExtensions) {
+    std::cout << '\t' << extension;
+
+    bool found = false;
+    for (const auto &avail : availableExtensions) {
+      if (std::string(avail.extensionName) == std::string(extension)) {
+        std::cout << "\t(found)\n";
+        found = true;
+        break;
+      }
+    }
+
+    if (!found) {
+      std::cout << "\t(not found)\n";
+      return false;
+    }
+  }
+
+  return true;
+}
+
 void LowLevelRenderer::createLogicalDevice(void) {
   // TODO: This seems kinda stupid, no? Why not store the indices struct as a
   // class memeber?
@@ -320,8 +389,8 @@ void LowLevelRenderer::createLogicalDevice(void) {
 
   // only need to create one queue per unique family (they could be the same)
   std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
-  std::set<uint32_t> uniqueQueueFamilies = {indices.graphicsFamily.value(),
-                                            indices.presentFamily.value()};
+  std::unordered_set<uint32_t> uniqueQueueFamilies = {
+      indices.graphicsFamily.value(), indices.presentFamily.value()};
 
   // queue priority required even if there's only one queue
   float queuePriority = 1.0f;
@@ -355,7 +424,8 @@ void LowLevelRenderer::createLogicalDevice(void) {
 #endif
 
       // extensions (don't need any for now)
-      .enabledExtensionCount = 0,
+      .enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
+      .ppEnabledExtensionNames = deviceExtensions.data(),
 
       // features
       .pEnabledFeatures = &deviceFeatures,
@@ -373,4 +443,192 @@ void LowLevelRenderer::createLogicalDevice(void) {
                    &this->graphicsQueue);
   vkGetDeviceQueue(this->logicalDevice, indices.presentFamily.value(), 0,
                    &this->presentQueue);
+}
+
+struct LowLevelRenderer::SwapChainSupportDetails
+LowLevelRenderer::querySwapChainSupport(VkPhysicalDevice device) {
+  struct SwapChainSupportDetails details;
+
+  // query surface capabilities
+  vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, this->surface,
+                                            &details.capabilities);
+
+  // query support surface formats
+  uint32_t formatCnt = 0;
+  vkGetPhysicalDeviceSurfaceFormatsKHR(device, this->surface, &formatCnt,
+                                       nullptr);
+
+  if (formatCnt != 0) {
+    details.formats.resize(formatCnt);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(device, this->surface, &formatCnt,
+                                         details.formats.data());
+  }
+
+  // query supported presentation modes
+  uint32_t presentModeCnt = 0;
+  vkGetPhysicalDeviceSurfacePresentModesKHR(device, this->surface,
+                                            &presentModeCnt, nullptr);
+
+  if (presentModeCnt != 0) {
+    details.presentModes.resize(presentModeCnt);
+    vkGetPhysicalDeviceSurfacePresentModesKHR(
+        device, this->surface, &presentModeCnt, details.presentModes.data());
+  }
+
+  return details;
+}
+
+VkSurfaceFormatKHR LowLevelRenderer::chooseSwapSurfaceFormat(
+    const std::vector<VkSurfaceFormatKHR> &availableFormats) {
+  // format specifies color channels and types, colorSpace indicates wheter SRGB
+  // is supported or not
+  for (const auto &availableFormat : availableFormats) {
+    if (availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB &&
+        availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+      return availableFormat;
+    }
+  }
+
+  // failing our preference for the standard format + SRGB, just get the first
+  // one :(
+  return availableFormats.at(0);
+}
+
+VkPresentModeKHR LowLevelRenderer::chooseSwapPresentMode(
+    const std::vector<VkPresentModeKHR> &availablePresentModes) {
+  // check if mailbox mode (triple buffering) is available to improve latency
+  for (const auto &availablePresentMode : availablePresentModes) {
+    if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
+      return availablePresentMode;
+    }
+  }
+
+  // the only present mode guaranteed to exist
+  // (vertical sync)
+  return VK_PRESENT_MODE_FIFO_KHR;
+}
+
+VkExtent2D LowLevelRenderer::chooseSwapExtent(
+    const VkSurfaceCapabilitiesKHR &capabilities) {
+  if (capabilities.currentExtent.width ==
+          std::numeric_limits<uint32_t>::max() &&
+      capabilities.currentExtent.height ==
+          std::numeric_limits<uint32_t>::max()) {
+    // width/height set to special max val, need to choose best pixel resolution
+    // manually
+    int width = 0, height = 0;
+    glfwGetFramebufferSize(this->window, &width, &height);
+
+    return {
+        // clamp values w/in range supported by driver (GLFW window is bigger
+        // than supported swap image????)
+        .width = std::clamp(static_cast<uint32_t>(width),
+                            capabilities.minImageExtent.width,
+                            capabilities.maxImageExtent.width),
+        .height = std::clamp(static_cast<uint32_t>(height),
+                             capabilities.minImageExtent.height,
+                             capabilities.maxImageExtent.height),
+    };
+  }
+
+  // width/height already set, just match the window resolution
+  return capabilities.currentExtent;
+}
+
+void LowLevelRenderer::createSwapChain(void) {
+  // query all the information we need to make decisions about configuration
+  const auto swapChainSupport = querySwapChainSupport(this->physicalDevice);
+
+  const auto surfaceFormat =
+      this->chooseSwapSurfaceFormat(swapChainSupport.formats);
+  const auto presentMode =
+      this->chooseSwapPresentMode(swapChainSupport.presentModes);
+  const auto extent = this->chooseSwapExtent(swapChainSupport.capabilities);
+
+  // request one more image than the minimum to reduce application waiting time
+  // when requesting images from the swap chain
+  uint32_t imageCnt = swapChainSupport.capabilities.minImageCount + 1;
+
+  // clamp to max
+  // note: 0 is a special value that means there is no max
+  if (swapChainSupport.capabilities.maxImageCount &&
+      imageCnt > swapChainSupport.capabilities.maxImageCount) {
+    imageCnt = swapChainSupport.capabilities.maxImageCount;
+  }
+
+  VkSwapchainCreateInfoKHR createInfo = {
+      .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+
+      // which surface should images be rendered to?
+      .surface = this->surface,
+
+      // details of swap chain images
+      .minImageCount = imageCnt,
+      .imageFormat = surfaceFormat.format,
+      .imageColorSpace = surfaceFormat.colorSpace,
+      .imageExtent = extent,
+      .imageArrayLayers = 1, // only relevant for stereoscopic 3D (lmao)
+      .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+
+      // transforms (rotations, flips, etc.) can be applied to entire image
+      // we'll just leave them alone, though
+      .preTransform = swapChainSupport.capabilities.currentTransform,
+
+      // should the alpha channel be used for blending w/ other windows in the
+      // window system?
+      // we'll just ignore the alpha channel
+      .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+
+      // when should images be accepted from the application and presented to
+      // the screen?
+      .presentMode = presentMode,
+
+      // clips triangles obscured by other windows
+      .clipped = VK_TRUE,
+
+      // for now we'll pretend we never need to recreate the swap chain
+      .oldSwapchain = VK_NULL_HANDLE,
+
+      // more details filled in below
+  };
+
+  // how to handle images used by multiple queues (graphics and presentation)
+  const auto indices = this->findQueueFamilies(this->physicalDevice);
+  uint32_t queueFamilyIndices[] = {indices.graphicsFamily.value(),
+                                   indices.presentFamily.value()};
+
+  if (indices.graphicsFamily != indices.presentFamily) {
+    // queues are actually different, we'll settle for the performance loss of
+    // using concurrent mode to share images
+    createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+
+    // must specify sharing details in advance
+    createInfo.queueFamilyIndexCount = 2;
+    createInfo.pQueueFamilyIndices = queueFamilyIndices;
+  } else {
+    // queues are the same (likely), must obviously use exclusive mode
+    createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+    createInfo.queueFamilyIndexCount = 0;     // optional
+    createInfo.pQueueFamilyIndices = nullptr; // optional
+  }
+
+  // ~finally~ create the swapchain
+  if (vkCreateSwapchainKHR(this->logicalDevice, &createInfo, nullptr,
+                           &this->swapChain) != VK_SUCCESS) {
+    throw std::runtime_error("failed to create swap chain!");
+  }
+
+  // retrieve swap chain image handles created by the driver
+  // note: we only specified min number of images, driver could make more
+  vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
+                          nullptr);
+  swapChainImages.resize(imageCnt);
+
+  vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
+                          swapChainImages.data());
+
+  // store the image format and extent for later
+  this->swapChainImageFormat = surfaceFormat.format;
+  this->swapChainExtent = extent;
 }
