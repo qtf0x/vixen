@@ -1,8 +1,11 @@
 #ifndef PIXLE_HELLO_TRIANGLE_APPLICATION_HPP
 #define PIXLE_HELLO_TRIANGLE_APPLICATION_HPP
 
+#define VK_USE_PLATFORM_WAYLAND_KHR
 #define GLFW_INCLUDE_VULKAN // GLFW will include vulkan.h itself
 #include <GLFW/glfw3.h>
+#define GLFW_EXPOSE_NATIVE_WAYLAND
+#include <GLFW/glfw3native.h>
 
 #include <optional>
 
@@ -19,19 +22,31 @@ private:
   VkInstance instance =
       VK_NULL_HANDLE; // contains all state for interaction with driver
   VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-  VkDevice device = VK_NULL_HANDLE;
+  VkDevice logicalDevice = VK_NULL_HANDLE;
   VkQueue graphicsQueue = VK_NULL_HANDLE;
+  VkQueue presentQueue = VK_NULL_HANDLE;
+
+  VkSurfaceKHR surface = VK_NULL_HANDLE;
 
   /**
    * Stores indices for each of the available queue families, if any.
    */
   struct QueueFamilyIndices {
+    // 0 is obviously a valid queue family index, no guarantees on upper bound
+    // => just use optional
     std::optional<uint32_t> graphicsFamily;
+    // it's possible the familes that support drawing and presentation are
+    // different
+    std::optional<uint32_t> presentFamily;
 
     /**
-     * All we care about for now is whether a queue fam has the graphics bit.
+     * It's likely these will be the same, but we'll treat them as if they
+     * could be different.
      */
-    bool isComplete(void) const { return this->graphicsFamily.has_value(); }
+    bool isComplete(void) const {
+      return this->graphicsFamily.has_value() and
+             this->presentFamily.has_value();
+    }
   };
 
 private:
@@ -72,6 +87,11 @@ private:
    * driver.
    */
   bool checkValidationLayerSupport(void);
+
+  /**
+   * Create a surface to draw to and associate it with the GLFW window.
+   */
+  void createSurface(void);
 
   /**
    * Look for and select a graphics card in the system that supports the

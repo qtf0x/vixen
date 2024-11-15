@@ -2,6 +2,7 @@
 
 #include <iomanip>
 #include <iostream> // for cerr
+#include <set>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,7 @@ void HelloTriangleApplication::initWindow(void) {
 
 void HelloTriangleApplication::initVulkan(void) {
   this->createInstance();
+  this->createSurface();
   this->pickPhysicalDevice();
   this->createLogicalDevice();
 }
@@ -51,7 +53,10 @@ void HelloTriangleApplication::cleanup(void) {
   // logical device doesn't interact directly with instance; need to destroy it
   // separately
   // note: queues are implicitly destroyed with device
-  vkDestroyDevice(this->device, nullptr);
+  vkDestroyDevice(this->logicalDevice, nullptr);
+
+  // doesn't matter which platform, all use the same surface destroy
+  vkDestroySurfaceKHR(this->instance, this->surface, nullptr);
 
   // instance only gets destroyed right before exit
   // note: physicalDevice implicitly destroyed with instance
@@ -194,6 +199,30 @@ bool HelloTriangleApplication::checkValidationLayerSupport(void) {
   return true;
 }
 
+void HelloTriangleApplication::createSurface(void) {
+  // Wayland-specific code!
+  VkWaylandSurfaceCreateInfoKHR createInfo = {
+      .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
+      .display = glfwGetWaylandDisplay(),
+      .surface = glfwGetWaylandWindow(this->window),
+  };
+
+  // create the actual surface object
+  // note: technically this is a WSI extension function, but the standard loader
+  // includes it so we don't have to explicitly load it
+  if (vkCreateWaylandSurfaceKHR(this->instance, &createInfo, nullptr,
+                                &this->surface) != VK_SUCCESS) {
+    throw std::runtime_error("failed to create window surface!");
+  }
+
+  // Platform-agnostic code! (GLFW will do the above, but with the subtle
+  // differences for the current platform
+  /* if (glfwCreateWindowSurface(this->instance, this->window, nullptr,
+   *                             &this->surface) != VK_SUCCESS) {
+   *   throw std::runtime_error("failed to create window surface!");
+   * } */
+}
+
 void HelloTriangleApplication::pickPhysicalDevice(void) {
   // determine if there are any devices with Vulkan support
   uint32_t deviceCnt = 0;
@@ -209,11 +238,11 @@ void HelloTriangleApplication::pickPhysicalDevice(void) {
 
   // check if any of the devices meet the requirements we need
   std::cout << "\nAvailable physical devices:\n";
-  for (const auto &dev : devices) {
+  for (const auto &device : devices) {
     // just choose the first one we can use
     if (this->physicalDevice == VK_NULL_HANDLE and
-        this->isDeviceSuitable(dev)) {
-      this->physicalDevice = dev;
+        this->isDeviceSuitable(device)) {
+      this->physicalDevice = device;
     }
   }
 
@@ -262,42 +291,61 @@ HelloTriangleApplication::findQueueFamilies(VkPhysicalDevice device) {
   vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCnt,
                                            queueFamilies.data());
 
-  for (uint32_t i = 0; const auto &queueFamily : queueFamilies) {
-    if (queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+  for (uint32_t i = 0; i < queueFamilies.size(); ++i) {
+    // check for drawing support
+    if (queueFamilies.at(i).queueFlags & VK_QUEUE_GRAPHICS_BIT) {
       indices.graphicsFamily = i;
-      break;
     }
 
-    ++i;
+    // check for present support
+    VkBool32 presentSupport = VK_FALSE;
+    vkGetPhysicalDeviceSurfaceSupportKHR(device, i, this->surface,
+                                         &presentSupport);
+    if (presentSupport) {
+      indices.presentFamily = i;
+    }
+
+    // early exit if we've already found all the fams we need
+    if (indices.isComplete()) {
+      break;
+    }
   }
 
   return indices;
 }
 
 void HelloTriangleApplication::createLogicalDevice(void) {
-  // TODO: This seems kinda stupid, no?
+  // TODO: This seems kinda stupid, no? Why not store the indices struct as a
+  // class memeber?
   const auto indices = this->findQueueFamilies(this->physicalDevice);
+
+  // only need to create one queue per unique family (they could be the same)
+  std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
+  std::set<uint32_t> uniqueQueueFamilies = {indices.graphicsFamily.value(),
+                                            indices.presentFamily.value()};
 
   // queue priority required even if there's only one queue
   float queuePriority = 1.0f;
 
-  // create a single queue in the graphics queue family
-  VkDeviceQueueCreateInfo queueCreateInfo = {
-      .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-      .queueFamilyIndex = indices.graphicsFamily.value(),
-      .queueCount = 1,
-      .pQueuePriorities = &queuePriority,
-  };
+  for (const auto queueFamily : uniqueQueueFamilies) {
+    // create a single queue in each of the unique families
+    queueCreateInfos.push_back(VkDeviceQueueCreateInfo{
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .queueFamilyIndex = queueFamily,
+        .queueCount = 1,
+        .pQueuePriorities = &queuePriority,
+    });
+  }
 
-  // don't need any special features right now
+  // don't need any features right now
   VkPhysicalDeviceFeatures deviceFeatures = {};
 
   VkDeviceCreateInfo createInfo = {
       .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
 
       // queues
-      .queueCreateInfoCount = 1,
-      .pQueueCreateInfos = &queueCreateInfo,
+      .queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size()),
+      .pQueueCreateInfos = queueCreateInfos.data(),
 
 // validation layers (deprecated, included for compatibility)
 #if ENABLE_VALIDATION_LAYERS
@@ -316,12 +364,14 @@ void HelloTriangleApplication::createLogicalDevice(void) {
 
   // finally, ask the driver to create the logical device
   if (vkCreateDevice(this->physicalDevice, &createInfo, nullptr,
-                     &this->device) != VK_SUCCESS) {
+                     &this->logicalDevice) != VK_SUCCESS) {
     throw std::runtime_error("failed to create logical device!");
   }
 
-  // get a handle to the queue created with the device
-  // note: we can just use index 0 since we only have one queue
-  vkGetDeviceQueue(this->device, indices.graphicsFamily.value(), 0,
+  // get handles to the queues created with the device
+  // note: we can just use index 0 since we only have one queue per family
+  vkGetDeviceQueue(this->logicalDevice, indices.graphicsFamily.value(), 0,
                    &this->graphicsQueue);
+  vkGetDeviceQueue(this->logicalDevice, indices.presentFamily.value(), 0,
+                   &this->presentQueue);
 }
