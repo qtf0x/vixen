@@ -1,4 +1,4 @@
-#include "HelloTriangleApplication.hpp"
+#include "LowLevelRenderer.hpp"
 
 #include <iomanip>
 #include <iostream> // for cerr
@@ -18,14 +18,14 @@ static const std::vector<const char *> validationLayers = {
 #define ENABLE_VALIDATION_LAYERS 1
 #endif
 
-void HelloTriangleApplication::run(void) {
+void LowLevelRenderer::run(void) {
   this->initWindow();
   this->initVulkan();
   this->mainLoop();
   this->cleanup();
 }
 
-void HelloTriangleApplication::initWindow(void) {
+void LowLevelRenderer::initWindow(void) {
   glfwInit(); // initializes the library (big suprise)
 
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
@@ -35,21 +35,21 @@ void HelloTriangleApplication::initWindow(void) {
       glfwCreateWindow(WIDTH, HEIGHT, "Hello, triangle!", nullptr, nullptr);
 }
 
-void HelloTriangleApplication::initVulkan(void) {
+void LowLevelRenderer::initVulkan(void) {
   this->createInstance();
   this->createSurface();
   this->pickPhysicalDevice();
   this->createLogicalDevice();
 }
 
-void HelloTriangleApplication::mainLoop(void) {
+void LowLevelRenderer::mainLoop(void) {
   // keep the window open, until it shouldn't be
   while (!glfwWindowShouldClose(this->window)) {
     glfwPollEvents();
   }
 }
 
-void HelloTriangleApplication::cleanup(void) {
+void LowLevelRenderer::cleanup(void) {
   // logical device doesn't interact directly with instance; need to destroy it
   // separately
   // note: queues are implicitly destroyed with device
@@ -66,7 +66,7 @@ void HelloTriangleApplication::cleanup(void) {
   glfwTerminate();
 }
 
-void HelloTriangleApplication::createInstance(void) {
+void LowLevelRenderer::createInstance(void) {
 #if ENABLE_VALIDATION_LAYERS
   if (!this->checkValidationLayerSupport()) {
     throw std::runtime_error("validation layers requested, but not available!");
@@ -122,8 +122,8 @@ void HelloTriangleApplication::createInstance(void) {
   }
 }
 
-bool HelloTriangleApplication::checkExtensionSupport(
-    const uint32_t requestedCnt, const char **const requested) {
+bool LowLevelRenderer::checkExtensionSupport(const uint32_t requestedCnt,
+                                             const char **const requested) {
   uint32_t availableExtensionCnt = 0;
   /* leave last parameter empty to get just the count so we can allocate a
    * buffer */
@@ -163,7 +163,7 @@ bool HelloTriangleApplication::checkExtensionSupport(
   return true;
 }
 
-bool HelloTriangleApplication::checkValidationLayerSupport(void) {
+bool LowLevelRenderer::checkValidationLayerSupport(void) {
   // determine which layers are available
   uint32_t layerCnt = 0;
   vkEnumerateInstanceLayerProperties(&layerCnt, nullptr);
@@ -199,7 +199,7 @@ bool HelloTriangleApplication::checkValidationLayerSupport(void) {
   return true;
 }
 
-void HelloTriangleApplication::createSurface(void) {
+void LowLevelRenderer::createSurface(void) {
   // Wayland-specific code!
   VkWaylandSurfaceCreateInfoKHR createInfo = {
       .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
@@ -223,7 +223,7 @@ void HelloTriangleApplication::createSurface(void) {
    * } */
 }
 
-void HelloTriangleApplication::pickPhysicalDevice(void) {
+void LowLevelRenderer::pickPhysicalDevice(void) {
   // determine if there are any devices with Vulkan support
   uint32_t deviceCnt = 0;
   vkEnumeratePhysicalDevices(this->instance, &deviceCnt, nullptr);
@@ -257,8 +257,7 @@ void HelloTriangleApplication::pickPhysicalDevice(void) {
             << '\n';
 }
 
-bool HelloTriangleApplication::isDeviceSuitable(
-    const VkPhysicalDevice &device) {
+bool LowLevelRenderer::isDeviceSuitable(const VkPhysicalDevice &device) {
   // query for basic properties
   // (e.g., name, type, supported Vulkan version)
   VkPhysicalDeviceProperties deviceProperties;
@@ -278,8 +277,8 @@ bool HelloTriangleApplication::isDeviceSuitable(
   return indices.isComplete();
 }
 
-struct HelloTriangleApplication::QueueFamilyIndices
-HelloTriangleApplication::findQueueFamilies(VkPhysicalDevice device) {
+struct LowLevelRenderer::QueueFamilyIndices
+LowLevelRenderer::findQueueFamilies(VkPhysicalDevice device) {
   // assign index to queue familes that could be found
   struct QueueFamilyIndices indices;
 
@@ -314,7 +313,7 @@ HelloTriangleApplication::findQueueFamilies(VkPhysicalDevice device) {
   return indices;
 }
 
-void HelloTriangleApplication::createLogicalDevice(void) {
+void LowLevelRenderer::createLogicalDevice(void) {
   // TODO: This seems kinda stupid, no? Why not store the indices struct as a
   // class memeber?
   const auto indices = this->findQueueFamilies(this->physicalDevice);

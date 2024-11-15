@@ -1,5 +1,5 @@
-#ifndef PIXLE_HELLO_TRIANGLE_APPLICATION_HPP
-#define PIXLE_HELLO_TRIANGLE_APPLICATION_HPP
+#ifndef PIXLE_LOW_LEVEL_RENDERER_HPP
+#define PIXLE_LOW_LEVEL_RENDERER_HPP
 
 #define VK_USE_PLATFORM_WAYLAND_KHR
 #define GLFW_INCLUDE_VULKAN // GLFW will include vulkan.h itself
@@ -12,7 +12,7 @@
 #include <cstdint> // for uint32_t
 #include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
 
-class HelloTriangleApplication {
+class LowLevelRenderer {
 public:
   void run(void);
 
@@ -116,4 +116,4 @@ private:
   void createLogicalDevice(void);
 };
 
-#endif // PIXLE_HELLO_TRIANGLE_APPLICATION_HPP
+#endif // PIXLE_LOW_LEVEL_RENDERER_HPP

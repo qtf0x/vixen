@@ -1,5 +1,5 @@
 TARGET = VulkanTest
-SRC_FILES = piXle/main.cpp piXle/HelloTriangleApplication.cpp
+SRC_FILES = piXle/main.cpp piXle/LowLevelRenderer.cpp
 OBJECTS = $(SRC_FILES:.cpp=.o)
 
 CFLAGS = -std=c++20 -Og -g
