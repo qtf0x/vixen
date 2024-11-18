@@ -14,180 +14,183 @@
 #include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
 
 class LowLevelRenderer {
-public:
-  void run(void);
+  public:
+    void run(void);
 
-private:
-  GLFWwindow *window = nullptr; // the actual window
+  private:
+    GLFWwindow* window = nullptr; // the actual window
 
-  VkInstance instance =
-      VK_NULL_HANDLE; // contains all state for interaction with driver
-  VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-  VkDevice logicalDevice = VK_NULL_HANDLE;
-  VkQueue graphicsQueue = VK_NULL_HANDLE;
-  VkQueue presentQueue = VK_NULL_HANDLE;
+    VkInstance instance =
+        VK_NULL_HANDLE; // contains all state for interaction with driver
+    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    VkDevice logicalDevice = VK_NULL_HANDLE;
+    VkQueue graphicsQueue = VK_NULL_HANDLE;
+    VkQueue presentQueue = VK_NULL_HANDLE;
 
-  VkSurfaceKHR surface = VK_NULL_HANDLE;
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
 
-  VkSwapchainKHR swapChain = VK_NULL_HANDLE;
-  std::vector<VkImage> swapChainImages;
-  std::vector<VkImageView> swapChainImageViews;
-  VkFormat swapChainImageFormat;
-  VkExtent2D swapChainExtent;
-
-  /**
-   * Stores indices for each of the available queue families, if any.
-   */
-  struct QueueFamilyIndices {
-    // 0 is obviously a valid queue family index, no guarantees on upper bound
-    // => just use optional
-    std::optional<uint32_t> graphicsFamily;
-    // it's possible the familes that support drawing and presentation are
-    // different
-    std::optional<uint32_t> presentFamily;
+    VkSwapchainKHR swapChain = VK_NULL_HANDLE;
+    std::vector<VkImage> swapChainImages;
+    std::vector<VkImageView> swapChainImageViews;
+    VkFormat swapChainImageFormat;
+    VkExtent2D swapChainExtent;
 
     /**
-     * It's likely these will be the same, but we'll treat them as if they
-     * could be different.
+     * Stores indices for each of the available queue families, if any.
      */
-    bool isComplete(void) const {
-      return this->graphicsFamily.has_value() &&
-             this->presentFamily.has_value();
-    }
-  };
+    struct QueueFamilyIndices {
+        // 0 is obviously a valid queue family index, no guarantees on upper
+        // bound
+        // => just use optional
+        std::optional<uint32_t> graphicsFamily;
+        // it's possible the familes that support drawing and presentation are
+        // different
+        std::optional<uint32_t> presentFamily;
 
-  /**
-   * Stores information about surface properties for purposes of determining
-   * swap chain support.
-   */
-  struct SwapChainSupportDetails {
-    // basic surface capabilities (min/max number of images in swap chian,
-    // min/max width and height of images)
-    VkSurfaceCapabilitiesKHR capabilities;
-    // surface formats (pixel format, color space)
-    std::vector<VkSurfaceFormatKHR> formats;
-    // available presentation modes
-    std::vector<VkPresentModeKHR> presentModes;
-  };
+        /**
+         * It's likely these will be the same, but we'll treat them as if they
+         * could be different.
+         */
+        bool isComplete(void) const {
+            return this->graphicsFamily.has_value() &&
+                   this->presentFamily.has_value();
+        }
+    };
 
-private:
-  /**
-   * Initialize GLFW and create a window.
-   */
-  void initWindow(void);
+    /**
+     * Stores information about surface properties for purposes of determining
+     * swap chain support.
+     */
+    struct SwapChainSupportDetails {
+        // basic surface capabilities (min/max number of images in swap chian,
+        // min/max width and height of images)
+        VkSurfaceCapabilitiesKHR capabilities;
+        // surface formats (pixel format, color space)
+        std::vector<VkSurfaceFormatKHR> formats;
+        // available presentation modes
+        std::vector<VkPresentModeKHR> presentModes;
+    };
 
-  /**
-   * Call initializers for Vulkan objects.
-   */
-  void initVulkan(void);
+  private:
+    /**
+     * Initialize GLFW and create a window.
+     */
+    void initWindow(void);
 
-  /**
-   * Render frames until the window closes.
-   */
-  void mainLoop(void);
+    /**
+     * Call initializers for Vulkan objects.
+     */
+    void initVulkan(void);
 
-  /**
-   * Deallocate any resources used, in reverse order of creation, preferablly.
-   */
-  void cleanup(void);
+    /**
+     * Render frames until the window closes.
+     */
+    void mainLoop(void);
 
-  /**
-   * Create Vulkan instance for entire app.
-   */
-  void createInstance(void);
+    /**
+     * Deallocate any resources used, in reverse order of creation, preferablly.
+     */
+    void cleanup(void);
 
-  /**
-   * Determines whether the list of requested extensions is present in the list
-   * of available extensions given by the hardware.
-   */
-  bool checkExtensionSupport(const uint32_t requestedCnt,
-                             const char **const requested);
+    /**
+     * Create Vulkan instance for entire app.
+     */
+    void createInstance(void);
 
-  /**
-   * Determines whether the requested validation layers are supported by the
-   * driver.
-   */
-  bool checkValidationLayerSupport(void);
+    /**
+     * Determines whether the list of requested extensions is present in the
+     * list of available extensions given by the hardware.
+     */
+    bool checkExtensionSupport(const uint32_t requestedCnt,
+                               const char** const requested);
 
-  /**
-   * Create a surface to draw to and associate it with the GLFW window.
-   */
-  void createSurface(void);
+    /**
+     * Determines whether the requested validation layers are supported by the
+     * driver.
+     */
+    bool checkValidationLayerSupport(void);
 
-  /**
-   * Look for and select a graphics card in the system that supports the
-   * features we need.
-   */
-  void pickPhysicalDevice(void);
+    /**
+     * Create a surface to draw to and associate it with the GLFW window.
+     */
+    void createSurface(void);
 
-  /**
-   * Determine if a given physical device is suitable for the operations we want
-   * to perform.
-   */
-  bool isDeviceSuitable(const VkPhysicalDevice &device);
+    /**
+     * Look for and select a graphics card in the system that supports the
+     * features we need.
+     */
+    void pickPhysicalDevice(void);
 
-  /**
-   * Check which queue families are supported by the device.
-   */
-  struct QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
+    /**
+     * Determine if a given physical device is suitable for the operations we
+     * want to perform.
+     */
+    bool isDeviceSuitable(const VkPhysicalDevice& device);
 
-  /**
-   * Determines whether the requested device extensions are supported by the
-   * driver.
-   */
-  bool checkDeviceExtensionSupport(VkPhysicalDevice device);
+    /**
+     * Check which queue families are supported by the device.
+     */
+    struct QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
 
-  /**
-   * Create logical device to interface with chose physical device.
-   */
-  void createLogicalDevice(void);
+    /**
+     * Determines whether the requested device extensions are supported by the
+     * driver.
+     */
+    bool checkDeviceExtensionSupport(VkPhysicalDevice device);
 
-  /**
-   * Determines surface support properties.
-   */
-  struct SwapChainSupportDetails querySwapChainSupport(VkPhysicalDevice device);
+    /**
+     * Create logical device to interface with chose physical device.
+     */
+    void createLogicalDevice(void);
 
-  /**
-   * Choose best surface format (color depth) from those available.
-   */
-  VkSurfaceFormatKHR chooseSwapSurfaceFormat(
-      const std::vector<VkSurfaceFormatKHR> &availableFormats);
+    /**
+     * Determines surface support properties.
+     */
+    struct SwapChainSupportDetails
+    querySwapChainSupport(VkPhysicalDevice device);
 
-  /**
-   * Choose best presentation mode (conditions for "swapping" images to the
-   * screen) from those available.
-   */
-  VkPresentModeKHR chooseSwapPresentMode(
-      const std::vector<VkPresentModeKHR> &availablePresentModes);
+    /**
+     * Choose best surface format (color depth) from those available.
+     */
+    VkSurfaceFormatKHR chooseSwapSurfaceFormat(
+        const std::vector<VkSurfaceFormatKHR>& availableFormats);
 
-  /**
-   * Choose best swap extent (resolution of images in the swap chain) from thsoe
-   * available.
-   */
-  VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR &capabilities);
+    /**
+     * Choose best presentation mode (conditions for "swapping" images to the
+     * screen) from those available.
+     */
+    VkPresentModeKHR chooseSwapPresentMode(
+        const std::vector<VkPresentModeKHR>& availablePresentModes);
 
-  /**
-   * Create and configure a swap chain appropriate for our surface/window setup.
-   */
-  void createSwapChain(void);
+    /**
+     * Choose best swap extent (resolution of images in the swap chain) from
+     * thsoe available.
+     */
+    VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities);
 
-  /**
-   * Create a basic image view for every image in the swap chian so that we can
-   * use them as color targets.
-   */
-  void createImageViews(void);
+    /**
+     * Create and configure a swap chain appropriate for our surface/window
+     * setup.
+     */
+    void createSwapChain(void);
 
-  /**
-   * Helper function to build a shader module using bytecode read from SPIR-V
-   * shader.
-   */
-  VkShaderModule createShaderModule(const std::vector<std::byte> &code);
+    /**
+     * Create a basic image view for every image in the swap chian so that we
+     * can use them as color targets.
+     */
+    void createImageViews(void);
 
-  /**
-   * Create a basic graphics pipeline with a vertex and fragment shader,
-   * suitable for drawing a triangle.
-   */
-  void createGraphicsPipeline(void);
+    /**
+     * Helper function to build a shader module using bytecode read from SPIR-V
+     * shader.
+     */
+    VkShaderModule createShaderModule(const std::vector<std::byte>& code);
+
+    /**
+     * Create a basic graphics pipeline with a vertex and fragment shader,
+     * suitable for drawing a triangle.
+     */
+    void createGraphicsPipeline(void);
 };
 
 #endif // PIXLE_LOW_LEVEL_RENDERER_HPP

@@ -13,14 +13,14 @@
 #include "LowLevelRenderer.hpp"
 
 int main(void) {
-  LowLevelRenderer app;
+    LowLevelRenderer app;
 
-  try {
-    app.run();
-  } catch (const std::exception &e) { // any runtime error
-    std::cerr << e.what() << '\n';
-    return EXIT_FAILURE;
-  }
+    try {
+        app.run();
+    } catch (const std::exception& e) { // any runtime error
+        std::cerr << e.what() << '\n';
+        return EXIT_FAILURE;
+    }
 
-  return EXIT_SUCCESS;
+    return EXIT_SUCCESS;
 }
