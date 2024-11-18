@@ -15,10 +15,10 @@ static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv";
 
 // required validation layers and extensions that must be supported
-static const std::vector<const char *> validationLayers = {
+static const std::vector<const char*> validationLayers = {
     "VK_LAYER_KHRONOS_validation",
 };
-static const std::vector<const char *> deviceExtensions = {
+static const std::vector<const char*> deviceExtensions = {
     VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
 #ifdef NDEBUG
@@ -28,749 +28,856 @@ static const std::vector<const char *> deviceExtensions = {
 #endif
 
 void LowLevelRenderer::run(void) {
-  this->initWindow();
-  this->initVulkan();
-  this->mainLoop();
-  this->cleanup();
+    this->initWindow();
+    this->initVulkan();
+    this->mainLoop();
+    this->cleanup();
 }
 
 void LowLevelRenderer::initWindow(void) {
-  glfwInit(); // initializes the library (big suprise)
+    glfwInit(); // initializes the library (big suprise)
 
-  glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
-  glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);   // disable window resize
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);   // disable window resize
 
-  this->window =
-      glfwCreateWindow(WIDTH, HEIGHT, "Hello, triangle!", nullptr, nullptr);
+    this->window =
+        glfwCreateWindow(WIDTH, HEIGHT, "Hello, triangle!", nullptr, nullptr);
 }
 
 void LowLevelRenderer::initVulkan(void) {
-  this->createInstance();
-  this->createSurface();
-  this->pickPhysicalDevice();
-  this->createLogicalDevice();
-  this->createSwapChain();
-  this->createImageViews();
-  this->createGraphicsPipeline();
+    this->createInstance();
+    this->createSurface();
+    this->pickPhysicalDevice();
+    this->createLogicalDevice();
+    this->createSwapChain();
+    this->createImageViews();
+    this->createGraphicsPipeline();
 }
 
 void LowLevelRenderer::mainLoop(void) {
-  // keep the window open, until it shouldn't be
-  while (!glfwWindowShouldClose(this->window)) {
-    glfwPollEvents();
-  }
+    // keep the window open, until it shouldn't be
+    while (!glfwWindowShouldClose(this->window)) {
+        glfwPollEvents();
+    }
 }
 
 void LowLevelRenderer::cleanup(void) {
-  // unlike images, views are created by us
-  for (auto imageView : this->swapChainImageViews) {
-    vkDestroyImageView(this->logicalDevice, imageView, nullptr);
-  }
+    // unlike images, views are created by us
+    for (auto imageView : this->swapChainImageViews) {
+        vkDestroyImageView(this->logicalDevice, imageView, nullptr);
+    }
 
-  // note: swap chain images implicitly destroyed with swap chain
-  vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
+    // note: swap chain images implicitly destroyed with swap chain
+    vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
 
-  // logical device doesn't interact directly with instance; need to destroy it
-  // separately
-  // note: queues are implicitly destroyed with device
-  vkDestroyDevice(this->logicalDevice, nullptr);
+    // logical device doesn't interact directly with instance; need to destroy
+    // it separately note: queues are implicitly destroyed with device
+    vkDestroyDevice(this->logicalDevice, nullptr);
 
-  // doesn't matter which platform, all use the same surface destroy
-  vkDestroySurfaceKHR(this->instance, this->surface, nullptr);
+    // doesn't matter which platform, all use the same surface destroy
+    vkDestroySurfaceKHR(this->instance, this->surface, nullptr);
 
-  // instance only gets destroyed right before exit
-  // note: physicalDevice implicitly destroyed with instance
-  vkDestroyInstance(this->instance, nullptr);
+    // instance only gets destroyed right before exit
+    // note: physicalDevice implicitly destroyed with instance
+    vkDestroyInstance(this->instance, nullptr);
 
-  glfwDestroyWindow(this->window); // destroy internal resources
-  glfwTerminate();
+    glfwDestroyWindow(this->window); // destroy internal resources
+    glfwTerminate();
 }
 
 void LowLevelRenderer::createInstance(void) {
 #if ENABLE_VALIDATION_LAYERS
-  if (!this->checkValidationLayerSupport()) {
-    throw std::runtime_error("validation layers requested, but not available!");
-  }
+    if (!this->checkValidationLayerSupport()) {
+        throw std::runtime_error(
+            "validation layers requested, but not available!");
+    }
 #endif
 
-  /* this is all technically optional, but providing this info could allow the
-   * driver to do some optimizations */
-  VkApplicationInfo appInfo{
-      .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-      .pApplicationName = "Hello Triangle",
-      .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
-      .pEngineName = "No Engine",
-      .engineVersion = VK_MAKE_VERSION(1, 0, 0),
-      .apiVersion = VK_API_VERSION_1_3,
-  };
+    /* this is all technically optional, but providing this info could allow the
+     * driver to do some optimizations */
+    VkApplicationInfo appInfo{
+        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+        .pApplicationName = "Hello Triangle",
+        .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
+        .pEngineName = "No Engine",
+        .engineVersion = VK_MAKE_VERSION(1, 0, 0),
+        .apiVersion = VK_API_VERSION_1_3,
+    };
 
-  // need to ask GLFW which extensions in wants
-  uint32_t glfwExtensionCount = 0;
-  const char **glfwExtensions =
-      glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    // need to ask GLFW which extensions in wants
+    uint32_t glfwExtensionCount = 0;
+    const char** glfwExtensions =
+        glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
 
-  // check if the driver can support the extensions GLFW wants
-  if (!this->checkExtensionSupport(glfwExtensionCount, glfwExtensions)) {
-    throw std::runtime_error("GLFW extension requirements not met!");
-  }
+    // check if the driver can support the extensions GLFW wants
+    if (!this->checkExtensionSupport(glfwExtensionCount, glfwExtensions)) {
+        throw std::runtime_error("GLFW extension requirements not met!");
+    }
 
-  /* this one is ~not~ optional
-   * choose global extensions and validation layers */
-  VkInstanceCreateInfo createInfo{
-      .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-      .pApplicationInfo = &appInfo,
+    /* this one is ~not~ optional
+     * choose global extensions and validation layers */
+    VkInstanceCreateInfo createInfo{
+        .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .pApplicationInfo = &appInfo,
 
-  // global validation layers to enable
+    // global validation layers to enable
 #if ENABLE_VALIDATION_LAYERS
-      .enabledLayerCount = static_cast<uint32_t>(validationLayers.size()),
-      .ppEnabledLayerNames = validationLayers.data(),
+        .enabledLayerCount = static_cast<uint32_t>(validationLayers.size()),
+        .ppEnabledLayerNames = validationLayers.data(),
 #else
-      .enabledLayerCount = 0,
+        .enabledLayerCount = 0,
 #endif
 
-      // global extensions to enable
-      .enabledExtensionCount = glfwExtensionCount,
-      .ppEnabledExtensionNames = glfwExtensions,
-  };
+        // global extensions to enable
+        .enabledExtensionCount = glfwExtensionCount,
+        .ppEnabledExtensionNames = glfwExtensions,
+    };
 
-  // finally, create the instance
-  const VkResult result = vkCreateInstance(
-      &createInfo, /* allocater callback */ nullptr, &this->instance);
+    // finally, create the instance
+    const VkResult result = vkCreateInstance(
+        &createInfo, /* allocater callback */ nullptr, &this->instance);
 
-  if (result != VK_SUCCESS) {
-    throw std::runtime_error("failed to create instance!");
-  }
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error("failed to create instance!");
+    }
 }
 
 bool LowLevelRenderer::checkExtensionSupport(const uint32_t requestedCnt,
-                                             const char **const requested) {
-  uint32_t availableExtensionCnt = 0;
-  /* leave last parameter empty to get just the count so we can allocate a
-   * buffer */
-  vkEnumerateInstanceExtensionProperties(nullptr, &availableExtensionCnt,
-                                         nullptr);
+                                             const char** const requested) {
+    uint32_t availableExtensionCnt = 0;
+    /* leave last parameter empty to get just the count so we can allocate a
+     * buffer */
+    vkEnumerateInstanceExtensionProperties(nullptr, &availableExtensionCnt,
+                                           nullptr);
 
-  // determine which extensions are available
-  std::vector<VkExtensionProperties> availableExtensions(availableExtensionCnt);
-  vkEnumerateInstanceExtensionProperties(nullptr, &availableExtensionCnt,
-                                         availableExtensions.data());
+    // determine which extensions are available
+    std::vector<VkExtensionProperties> availableExtensions(
+        availableExtensionCnt);
+    vkEnumerateInstanceExtensionProperties(nullptr, &availableExtensionCnt,
+                                           availableExtensions.data());
 
-  std::cout << "\nAvailable global extensions:\n";
-  for (const auto &ext : availableExtensions) {
-    std::cout << '\t' << ext.extensionName << '\n';
-  }
-
-  // requested probably smaller than available
-  std::cout << "\nExtensions requested by GLFW:\n";
-  for (std::size_t i = 0; i < requestedCnt; ++i) {
-    std::cout << '\t' << requested[i];
-
-    bool found = false;
-    for (const auto &ext : availableExtensions) {
-      if (std::string(ext.extensionName) == std::string(requested[i])) {
-        std::cout << "\t(found)\n";
-        found = true;
-        break;
-      }
+    std::cout << "\nAvailable global extensions:\n";
+    for (const auto& ext : availableExtensions) {
+        std::cout << '\t' << ext.extensionName << '\n';
     }
 
-    if (!found) {
-      std::cout << "\t(not found)\n";
-      return false;
-    }
-  }
+    // requested probably smaller than available
+    std::cout << "\nExtensions requested by GLFW:\n";
+    for (std::size_t i = 0; i < requestedCnt; ++i) {
+        std::cout << '\t' << requested[i];
 
-  return true;
+        bool found = false;
+        for (const auto& ext : availableExtensions) {
+            if (std::string(ext.extensionName) == std::string(requested[i])) {
+                std::cout << "\t(found)\n";
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            std::cout << "\t(not found)\n";
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool LowLevelRenderer::checkValidationLayerSupport(void) {
-  // determine which layers are available
-  uint32_t layerCnt = 0;
-  vkEnumerateInstanceLayerProperties(&layerCnt, nullptr);
+    // determine which layers are available
+    uint32_t layerCnt = 0;
+    vkEnumerateInstanceLayerProperties(&layerCnt, nullptr);
 
-  std::vector<VkLayerProperties> availableLayers(layerCnt);
-  vkEnumerateInstanceLayerProperties(&layerCnt, availableLayers.data());
+    std::vector<VkLayerProperties> availableLayers(layerCnt);
+    vkEnumerateInstanceLayerProperties(&layerCnt, availableLayers.data());
 
-  std::cout << "\nAvailable validation layers:\n";
-  for (const auto &layer : availableLayers) {
-    std::cout << '\t' << layer.layerName << '\n';
-  }
-
-  // requested probably smaller than available
-  std::cout << "\nValidation layers requested:\n";
-  for (const auto &layer : validationLayers) {
-    std::cout << '\t' << layer;
-
-    bool found = false;
-    for (const auto &avail : availableLayers) {
-      if (std::string(avail.layerName) == std::string(layer)) {
-        std::cout << "\t(found)\n";
-        found = true;
-        break;
-      }
+    std::cout << "\nAvailable validation layers:\n";
+    for (const auto& layer : availableLayers) {
+        std::cout << '\t' << layer.layerName << '\n';
     }
 
-    if (!found) {
-      std::cout << "\t(not found)\n";
-      return false;
-    }
-  }
+    // requested probably smaller than available
+    std::cout << "\nValidation layers requested:\n";
+    for (const auto& layer : validationLayers) {
+        std::cout << '\t' << layer;
 
-  return true;
+        bool found = false;
+        for (const auto& avail : availableLayers) {
+            if (std::string(avail.layerName) == std::string(layer)) {
+                std::cout << "\t(found)\n";
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            std::cout << "\t(not found)\n";
+            return false;
+        }
+    }
+
+    return true;
 }
 
 void LowLevelRenderer::createSurface(void) {
-  // Wayland-specific code!
-  VkWaylandSurfaceCreateInfoKHR createInfo = {
-      .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
-      .display = glfwGetWaylandDisplay(),
-      .surface = glfwGetWaylandWindow(this->window),
-  };
+    // Wayland-specific code!
+    VkWaylandSurfaceCreateInfoKHR createInfo = {
+        .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
+        .display = glfwGetWaylandDisplay(),
+        .surface = glfwGetWaylandWindow(this->window),
+    };
 
-  // create the actual surface object
-  // note: technically this is a WSI extension function, but the standard loader
-  // includes it so we don't have to explicitly load it
-  if (vkCreateWaylandSurfaceKHR(this->instance, &createInfo, nullptr,
-                                &this->surface) != VK_SUCCESS) {
-    throw std::runtime_error("failed to create window surface!");
-  }
+    // create the actual surface object
+    // note: technically this is a WSI extension function, but the standard
+    // loader includes it so we don't have to explicitly load it
+    if (vkCreateWaylandSurfaceKHR(this->instance, &createInfo, nullptr,
+                                  &this->surface) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create window surface!");
+    }
 
-  // Platform-agnostic code! (GLFW will do the above, but with the subtle
-  // differences for the current platform
-  /* if (glfwCreateWindowSurface(this->instance, this->window, nullptr,
-   *                             &this->surface) != VK_SUCCESS) {
-   *   throw std::runtime_error("failed to create window surface!");
-   * } */
+    // Platform-agnostic code! (GLFW will do the above, but with the subtle
+    // differences for the current platform
+    /* if (glfwCreateWindowSurface(this->instance, this->window, nullptr,
+     *                             &this->surface) != VK_SUCCESS) {
+     *   throw std::runtime_error("failed to create window surface!");
+     * } */
 }
 
 void LowLevelRenderer::pickPhysicalDevice(void) {
-  // determine if there are any devices with Vulkan support
-  uint32_t deviceCnt = 0;
-  vkEnumeratePhysicalDevices(this->instance, &deviceCnt, nullptr);
+    // determine if there are any devices with Vulkan support
+    uint32_t deviceCnt = 0;
+    vkEnumeratePhysicalDevices(this->instance, &deviceCnt, nullptr);
 
-  if (deviceCnt == 0) {
-    throw std::runtime_error("failed to find GPUs with Vulkan support!");
-  }
-
-  // allocate buffer and retrieve devices
-  std::vector<VkPhysicalDevice> devices(deviceCnt);
-  vkEnumeratePhysicalDevices(this->instance, &deviceCnt, devices.data());
-
-  // check if any of the devices meet the requirements we need
-  std::cout << "\nAvailable physical devices:\n";
-  for (const auto &device : devices) {
-    VkPhysicalDeviceProperties deviceProperties;
-    vkGetPhysicalDeviceProperties(device, &deviceProperties);
-
-    std::cout << '\t' << deviceProperties.deviceName << '\n';
-
-    // just choose the first one we can use
-    if (this->physicalDevice == VK_NULL_HANDLE &&
-        this->isDeviceSuitable(device)) {
-      this->physicalDevice = device;
+    if (deviceCnt == 0) {
+        throw std::runtime_error("failed to find GPUs with Vulkan support!");
     }
-  }
 
-  // no devices we can use
-  if (this->physicalDevice == VK_NULL_HANDLE) {
-    throw std::runtime_error("failed to find a suitable GPU!");
-  }
+    // allocate buffer and retrieve devices
+    std::vector<VkPhysicalDevice> devices(deviceCnt);
+    vkEnumeratePhysicalDevices(this->instance, &deviceCnt, devices.data());
 
-  VkPhysicalDeviceProperties devProps;
-  vkGetPhysicalDeviceProperties(this->physicalDevice, &devProps);
-  std::cout << "\nChose physical device " << std::quoted(devProps.deviceName)
-            << '\n';
+    // check if any of the devices meet the requirements we need
+    std::cout << "\nAvailable physical devices:\n";
+    for (const auto& device : devices) {
+        VkPhysicalDeviceProperties deviceProperties;
+        vkGetPhysicalDeviceProperties(device, &deviceProperties);
+
+        std::cout << '\t' << deviceProperties.deviceName << '\n';
+
+        // just choose the first one we can use
+        if (this->physicalDevice == VK_NULL_HANDLE &&
+            this->isDeviceSuitable(device)) {
+            this->physicalDevice = device;
+        }
+    }
+
+    // no devices we can use
+    if (this->physicalDevice == VK_NULL_HANDLE) {
+        throw std::runtime_error("failed to find a suitable GPU!");
+    }
+
+    VkPhysicalDeviceProperties devProps;
+    vkGetPhysicalDeviceProperties(this->physicalDevice, &devProps);
+    std::cout << "\nChose physical device " << std::quoted(devProps.deviceName)
+              << '\n';
 }
 
-bool LowLevelRenderer::isDeviceSuitable(const VkPhysicalDevice &device) {
-  // query for basic properties
-  // (e.g., name, type, supported Vulkan version)
-  /* VkPhysicalDeviceProperties deviceProperties;
-   * vkGetPhysicalDeviceProperties(device, &deviceProperties); */
+bool LowLevelRenderer::isDeviceSuitable(const VkPhysicalDevice& device) {
+    // query for basic properties
+    // (e.g., name, type, supported Vulkan version)
+    /* VkPhysicalDeviceProperties deviceProperties;
+     * vkGetPhysicalDeviceProperties(device, &deviceProperties); */
 
-  // query for optional features
-  // (e.g., texture compression, 64-bit floats, multi-viewport rendering)
-  /* VkPhysicalDeviceFeatures deviceFeatures;
-   * vkGetPhysicalDeviceFeatures(device, &deviceFeatures); */
+    // query for optional features
+    // (e.g., texture compression, 64-bit floats, multi-viewport rendering)
+    /* VkPhysicalDeviceFeatures deviceFeatures;
+     * vkGetPhysicalDeviceFeatures(device, &deviceFeatures); */
 
-  // there are other things we can query
-  // (e.g., device memory, queue families)
-  const auto indices = this->findQueueFamilies(device);
+    // there are other things we can query
+    // (e.g., device memory, queue families)
+    const auto indices = this->findQueueFamilies(device);
 
-  bool extensionsSupported = checkDeviceExtensionSupport(device);
+    bool extensionsSupported = checkDeviceExtensionSupport(device);
 
-  // if we have swap chains, see if they're adequate
-  bool swapChainAdequate = false;
-  if (extensionsSupported) {
-    auto swapChainSupport = this->querySwapChainSupport(device);
-    // for now we just want one supported image format and one supported
-    // presentation mode
-    swapChainAdequate = !swapChainSupport.formats.empty() &&
-                        !swapChainSupport.presentModes.empty();
-  }
+    // if we have swap chains, see if they're adequate
+    bool swapChainAdequate = false;
+    if (extensionsSupported) {
+        auto swapChainSupport = this->querySwapChainSupport(device);
+        // for now we just want one supported image format and one supported
+        // presentation mode
+        swapChainAdequate = !swapChainSupport.formats.empty() &&
+                            !swapChainSupport.presentModes.empty();
+    }
 
-  return indices.isComplete() && extensionsSupported && swapChainAdequate;
+    return indices.isComplete() && extensionsSupported && swapChainAdequate;
 }
 
 struct LowLevelRenderer::QueueFamilyIndices
 LowLevelRenderer::findQueueFamilies(VkPhysicalDevice device) {
-  // assign index to queue familes that could be found
-  struct QueueFamilyIndices indices;
+    // assign index to queue familes that could be found
+    struct QueueFamilyIndices indices;
 
-  // query for available queue families
-  uint32_t queueFamilyCnt = 0;
-  vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCnt, nullptr);
+    // query for available queue families
+    uint32_t queueFamilyCnt = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCnt, nullptr);
 
-  std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCnt);
-  vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCnt,
-                                           queueFamilies.data());
+    std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCnt);
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCnt,
+                                             queueFamilies.data());
 
-  for (uint32_t i = 0; i < queueFamilies.size(); ++i) {
-    // check for drawing support
-    if (queueFamilies.at(i).queueFlags & VK_QUEUE_GRAPHICS_BIT) {
-      indices.graphicsFamily = i;
+    for (uint32_t i = 0; i < queueFamilies.size(); ++i) {
+        // check for drawing support
+        if (queueFamilies.at(i).queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+            indices.graphicsFamily = i;
+        }
+
+        // check for present support
+        VkBool32 presentSupport = VK_FALSE;
+        vkGetPhysicalDeviceSurfaceSupportKHR(device, i, this->surface,
+                                             &presentSupport);
+        if (presentSupport) {
+            indices.presentFamily = i;
+        }
+
+        // early exit if we've already found all the fams we need
+        if (indices.isComplete()) {
+            break;
+        }
     }
 
-    // check for present support
-    VkBool32 presentSupport = VK_FALSE;
-    vkGetPhysicalDeviceSurfaceSupportKHR(device, i, this->surface,
-                                         &presentSupport);
-    if (presentSupport) {
-      indices.presentFamily = i;
-    }
-
-    // early exit if we've already found all the fams we need
-    if (indices.isComplete()) {
-      break;
-    }
-  }
-
-  return indices;
+    return indices;
 }
 
 bool LowLevelRenderer::checkDeviceExtensionSupport(VkPhysicalDevice device) {
-  // query for available extensions
-  uint32_t extensionCnt = 0;
-  vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCnt, nullptr);
+    // query for available extensions
+    uint32_t extensionCnt = 0;
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCnt,
+                                         nullptr);
 
-  std::vector<VkExtensionProperties> availableExtensions(extensionCnt);
-  vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCnt,
-                                       availableExtensions.data());
+    std::vector<VkExtensionProperties> availableExtensions(extensionCnt);
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCnt,
+                                         availableExtensions.data());
 
-  /* std::unordered_set<std::string>
-  * requiredExtensions(deviceExtensions.begin(), deviceExtensions.end());
-  * for (const auto &extension : availableExtensions) {
-  *   requiredExtensions.erase(extension.extensionName);
-  * }
+    /* std::unordered_set<std::string>
+    * requiredExtensions(deviceExtensions.begin(), deviceExtensions.end());
+    * for (const auto &extension : availableExtensions) {
+    *   requiredExtensions.erase(extension.extensionName);
+    * }
 
-  * return requiredExtensions.empty(); */
+    * return requiredExtensions.empty(); */
 
-  // check if requested extensions are among them
-  std::cout << "\nAvailable device extensions:\n";
-  for (const auto &extension : availableExtensions) {
-    std::cout << '\t' << extension.extensionName << '\n';
-  }
-
-  // requested probably smaller than available
-  std::cout << "\nExtensions required by the application:\n";
-  for (const auto &extension : deviceExtensions) {
-    std::cout << '\t' << extension;
-
-    bool found = false;
-    for (const auto &avail : availableExtensions) {
-      if (std::string(avail.extensionName) == std::string(extension)) {
-        std::cout << "\t(found)\n";
-        found = true;
-        break;
-      }
+    // check if requested extensions are among them
+    std::cout << "\nAvailable device extensions:\n";
+    for (const auto& extension : availableExtensions) {
+        std::cout << '\t' << extension.extensionName << '\n';
     }
 
-    if (!found) {
-      std::cout << "\t(not found)\n";
-      return false;
-    }
-  }
+    // requested probably smaller than available
+    std::cout << "\nExtensions required by the application:\n";
+    for (const auto& extension : deviceExtensions) {
+        std::cout << '\t' << extension;
 
-  return true;
+        bool found = false;
+        for (const auto& avail : availableExtensions) {
+            if (std::string(avail.extensionName) == std::string(extension)) {
+                std::cout << "\t(found)\n";
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            std::cout << "\t(not found)\n";
+            return false;
+        }
+    }
+
+    return true;
 }
 
 void LowLevelRenderer::createLogicalDevice(void) {
-  // TODO: This seems kinda stupid, no? Why not store the indices struct as a
-  // class memeber?
-  const auto indices = this->findQueueFamilies(this->physicalDevice);
+    // TODO: This seems kinda stupid, no? Why not store the indices struct as a
+    // class memeber?
+    const auto indices = this->findQueueFamilies(this->physicalDevice);
 
-  // only need to create one queue per unique family (they could be the same)
-  std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
-  std::unordered_set<uint32_t> uniqueQueueFamilies = {
-      indices.graphicsFamily.value(), indices.presentFamily.value()};
+    // only need to create one queue per unique family (they could be the same)
+    std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
+    std::unordered_set<uint32_t> uniqueQueueFamilies = {
+        indices.graphicsFamily.value(), indices.presentFamily.value()};
 
-  // queue priority required even if there's only one queue
-  float queuePriority = 1.0f;
+    // queue priority required even if there's only one queue
+    float queuePriority = 1.0f;
 
-  for (const auto queueFamily : uniqueQueueFamilies) {
-    // create a single queue in each of the unique families
-    queueCreateInfos.push_back(VkDeviceQueueCreateInfo{
-        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-        .queueFamilyIndex = queueFamily,
-        .queueCount = 1,
-        .pQueuePriorities = &queuePriority,
-    });
-  }
+    for (const auto queueFamily : uniqueQueueFamilies) {
+        // create a single queue in each of the unique families
+        queueCreateInfos.push_back(VkDeviceQueueCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+            .queueFamilyIndex = queueFamily,
+            .queueCount = 1,
+            .pQueuePriorities = &queuePriority,
+        });
+    }
 
-  // don't need any features right now
-  VkPhysicalDeviceFeatures deviceFeatures = {};
+    // don't need any features right now
+    VkPhysicalDeviceFeatures deviceFeatures = {};
 
-  VkDeviceCreateInfo createInfo = {
-      .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+    VkDeviceCreateInfo createInfo = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
 
-      // queues
-      .queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size()),
-      .pQueueCreateInfos = queueCreateInfos.data(),
+        // queues
+        .queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size()),
+        .pQueueCreateInfos = queueCreateInfos.data(),
 
 // validation layers (deprecated, included for compatibility)
 #if ENABLE_VALIDATION_LAYERS
-      .enabledLayerCount = static_cast<uint32_t>(validationLayers.size()),
-      .ppEnabledLayerNames = validationLayers.data(),
+        .enabledLayerCount = static_cast<uint32_t>(validationLayers.size()),
+        .ppEnabledLayerNames = validationLayers.data(),
 #else
-      .enabledLayerCount = 0,
+        .enabledLayerCount = 0,
 #endif
 
-      // extensions (don't need any for now)
-      .enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
-      .ppEnabledExtensionNames = deviceExtensions.data(),
+        // extensions (don't need any for now)
+        .enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
+        .ppEnabledExtensionNames = deviceExtensions.data(),
 
-      // features
-      .pEnabledFeatures = &deviceFeatures,
-  };
+        // features
+        .pEnabledFeatures = &deviceFeatures,
+    };
 
-  // finally, ask the driver to create the logical device
-  if (vkCreateDevice(this->physicalDevice, &createInfo, nullptr,
-                     &this->logicalDevice) != VK_SUCCESS) {
-    throw std::runtime_error("failed to create logical device!");
-  }
+    // finally, ask the driver to create the logical device
+    if (vkCreateDevice(this->physicalDevice, &createInfo, nullptr,
+                       &this->logicalDevice) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create logical device!");
+    }
 
-  // get handles to the queues created with the device
-  // note: we can just use index 0 since we only have one queue per family
-  vkGetDeviceQueue(this->logicalDevice, indices.graphicsFamily.value(), 0,
-                   &this->graphicsQueue);
-  vkGetDeviceQueue(this->logicalDevice, indices.presentFamily.value(), 0,
-                   &this->presentQueue);
+    // get handles to the queues created with the device
+    // note: we can just use index 0 since we only have one queue per family
+    vkGetDeviceQueue(this->logicalDevice, indices.graphicsFamily.value(), 0,
+                     &this->graphicsQueue);
+    vkGetDeviceQueue(this->logicalDevice, indices.presentFamily.value(), 0,
+                     &this->presentQueue);
 }
 
 struct LowLevelRenderer::SwapChainSupportDetails
 LowLevelRenderer::querySwapChainSupport(VkPhysicalDevice device) {
-  struct SwapChainSupportDetails details;
+    struct SwapChainSupportDetails details;
 
-  // query surface capabilities
-  vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, this->surface,
-                                            &details.capabilities);
+    // query surface capabilities
+    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, this->surface,
+                                              &details.capabilities);
 
-  // query support surface formats
-  uint32_t formatCnt = 0;
-  vkGetPhysicalDeviceSurfaceFormatsKHR(device, this->surface, &formatCnt,
-                                       nullptr);
-
-  if (formatCnt != 0) {
-    details.formats.resize(formatCnt);
+    // query support surface formats
+    uint32_t formatCnt = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(device, this->surface, &formatCnt,
-                                         details.formats.data());
-  }
+                                         nullptr);
 
-  // query supported presentation modes
-  uint32_t presentModeCnt = 0;
-  vkGetPhysicalDeviceSurfacePresentModesKHR(device, this->surface,
-                                            &presentModeCnt, nullptr);
+    if (formatCnt != 0) {
+        details.formats.resize(formatCnt);
+        vkGetPhysicalDeviceSurfaceFormatsKHR(device, this->surface, &formatCnt,
+                                             details.formats.data());
+    }
 
-  if (presentModeCnt != 0) {
-    details.presentModes.resize(presentModeCnt);
-    vkGetPhysicalDeviceSurfacePresentModesKHR(
-        device, this->surface, &presentModeCnt, details.presentModes.data());
-  }
+    // query supported presentation modes
+    uint32_t presentModeCnt = 0;
+    vkGetPhysicalDeviceSurfacePresentModesKHR(device, this->surface,
+                                              &presentModeCnt, nullptr);
 
-  return details;
+    if (presentModeCnt != 0) {
+        details.presentModes.resize(presentModeCnt);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(device, this->surface,
+                                                  &presentModeCnt,
+                                                  details.presentModes.data());
+    }
+
+    return details;
 }
 
 VkSurfaceFormatKHR LowLevelRenderer::chooseSwapSurfaceFormat(
-    const std::vector<VkSurfaceFormatKHR> &availableFormats) {
-  // format specifies color channels and types, colorSpace indicates wheter SRGB
-  // is supported or not
-  for (const auto &availableFormat : availableFormats) {
-    if (availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB &&
-        availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-      return availableFormat;
+    const std::vector<VkSurfaceFormatKHR>& availableFormats) {
+    // format specifies color channels and types, colorSpace indicates wheter
+    // SRGB is supported or not
+    for (const auto& availableFormat : availableFormats) {
+        if (availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB &&
+            availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+            return availableFormat;
+        }
     }
-  }
 
-  // failing our preference for the standard format + SRGB, just get the first
-  // one :(
-  return availableFormats.at(0);
+    // failing our preference for the standard format + SRGB, just get the first
+    // one :(
+    return availableFormats.at(0);
 }
 
 VkPresentModeKHR LowLevelRenderer::chooseSwapPresentMode(
-    const std::vector<VkPresentModeKHR> &availablePresentModes) {
-  // check if mailbox mode (triple buffering) is available to improve latency
-  for (const auto &availablePresentMode : availablePresentModes) {
-    if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
-      return availablePresentMode;
+    const std::vector<VkPresentModeKHR>& availablePresentModes) {
+    // check if mailbox mode (triple buffering) is available to improve latency
+    for (const auto& availablePresentMode : availablePresentModes) {
+        if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
+            return availablePresentMode;
+        }
     }
-  }
 
-  // the only present mode guaranteed to exist
-  // (vertical sync)
-  return VK_PRESENT_MODE_FIFO_KHR;
+    // the only present mode guaranteed to exist
+    // (vertical sync)
+    return VK_PRESENT_MODE_FIFO_KHR;
 }
 
 VkExtent2D LowLevelRenderer::chooseSwapExtent(
-    const VkSurfaceCapabilitiesKHR &capabilities) {
-  if (capabilities.currentExtent.width ==
-          std::numeric_limits<uint32_t>::max() &&
-      capabilities.currentExtent.height ==
-          std::numeric_limits<uint32_t>::max()) {
-    // width/height set to special max val, need to choose best pixel resolution
-    // manually
-    int width = 0, height = 0;
-    glfwGetFramebufferSize(this->window, &width, &height);
+    const VkSurfaceCapabilitiesKHR& capabilities) {
+    if (capabilities.currentExtent.width ==
+            std::numeric_limits<uint32_t>::max() &&
+        capabilities.currentExtent.height ==
+            std::numeric_limits<uint32_t>::max()) {
+        // width/height set to special max val, need to choose best pixel
+        // resolution manually
+        int width = 0, height = 0;
+        glfwGetFramebufferSize(this->window, &width, &height);
 
-    return {
-        // clamp values w/in range supported by driver (GLFW window is bigger
-        // than supported swap image????)
-        .width = std::clamp(static_cast<uint32_t>(width),
-                            capabilities.minImageExtent.width,
-                            capabilities.maxImageExtent.width),
-        .height = std::clamp(static_cast<uint32_t>(height),
-                             capabilities.minImageExtent.height,
-                             capabilities.maxImageExtent.height),
-    };
-  }
+        return {
+            // clamp values w/in range supported by driver (GLFW window is
+            // bigger
+            // than supported swap image????)
+            .width = std::clamp(static_cast<uint32_t>(width),
+                                capabilities.minImageExtent.width,
+                                capabilities.maxImageExtent.width),
+            .height = std::clamp(static_cast<uint32_t>(height),
+                                 capabilities.minImageExtent.height,
+                                 capabilities.maxImageExtent.height),
+        };
+    }
 
-  // width/height already set, just match the window resolution
-  return capabilities.currentExtent;
+    // width/height already set, just match the window resolution
+    return capabilities.currentExtent;
 }
 
 void LowLevelRenderer::createSwapChain(void) {
-  // query all the information we need to make decisions about configuration
-  const auto swapChainSupport = querySwapChainSupport(this->physicalDevice);
+    // query all the information we need to make decisions about configuration
+    const auto swapChainSupport = querySwapChainSupport(this->physicalDevice);
 
-  const auto surfaceFormat =
-      this->chooseSwapSurfaceFormat(swapChainSupport.formats);
-  const auto presentMode =
-      this->chooseSwapPresentMode(swapChainSupport.presentModes);
-  const auto extent = this->chooseSwapExtent(swapChainSupport.capabilities);
+    const auto surfaceFormat =
+        this->chooseSwapSurfaceFormat(swapChainSupport.formats);
+    const auto presentMode =
+        this->chooseSwapPresentMode(swapChainSupport.presentModes);
+    const auto extent = this->chooseSwapExtent(swapChainSupport.capabilities);
 
-  // request one more image than the minimum to reduce application waiting time
-  // when requesting images from the swap chain
-  uint32_t imageCnt = swapChainSupport.capabilities.minImageCount + 1;
+    // request one more image than the minimum to reduce application waiting
+    // time when requesting images from the swap chain
+    uint32_t imageCnt = swapChainSupport.capabilities.minImageCount + 1;
 
-  // clamp to max
-  // note: 0 is a special value that means there is no max
-  if (swapChainSupport.capabilities.maxImageCount &&
-      imageCnt > swapChainSupport.capabilities.maxImageCount) {
-    imageCnt = swapChainSupport.capabilities.maxImageCount;
-  }
+    // clamp to max
+    // note: 0 is a special value that means there is no max
+    if (swapChainSupport.capabilities.maxImageCount &&
+        imageCnt > swapChainSupport.capabilities.maxImageCount) {
+        imageCnt = swapChainSupport.capabilities.maxImageCount;
+    }
 
-  VkSwapchainCreateInfoKHR createInfo = {
-      .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+    VkSwapchainCreateInfoKHR createInfo = {
+        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
 
-      // which surface should images be rendered to?
-      .surface = this->surface,
+        // which surface should images be rendered to?
+        .surface = this->surface,
 
-      // details of swap chain images
-      .minImageCount = imageCnt,
-      .imageFormat = surfaceFormat.format,
-      .imageColorSpace = surfaceFormat.colorSpace,
-      .imageExtent = extent,
-      .imageArrayLayers = 1, // only relevant for stereoscopic 3D (lmao)
-      .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        // details of swap chain images
+        .minImageCount = imageCnt,
+        .imageFormat = surfaceFormat.format,
+        .imageColorSpace = surfaceFormat.colorSpace,
+        .imageExtent = extent,
+        .imageArrayLayers = 1, // only relevant for stereoscopic 3D (lmao)
+        .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
 
-      // transforms (rotations, flips, etc.) can be applied to entire image
-      // we'll just leave them alone, though
-      .preTransform = swapChainSupport.capabilities.currentTransform,
+        // transforms (rotations, flips, etc.) can be applied to entire image
+        // we'll just leave them alone, though
+        .preTransform = swapChainSupport.capabilities.currentTransform,
 
-      // should the alpha channel be used for blending w/ other windows in the
-      // window system?
-      // we'll just ignore the alpha channel
-      .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+        // should the alpha channel be used for blending w/ other windows in the
+        // window system?
+        // we'll just ignore the alpha channel
+        .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
 
-      // when should images be accepted from the application and presented to
-      // the screen?
-      .presentMode = presentMode,
+        // when should images be accepted from the application and presented to
+        // the screen?
+        .presentMode = presentMode,
 
-      // clips triangles obscured by other windows
-      .clipped = VK_TRUE,
+        // clips triangles obscured by other windows
+        .clipped = VK_TRUE,
 
-      // for now we'll pretend we never need to recreate the swap chain
-      .oldSwapchain = VK_NULL_HANDLE,
+        // for now we'll pretend we never need to recreate the swap chain
+        .oldSwapchain = VK_NULL_HANDLE,
 
-      // more details filled in below
-  };
+        // more details filled in below
+    };
 
-  // how to handle images used by multiple queues (graphics and presentation)
-  const auto indices = this->findQueueFamilies(this->physicalDevice);
-  uint32_t queueFamilyIndices[] = {indices.graphicsFamily.value(),
-                                   indices.presentFamily.value()};
+    // how to handle images used by multiple queues (graphics and presentation)
+    const auto indices = this->findQueueFamilies(this->physicalDevice);
+    uint32_t queueFamilyIndices[] = {indices.graphicsFamily.value(),
+                                     indices.presentFamily.value()};
 
-  if (indices.graphicsFamily != indices.presentFamily) {
-    // queues are actually different, we'll settle for the performance loss of
-    // using concurrent mode to share images
-    createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+    if (indices.graphicsFamily != indices.presentFamily) {
+        // queues are actually different, we'll settle for the performance loss
+        // of using concurrent mode to share images
+        createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
 
-    // must specify sharing details in advance
-    createInfo.queueFamilyIndexCount = 2;
-    createInfo.pQueueFamilyIndices = queueFamilyIndices;
-  } else {
-    // queues are the same (likely), must obviously use exclusive mode
-    createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        // must specify sharing details in advance
+        createInfo.queueFamilyIndexCount = 2;
+        createInfo.pQueueFamilyIndices = queueFamilyIndices;
+    } else {
+        // queues are the same (likely), must obviously use exclusive mode
+        createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-    createInfo.queueFamilyIndexCount = 0;     // optional
-    createInfo.pQueueFamilyIndices = nullptr; // optional
-  }
+        createInfo.queueFamilyIndexCount = 0;     // optional
+        createInfo.pQueueFamilyIndices = nullptr; // optional
+    }
 
-  // ~finally~ create the swapchain
-  if (vkCreateSwapchainKHR(this->logicalDevice, &createInfo, nullptr,
-                           &this->swapChain) != VK_SUCCESS) {
-    throw std::runtime_error("failed to create swap chain!");
-  }
+    // ~finally~ create the swapchain
+    if (vkCreateSwapchainKHR(this->logicalDevice, &createInfo, nullptr,
+                             &this->swapChain) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create swap chain!");
+    }
 
-  // retrieve swap chain image handles created by the driver
-  // note: we only specified min number of images, driver could make more
-  vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
-                          nullptr);
-  swapChainImages.resize(imageCnt);
+    // retrieve swap chain image handles created by the driver
+    // note: we only specified min number of images, driver could make more
+    vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
+                            nullptr);
+    swapChainImages.resize(imageCnt);
 
-  vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
-                          swapChainImages.data());
+    vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
+                            swapChainImages.data());
 
-  // store the image format and extent for later
-  this->swapChainImageFormat = surfaceFormat.format;
-  this->swapChainExtent = extent;
+    // store the image format and extent for later
+    this->swapChainImageFormat = surfaceFormat.format;
+    this->swapChainExtent = extent;
 }
 
 void LowLevelRenderer::createImageViews(void) {
-  this->swapChainImageViews.resize(swapChainImages.size());
+    this->swapChainImageViews.resize(swapChainImages.size());
 
-  for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
-    VkImageViewCreateInfo createInfo = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .image = this->swapChainImages.at(i),
+    for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
+        VkImageViewCreateInfo createInfo = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .image = this->swapChainImages.at(i),
 
-        // specify how the image should be interpreted
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = this->swapChainImageFormat,
+            // specify how the image should be interpreted
+            .viewType = VK_IMAGE_VIEW_TYPE_2D,
+            .format = this->swapChainImageFormat,
 
-        // allows you to swizzle the color channels around, or map them to
-        // constants
-        .components =
-            {
-                .r = VK_COMPONENT_SWIZZLE_IDENTITY,
-                .g = VK_COMPONENT_SWIZZLE_IDENTITY,
-                .b = VK_COMPONENT_SWIZZLE_IDENTITY,
-                .a = VK_COMPONENT_SWIZZLE_IDENTITY,
-            },
+            // allows you to swizzle the color channels around, or map them to
+            // constants
+            .components =
+                {
+                    .r = VK_COMPONENT_SWIZZLE_IDENTITY,
+                    .g = VK_COMPONENT_SWIZZLE_IDENTITY,
+                    .b = VK_COMPONENT_SWIZZLE_IDENTITY,
+                    .a = VK_COMPONENT_SWIZZLE_IDENTITY,
+                },
 
-        // describes the image's purpose and which part to access
-        // we'll use them as color targets w/ no mipmapping levels or multiple
-        // layers
-        .subresourceRange =
-            {
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .baseMipLevel = 0,
-                .levelCount = 1,
-                .baseArrayLayer = 0,
-                .layerCount = 1,
-            },
-    };
+            // describes the image's purpose and which part to access
+            // we'll use them as color targets w/ no mipmapping levels or
+            // multiple layers
+            .subresourceRange =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .baseMipLevel = 0,
+                    .levelCount = 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+        };
 
-    if (vkCreateImageView(this->logicalDevice, &createInfo, nullptr,
-                          &this->swapChainImageViews.at(i)) != VK_SUCCESS) {
-      throw std::runtime_error("failed to create image views!");
+        if (vkCreateImageView(this->logicalDevice, &createInfo, nullptr,
+                              &this->swapChainImageViews.at(i)) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create image views!");
+        }
     }
-  }
 }
 
 /**
  * Helper function to load binary data from SPIR-V files.
  */
-static std::vector<std::byte> readFile(const std::string &filename) {
-  // start at the end of the file, open as binary
-  std::ifstream file(filename, std::ios::ate | std::ios::binary);
+static std::vector<std::byte> readFile(const std::string& filename) {
+    // start at the end of the file, open as binary
+    std::ifstream file(filename, std::ios::ate | std::ios::binary);
 
-  if (!file.is_open()) {
-    throw std::runtime_error("failed to open file!");
-  }
+    if (!file.is_open()) {
+        throw std::runtime_error("failed to open file!");
+    }
 
-  // from the end, we can allocate a buffer first!
-  std::size_t fileSize = static_cast<std::size_t>(file.tellg());
-  std::vector<std::byte> buffer(fileSize);
+    // from the end, we can allocate a buffer first!
+    std::size_t fileSize = static_cast<std::size_t>(file.tellg());
+    std::vector<std::byte> buffer(fileSize);
 
-  // seek back to the beginning, read all bytes at once
-  file.seekg(0);
-  file.read(reinterpret_cast<char *>(buffer.data()), fileSize);
+    // seek back to the beginning, read all bytes at once
+    file.seekg(0);
+    file.read(reinterpret_cast<char*>(buffer.data()), fileSize);
 
-  file.close();
-  return buffer;
+    file.close();
+    return buffer;
 }
 
 VkShaderModule
-LowLevelRenderer::createShaderModule(const std::vector<std::byte> &code) {
-  VkShaderModuleCreateInfo createInfo = {
-      .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+LowLevelRenderer::createShaderModule(const std::vector<std::byte>& code) {
+    VkShaderModuleCreateInfo createInfo = {
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
 
-      // size specified in bytes, buffer viewed as uint32_t*
-      .codeSize = code.size(),
-      .pCode = reinterpret_cast<const uint32_t *>(code.data()),
-  };
+        // size specified in bytes, buffer viewed as uint32_t*
+        .codeSize = code.size(),
+        .pCode = reinterpret_cast<const uint32_t*>(code.data()),
+    };
 
-  VkShaderModule shaderModule = VK_NULL_HANDLE;
-  if (vkCreateShaderModule(this->logicalDevice, &createInfo, nullptr,
-                           &shaderModule) != VK_SUCCESS) {
-    throw std::runtime_error("failed to create shader module!");
-  }
+    VkShaderModule shaderModule = VK_NULL_HANDLE;
+    if (vkCreateShaderModule(this->logicalDevice, &createInfo, nullptr,
+                             &shaderModule) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create shader module!");
+    }
 
-  return shaderModule;
+    return shaderModule;
 }
 
 void LowLevelRenderer::createGraphicsPipeline(void) {
-  /* ---------------------------- */
-  /* Programmable Pipeline Stages */
-  /* ---------------------------- */
+    /* ---------------------------- */
+    /* Programmable Pipeline Stages */
+    /* ---------------------------- */
 
-  // load the bytecode of the two shaders
-  const auto vertShaderCode = readFile(VERTEX_SHADER_FILE),
-             fragShaderCode = readFile(FRAGMENT_SHADER_FILE);
+    // load the bytecode of the two shaders
+    const auto vertShaderCode = readFile(VERTEX_SHADER_FILE),
+               fragShaderCode = readFile(FRAGMENT_SHADER_FILE);
 
-  std::cout << "\nSize of vertex shader:\t" << vertShaderCode.size() << "B\n"
-            << "Size of fragment shader:\t" << fragShaderCode.size() << "B\n";
+    std::cout << "\nSize of vertex shader:\t" << vertShaderCode.size() << "B\n"
+              << "Size of fragment shader:\t" << fragShaderCode.size() << "B\n";
 
-  // wrap bytecode in shader modules
-  const auto vertShaderModule = this->createShaderModule(vertShaderCode),
-             fragShaderModule = this->createShaderModule(fragShaderCode);
+    // wrap bytecode in shader modules
+    const auto vertShaderModule = this->createShaderModule(vertShaderCode),
+               fragShaderModule = this->createShaderModule(fragShaderCode);
 
-  // create shader pipeline stages
-  VkPipelineShaderStageCreateInfo shaderStages[] = {
-      VkPipelineShaderStageCreateInfo{
-          .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-          .stage = VK_SHADER_STAGE_VERTEX_BIT,
+    // configure shader pipeline stages
+    VkPipelineShaderStageCreateInfo shaderStages[] = {
+        VkPipelineShaderStageCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_VERTEX_BIT,
 
-          // shader module and entry point
-          .module = vertShaderModule,
-          .pName = "main",
-      },
+            // shader module and entry point
+            .module = vertShaderModule,
+            .pName = "main",
+        },
 
-      VkPipelineShaderStageCreateInfo{
-          .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-          .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+        VkPipelineShaderStageCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
 
-          // shader module and entry point
-          .module = fragShaderModule,
-          .pName = "main",
-      },
-  };
+            // shader module and entry point
+            .module = fragShaderModule,
+            .pName = "main",
+        },
+    };
 
-  /* ------------------------------ */
-  /* Fixed-Function Pipeline Stages */
-  /* ------------------------------ */
+    /* ------------------------------ */
+    /* Fixed-Function Pipeline Stages */
+    /* ------------------------------ */
 
-  // we're allowed to delete the shader modules once the pipeline is created
-  vkDestroyShaderModule(this->logicalDevice, fragShaderModule, nullptr);
-  vkDestroyShaderModule(this->logicalDevice, vertShaderModule, nullptr);
+    // Dynamic State
+    // these config values will be ignored, and we're required to set them at
+    // drawing time
+    /* const std::vector<VkDynamicState> dynamicStates = {
+    *     VK_DYNAMIC_STATE_VIEWPORT,
+    *     VK_DYNAMIC_STATE_SCISSOR,
+    * };
+
+    * VkPipelineDynamicStateCreateInfo dynamicState = {
+    *     .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+    *     .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
+    *     .pDynamicStates = dynamicStates.data(),
+    * }; */
+
+    // Vertex Input
+    // describes the format of vertex data
+    VkPipelineVertexInputStateCreateInfo vertexInputInfo = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+
+        // Bindings: spacing between data and whether the data is per-vertex or
+        // per-instance
+        .vertexBindingDescriptionCount = 0,
+        .pVertexBindingDescriptions = nullptr, // optional
+
+        // Attribute descriptions: types of attributes, which bindings to load
+        // them from and at what offset
+        .vertexAttributeDescriptionCount = 0,
+        .pVertexAttributeDescriptions = nullptr, // optional
+    };
+
+    // Input Assembly
+    // describes what kind of geometry will be drawn
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+
+        // every three vertices is a separate triangle
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+
+        // would allow splitting _STRIP topologies w/ special index 0xFFFF, etc.
+        .primitiveRestartEnable = VK_FALSE,
+    };
+
+    // Viewports and Scissors
+    // describes the region of the framebuffer output will be rendered to
+    VkViewport viewport = {
+        // viewport is usually just the entire framebuffer
+        .x = 0.f,
+        .y = 0.f,
+        .width = static_cast<float>(this->swapChainExtent.width),
+        .height = static_cast<float>(this->swapChainExtent.height),
+
+        .minDepth = 0.f,
+        .maxDepth = 1.f,
+    };
+
+    VkRect2D scissor = {
+        .offset = {0, 0},
+        .extent = this->swapChainExtent,
+    };
+
+    VkPipelineViewportStateCreateInfo viewportState = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        // w/ dynamic state, we'd ~only~ need to set counts, actual setup would
+        // occur at drawing time
+        // note: some GPUs allow multiple viewports/scissors, so those members
+        // accept arrays
+        .viewportCount = 1,
+        .pViewports = &viewport,
+        .scissorCount = 1,
+        .pScissors = &scissor,
+    };
+
+    // Rasterizer
+    // creates fragments and performs depth testing, face culling, and the
+    // scissor test
+    VkPipelineRasterizationStateCreateInfo rasterizer = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+
+        // would clamp fragments to near/far clip plane instead of discarding
+        // them
+        .depthClampEnable = VK_FALSE,
+
+        // would disable the rasterizer stage entirely
+        .rasterizerDiscardEnable = VK_FALSE,
+
+        // fill polygon areas with fragments, as opposed to just edges or
+        // vertices
+        .polygonMode = VK_POLYGON_MODE_FILL,
+
+        // which faces are fronts, which to cull
+        .cullMode = VK_CULL_MODE_BACK_BIT,
+        .frontFace = VK_FRONT_FACE_CLOCKWISE,
+
+        // depth-biasing is built-in now!!
+        .depthBiasEnable = VK_FALSE,
+        .depthBiasConstantFactor = 0.f, // optional
+        .depthBiasClamp = 0.f,          // optional
+        .depthBiasSlopeFactor = 0.f,    // optional
+
+        // thickness of lines in terms of fragments
+        .lineWidth = 1.f,
+    };
+
+    // we're allowed to delete the shader modules once the pipeline is created
+    vkDestroyShaderModule(this->logicalDevice, fragShaderModule, nullptr);
+    vkDestroyShaderModule(this->logicalDevice, vertShaderModule, nullptr);
 }
