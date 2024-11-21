@@ -64,7 +64,9 @@ void LowLevelRenderer::mainLoop(void) {
 }
 
 void LowLevelRenderer::cleanup(void) {
-    for (const auto framebuffer : this->swapChainFramebuffers) {
+    // framebuffers need to be destroyed before the image views and render pass
+    // that they are based on
+    for (auto framebuffer : this->swapChainFramebuffers) {
         vkDestroyFramebuffer(this->logicalDevice, framebuffer, nullptr);
     }
 
