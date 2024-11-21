@@ -53,6 +53,7 @@ void LowLevelRenderer::initVulkan(void) {
     this->createImageViews();
     this->createRenderPass();
     this->createGraphicsPipeline();
+    this->createFramebuffers();
 }
 
 void LowLevelRenderer::mainLoop(void) {
@@ -63,6 +64,10 @@ void LowLevelRenderer::mainLoop(void) {
 }
 
 void LowLevelRenderer::cleanup(void) {
+    for (const auto framebuffer : this->swapChainFramebuffers) {
+        vkDestroyFramebuffer(this->logicalDevice, framebuffer, nullptr);
+    }
+
     vkDestroyPipeline(this->logicalDevice, this->graphicsPipeline, nullptr);
     // created during graphics pipeline creation
     vkDestroyPipelineLayout(this->logicalDevice, this->pipelineLayout, nullptr);
@@ -724,7 +729,7 @@ void LowLevelRenderer::createRenderPass(void) {
     };
 
     // each subpass can reference one or more of the framebuffer attachments
-    // associated with a render ass
+    // associated with a render pass
     const VkAttachmentReference colorAttachmentRef = {
         // we only have the one attachment, so index 0
         .attachment = 0,
@@ -1089,4 +1094,36 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     // we're allowed to delete the shader modules once the pipeline is created
     vkDestroyShaderModule(this->logicalDevice, fragShaderModule, nullptr);
     vkDestroyShaderModule(this->logicalDevice, vertShaderModule, nullptr);
+}
+
+void LowLevelRenderer::createFramebuffers(void) {
+    // one framebuffer per swap chain image
+    this->swapChainFramebuffers.resize(swapChainImageViews.size());
+
+    for (std::size_t i = 0; i < this->swapChainImageViews.size(); ++i) {
+        VkImageView attachments[] = {this->swapChainImageViews.at(i)};
+
+        VkFramebufferCreateInfo framebufferInfo = {
+            .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+
+            // which render pass is this framebuffer compatible with (same
+            // number/type of attachments)
+            .renderPass = this->renderPass,
+
+            // these are bound to the attachment descriptions referenced by the
+            // render pass
+            .attachmentCount = 1,
+            .pAttachments = attachments,
+
+            .width = this->swapChainExtent.width,
+            .height = this->swapChainExtent.height,
+            .layers = 1,
+        };
+
+        if (vkCreateFramebuffer(this->logicalDevice, &framebufferInfo, nullptr,
+                                &this->swapChainFramebuffers.at(i)) !=
+            VK_SUCCESS) {
+            throw std::runtime_error("failed to create framebuffer!");
+        }
+    }
 }

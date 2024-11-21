@@ -34,6 +34,7 @@ class LowLevelRenderer {
     std::vector<VkImageView> swapChainImageViews;
     VkFormat swapChainImageFormat = VK_FORMAT_UNDEFINED;
     VkExtent2D swapChainExtent = {0, 0};
+    std::vector<VkFramebuffer> swapChainFramebuffers;
 
     VkRenderPass renderPass = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
@@ -203,6 +204,13 @@ class LowLevelRenderer {
      * suitable for drawing a triangle.
      */
     void createGraphicsPipeline(void);
+
+    /**
+     * Create a framebuffer for every image in the swap chain, so that we can
+     * choose the appropriate one at draw time depending on which image is
+     * returned.
+     */
+    void createFramebuffers(void);
 };
 
 #endif // PIXLE_LOW_LEVEL_RENDERER_HPP
