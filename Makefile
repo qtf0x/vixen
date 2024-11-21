@@ -2,7 +2,7 @@ TARGET = VulkanTest
 SRC_FILES = piXle/main.cpp piXle/LowLevelRenderer.cpp
 OBJECTS = $(SRC_FILES:.cpp=.o)
 
-CFLAGS = -std=c++20 -Og -g
+CFLAGS = -std=c++23 -Og -g
 LDFLAGS = -lglfw -lvulkan -ldl -lpthread -lX11 -lXxf86vm -lXrandr -lXi
 
 all: $(TARGET)

@@ -51,6 +51,7 @@ void LowLevelRenderer::initVulkan(void) {
     this->createLogicalDevice();
     this->createSwapChain();
     this->createImageViews();
+    this->createRenderPass();
     this->createGraphicsPipeline();
 }
 
@@ -62,6 +63,11 @@ void LowLevelRenderer::mainLoop(void) {
 }
 
 void LowLevelRenderer::cleanup(void) {
+    vkDestroyPipeline(this->logicalDevice, this->graphicsPipeline, nullptr);
+    // created during graphics pipeline creation
+    vkDestroyPipelineLayout(this->logicalDevice, this->pipelineLayout, nullptr);
+    vkDestroyRenderPass(this->logicalDevice, this->renderPass, nullptr);
+
     // unlike images, views are created by us
     for (auto imageView : this->swapChainImageViews) {
         vkDestroyImageView(this->logicalDevice, imageView, nullptr);
@@ -691,6 +697,67 @@ void LowLevelRenderer::createImageViews(void) {
     }
 }
 
+void LowLevelRenderer::createRenderPass(void) {
+    const VkAttachmentDescription colorAttachment = {
+        // a single color buffer attachment represeneted by one of the swap
+        // chain images
+        .format = swapChainImageFormat,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+
+        // clear the framebuffer to black before rendering, store rendered
+        // contents in the framebuffer after rendering (so we can put them on
+        // the screen!)
+        // Note: These apply to the color and depth data.
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+
+        // not using the stencil buffer
+        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+
+        // don't care what layout the image is in before rendering (we're going
+        // to clear it)
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        // need to transition after rendering to a layout suitable for
+        // presentation using the swap chain
+        .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+    };
+
+    // each subpass can reference one or more of the framebuffer attachments
+    // associated with a render ass
+    const VkAttachmentReference colorAttachmentRef = {
+        // we only have the one attachment, so index 0
+        .attachment = 0,
+
+        // Vulkan will automatically transition the attachment to whatever
+        // layout we want when the subpass starts
+        .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    };
+
+    const VkSubpassDescription subpass = {
+        // could also be a compute or raytracing pass, etc.
+        .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &colorAttachmentRef,
+    };
+
+    // finally, create the actual render pass
+    VkRenderPassCreateInfo renderPassInfo = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+
+        .attachmentCount = 1,
+        .pAttachments = &colorAttachment,
+        .subpassCount = 1,
+        .pSubpasses = &subpass,
+    };
+
+    if (vkCreateRenderPass(this->logicalDevice, &renderPassInfo, nullptr,
+                           &this->renderPass) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create render pass!");
+    }
+}
+
 /**
  * Helper function to load binary data from SPIR-V files.
  */
@@ -777,16 +844,16 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     // Dynamic State
     // these config values will be ignored, and we're required to set them at
     // drawing time
-    /* const std::vector<VkDynamicState> dynamicStates = {
-    *     VK_DYNAMIC_STATE_VIEWPORT,
-    *     VK_DYNAMIC_STATE_SCISSOR,
-    * };
+    const std::vector<VkDynamicState> dynamicStates = {
+        VK_DYNAMIC_STATE_VIEWPORT,
+        VK_DYNAMIC_STATE_SCISSOR,
+    };
 
-    * VkPipelineDynamicStateCreateInfo dynamicState = {
-    *     .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-    *     .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
-    *     .pDynamicStates = dynamicStates.data(),
-    * }; */
+    VkPipelineDynamicStateCreateInfo dynamicState = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
+        .pDynamicStates = dynamicStates.data(),
+    };
 
     // Vertex Input
     // describes the format of vertex data
@@ -818,7 +885,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
 
     // Viewports and Scissors
     // describes the region of the framebuffer output will be rendered to
-    VkViewport viewport = {
+    /* VkViewport viewport = {
         // viewport is usually just the entire framebuffer
         .x = 0.f,
         .y = 0.f,
@@ -832,18 +899,18 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     VkRect2D scissor = {
         .offset = {0, 0},
         .extent = this->swapChainExtent,
-    };
+    }; */
 
     VkPipelineViewportStateCreateInfo viewportState = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-        // w/ dynamic state, we'd ~only~ need to set counts, actual setup would
+        // w/ dynamic state, we ~only~ need to set counts, actual setup would
         // occur at drawing time
         // note: some GPUs allow multiple viewports/scissors, so those members
         // accept arrays
         .viewportCount = 1,
-        .pViewports = &viewport,
+        //.pViewports = &viewport,
         .scissorCount = 1,
-        .pScissors = &scissor,
+        //.pScissors = &scissor,
     };
 
     // Rasterizer
@@ -876,6 +943,148 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
         // thickness of lines in terms of fragments
         .lineWidth = 1.f,
     };
+
+    // Multisampling
+    // combines fragment shader results (colors) of multiple triangles that
+    // rasterize to the same pixel
+    // Note: Requires enabling a GPU feature
+    VkPipelineMultisampleStateCreateInfo multisampling = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+
+        // we'll keep multisampling disable for now
+        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+        .sampleShadingEnable = VK_FALSE,
+        .minSampleShading = 1.f,           // optional
+        .pSampleMask = nullptr,            // optional
+        .alphaToCoverageEnable = VK_FALSE, // optional
+        .alphaToOneEnable = VK_FALSE,      // optional
+    };
+
+    // Depth and Stencil Testing
+    // if using a depth and/or stencil buffer, need to configure it here
+    /* VkPipelineDepthStencilStateCreateInfo depthTest = {}; */
+
+    // Color Blending
+    // determines how color output by the fragment shader are combined with the
+    // color already in the framebuffer (fragments map to the same pixel)
+
+    // this one contains the configuration per-framebuffer
+    VkPipelineColorBlendAttachmentState colorBlendAttachment = {
+        // pass fragment shader result through unmodified (overwrite)
+        .blendEnable = VK_FALSE,
+
+        // parameters for blend operation
+        // (src factor * src color) <blend op> (dst factor * dst color)
+        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,  // optional
+        .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO, // optional
+        .colorBlendOp = VK_BLEND_OP_ADD,             // optional
+
+        // parameters for alpha blend
+        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,  // optional
+        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, // optional
+        .alphaBlendOp = VK_BLEND_OP_ADD,             // optional
+
+        // regardless of whether blending is turned on, the final color is AND'd
+        // with this color mask channel as a final step
+        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                          VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+    };
+
+    // for alpha blending
+    /* VkPipelineColorBlendAttachmentState colorBlendAttachment = {
+        // perform blending operation described above
+        .blendEnable = VK_TRUE,
+
+        .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        .colorBlendOp = VK_BLEND_OP_ADD,
+
+        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+        .alphaBlendOp = VK_BLEND_OP_ADD,
+
+        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                          VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+    }; */
+
+    // this one reference the entire AoS for all the framebuffers
+    VkPipelineColorBlendStateCreateInfo colorBlending = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+
+        // combine old + new color using bitwise op
+        // Note: This automatically DISABLES blending!
+        .logicOpEnable = VK_FALSE,
+        .logicOp = VK_LOGIC_OP_COPY, // optional
+
+        .attachmentCount = 1,
+        .pAttachments = &colorBlendAttachment,
+
+        // these constants can be accessed from the color blend attachment via
+        // certain values of the VkBlendFactor enum (e.g.,
+        // VK_BLEND_FACTOR_CONSTANT_COLOR)
+        .blendConstants = {0.f},
+        // designated initializers don't really work in C++ D:
+        //.blendConstants[0] = 0.f, // R_c (optional)
+        //.blendConstants[1] = 0.f, // G_c (optional)
+        //.blendConstants[2] = 0.f, // B_c (optional)
+        //.blendConstants[3] = 0.f, // A_c (optional)
+    };
+
+    // Pipeline Layout
+    // describes uniforms, push constants that will be passed to shaders
+    VkPipelineLayoutCreateInfo pipelineLayoutInfo = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+
+        // none for now
+        .setLayoutCount = 0,            // optional
+        .pSetLayouts = nullptr,         // optional
+        .pushConstantRangeCount = 0,    // optional
+        .pPushConstantRanges = nullptr, // optional
+    };
+
+    if (vkCreatePipelineLayout(this->logicalDevice, &pipelineLayoutInfo,
+                               nullptr, &this->pipelineLayout) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create pipeline layout!");
+    }
+
+    /* ----------------- */
+    /* The Full Pipeline */
+    /* ----------------- */
+
+    VkGraphicsPipelineCreateInfo pipelineInfo = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+
+        // programmable stages
+        .stageCount = 2,
+        .pStages = shaderStages,
+
+        // fixed-function stages
+        .pVertexInputState = &vertexInputInfo,
+        .pInputAssemblyState = &inputAssembly,
+        .pViewportState = &viewportState,
+        .pRasterizationState = &rasterizer,
+        .pMultisampleState = &multisampling,
+        .pDepthStencilState = nullptr, // optional
+        .pColorBlendState = &colorBlending,
+        .pDynamicState = &dynamicState,
+
+        // pipeline layout
+        .layout = this->pipelineLayout,
+
+        // render passes / subpasses
+        .renderPass = this->renderPass,
+        .subpass = 0, // index
+
+        // can create new pipeline as derivative of existing one
+        .basePipelineHandle = VK_NULL_HANDLE, // optional
+        .basePipelineIndex = -1,              // optional
+    };
+
+    if (vkCreateGraphicsPipelines(this->logicalDevice, VK_NULL_HANDLE, 1,
+                                  &pipelineInfo, nullptr,
+                                  &this->graphicsPipeline) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create graphics pipeline!");
+    }
 
     // we're allowed to delete the shader modules once the pipeline is created
     vkDestroyShaderModule(this->logicalDevice, fragShaderModule, nullptr);

@@ -32,8 +32,12 @@ class LowLevelRenderer {
     VkSwapchainKHR swapChain = VK_NULL_HANDLE;
     std::vector<VkImage> swapChainImages;
     std::vector<VkImageView> swapChainImageViews;
-    VkFormat swapChainImageFormat;
-    VkExtent2D swapChainExtent;
+    VkFormat swapChainImageFormat = VK_FORMAT_UNDEFINED;
+    VkExtent2D swapChainExtent = {0, 0};
+
+    VkRenderPass renderPass = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+    VkPipeline graphicsPipeline = VK_NULL_HANDLE;
 
     /**
      * Stores indices for each of the available queue families, if any.
@@ -179,6 +183,14 @@ class LowLevelRenderer {
      * can use them as color targets.
      */
     void createImageViews(void);
+
+    /**
+     * Create a render pass object. This details the framebuffer attachments
+     * that will be used while rendering, including the number of color/depth
+     * buffers there are, how many samples to use for each, and how their
+     * contents should be handled.
+     */
+    void createRenderPass(void);
 
     /**
      * Helper function to build a shader module using bytecode read from SPIR-V
