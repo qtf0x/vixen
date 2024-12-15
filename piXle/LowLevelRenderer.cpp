@@ -56,16 +56,24 @@ void LowLevelRenderer::initVulkan(void) {
     this->createFramebuffers();
     this->createCommandPool();
     this->createCommandBuffer();
+    this->createSyncObjects();
 }
 
 void LowLevelRenderer::mainLoop(void) {
     // keep the window open, until it shouldn't be
     while (!glfwWindowShouldClose(this->window)) {
         glfwPollEvents();
+        drawFrame();
     }
 }
 
 void LowLevelRenderer::cleanup(void) {
+    vkDestroyFence(this->logicalDevice, this->inFlightFence, nullptr);
+    vkDestroySemaphore(this->logicalDevice, this->renderFinishedSemaphore,
+                       nullptr);
+    vkDestroySemaphore(this->logicalDevice, this->imageAvailableSemaphore,
+                       nullptr);
+
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
     vkDestroyCommandPool(this->logicalDevice, this->commandPool, nullptr);
@@ -1260,5 +1268,25 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     // draw commands don't return anything, have to check for errors at end
     if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
         throw std::runtime_error("failed to record command buffers!");
+    }
+}
+
+void LowLevelRenderer::createSyncObjects(void) {
+    VkSemaphoreCreateInfo semaphoreInfo = {
+        // current version of the API only uses the sType field
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+    };
+
+    VkFenceCreateInfo fenceInfo = {
+        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+    };
+
+    if (vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, nullptr,
+                          &this->imageAvailableSemaphore) != VK_SUCCESS ||
+        vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, nullptr,
+                          &this->renderFinishedSemaphore) != VK_SUCCESS ||
+        vkCreateFence(this->logicalDevice, &fenceInfo, nullptr,
+                      &this->inFlightFence) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create semaphores!");
     }
 }

@@ -43,6 +43,16 @@ class LowLevelRenderer {
     VkCommandPool commandPool = VK_NULL_HANDLE;
     VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
 
+    // Sychronization Primitives
+
+    // image acquired from swapchain, ready for rendering
+    VkSemaphore imageAvailableSemaphore;
+    // rendering has finished, presentation can happen
+    VkSemaphore renderFinishedSemaphore;
+
+    // need to block host to ensure we only render one frame at a time
+    VkFence inFlightFence;
+
     /**
      * Stores indices for each of the available queue families, if any.
      */
@@ -230,6 +240,17 @@ class LowLevelRenderer {
      */
     void recordCommandBuffer(const VkCommandBuffer& commandBuffer,
                              const uint32_t imageIndex);
+
+    /**
+     * Acquire an image from the swap chain, record and execute a command
+     * buffer, then return the finished image to the swap chain.
+     */
+    void drawFrame(void);
+
+    /**
+     * Create synchronization primitives (semaphores).
+     */
+    void createSyncObjects(void);
 };
 
 #endif // PIXLE_LOW_LEVEL_RENDERER_HPP
