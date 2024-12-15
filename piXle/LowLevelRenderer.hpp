@@ -40,6 +40,9 @@ class LowLevelRenderer {
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkPipeline graphicsPipeline = VK_NULL_HANDLE;
 
+    VkCommandPool commandPool = VK_NULL_HANDLE;
+    VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+
     /**
      * Stores indices for each of the available queue families, if any.
      */
@@ -211,6 +214,22 @@ class LowLevelRenderer {
      * returned.
      */
     void createFramebuffers(void);
+
+    /**
+     * Create a command pool to manage the memory for command buffers.
+     */
+    void createCommandPool(void);
+
+    /**
+     * Allocate a single command buffer from the class's sole command pool.
+     */
+    void createCommandBuffer(void);
+
+    /**
+     * Writes the commands we want to execute into a command buffer.
+     */
+    void recordCommandBuffer(const VkCommandBuffer& commandBuffer,
+                             const uint32_t imageIndex);
 };
 
 #endif // PIXLE_LOW_LEVEL_RENDERER_HPP

@@ -54,6 +54,8 @@ void LowLevelRenderer::initVulkan(void) {
     this->createRenderPass();
     this->createGraphicsPipeline();
     this->createFramebuffers();
+    this->createCommandPool();
+    this->createCommandBuffer();
 }
 
 void LowLevelRenderer::mainLoop(void) {
@@ -64,6 +66,10 @@ void LowLevelRenderer::mainLoop(void) {
 }
 
 void LowLevelRenderer::cleanup(void) {
+    // all command buffers allocated from a pool are freed when the pool is
+    // destroyed
+    vkDestroyCommandPool(this->logicalDevice, this->commandPool, nullptr);
+
     // framebuffers need to be destroyed before the image views and render pass
     // that they are based on
     for (auto framebuffer : this->swapChainFramebuffers) {
@@ -114,7 +120,7 @@ void LowLevelRenderer::createInstance(void) {
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
         .pEngineName = "No Engine",
         .engineVersion = VK_MAKE_VERSION(1, 0, 0),
-        .apiVersion = VK_API_VERSION_1_3,
+        .apiVersion = VK_API_VERSION_1_4,
     };
 
     // need to ask GLFW which extensions in wants
@@ -1127,5 +1133,132 @@ void LowLevelRenderer::createFramebuffers(void) {
             VK_SUCCESS) {
             throw std::runtime_error("failed to create framebuffer!");
         }
+    }
+}
+
+void LowLevelRenderer::createCommandPool(void) {
+    const auto queueFamilyIndices =
+        this->findQueueFamilies(this->physicalDevice);
+
+    VkCommandPoolCreateInfo poolInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+
+        // allow command buffers to be rerecorded individually
+        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+
+        // this pool can only allocate command buffers that are submitted to the
+        // graphics queue (drawing commands)
+        .queueFamilyIndex = queueFamilyIndices.graphicsFamily.value(),
+    };
+
+    if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
+                            &this->commandPool) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create command pool!");
+    }
+}
+
+void LowLevelRenderer::createCommandBuffer(void) {
+    VkCommandBufferAllocateInfo allocInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+
+        .commandPool = this->commandPool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = 1,
+    };
+
+    if (vkAllocateCommandBuffers(this->logicalDevice, &allocInfo,
+                                 &this->commandBuffer) != VK_SUCCESS) {
+        throw std::runtime_error("failed to allocate command buffer!");
+    }
+}
+
+void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
+                                           const uint32_t imageIndex) {
+    /* -- Begin Recording -- */
+
+    VkCommandBufferBeginInfo beginInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+
+        // can control when the command buffer can be re-recorded/re-submitted
+        .flags = 0, // optional
+
+        // which state to inherit from calling primary command buffer
+        // (only relevant for secondary command buffers)
+        .pInheritanceInfo = nullptr, // optional
+    };
+
+    // put the command buffer in the recording state
+    if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
+        throw std::runtime_error("failed to begin recording command buffer!");
+    }
+
+    /* -- Start Render Pass -- */
+
+    VkClearValue clearColor = {{{0.f, 0.f, 0.f, 1.f}}}; // black
+
+    VkRenderPassBeginInfo renderPassInfo = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+
+        // render pass and attachments to bind
+        .renderPass = this->renderPass,
+        .framebuffer = this->swapChainFramebuffers[imageIndex],
+
+        // define render area (where shader loads/stores will take place)
+        // pixels outside this region will have undefined values
+        .renderArea =
+            {
+                .offset = {0, 0},
+                .extent = this->swapChainExtent,
+            },
+
+        // clear vals used for VK_ATTACHMENT_LOAD_OP_CLEAR
+        .clearValueCount = 1,
+        .pClearValues = &clearColor,
+    };
+
+    vkCmdBeginRenderPass(commandBuffer, &renderPassInfo,
+                         VK_SUBPASS_CONTENTS_INLINE);
+
+    /* -- Begin Drawing -- */
+
+    // bind the graphics pipeline
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      this->graphicsPipeline);
+
+    // we're using dynamic state for viewport and scissor, so those need to be
+    // setup now at draw time
+
+    // describes the region of the framebuffer output will be rendered to
+    VkViewport viewport = {
+        // viewport is usually just the entire framebuffer
+        .x = 0.f,
+        .y = 0.f,
+        .width = static_cast<float>(this->swapChainExtent.width),
+        .height = static_cast<float>(this->swapChainExtent.height),
+
+        .minDepth = 0.f,
+        .maxDepth = 1.f,
+    };
+    vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+
+    VkRect2D scissor = {
+        .offset = {0, 0},
+        .extent = this->swapChainExtent,
+    };
+    vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+
+    // issue the draw command for the triangle
+    // params: vertexCount, instanceCount, firstVertex, firstInstance
+    vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+
+    /* -- End Render Pass -- */
+
+    vkCmdEndRenderPass(commandBuffer);
+
+    /* -- End Recording -- */
+
+    // draw commands don't return anything, have to check for errors at end
+    if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
+        throw std::runtime_error("failed to record command buffers!");
     }
 }
