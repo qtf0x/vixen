@@ -65,6 +65,9 @@ void LowLevelRenderer::mainLoop(void) {
         glfwPollEvents();
         drawFrame();
     }
+
+    // wait for all operations to finish before shutting down
+    vkDeviceWaitIdle(this->logicalDevice);
 }
 
 void LowLevelRenderer::cleanup(void) {
@@ -763,6 +766,21 @@ void LowLevelRenderer::createRenderPass(void) {
         .pColorAttachments = &colorAttachmentRef,
     };
 
+    // dependency to control when (implicit) image layout transition at the
+    // start of the render pass occurs
+    VkSubpassDependency dependency = {
+        // refers to implicit subpass before/after the render pass
+        .srcSubpass = VK_SUBPASS_EXTERNAL,
+        .dstSubpass = 0,
+
+        // wait to write to the color attachment until the swap chain is
+        // finished reading from the image
+        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .srcAccessMask = 0,
+        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+    };
+
     // finally, create the actual render pass
     VkRenderPassCreateInfo renderPassInfo = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
@@ -771,6 +789,8 @@ void LowLevelRenderer::createRenderPass(void) {
         .pAttachments = &colorAttachment,
         .subpassCount = 1,
         .pSubpasses = &subpass,
+        .dependencyCount = 1,
+        .pDependencies = &dependency,
     };
 
     if (vkCreateRenderPass(this->logicalDevice, &renderPassInfo, nullptr,
@@ -1279,6 +1299,10 @@ void LowLevelRenderer::createSyncObjects(void) {
 
     VkFenceCreateInfo fenceInfo = {
         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+
+        // start in signaled state so that the first frame doesn't wait
+        // indefinitely
+        .flags = VK_FENCE_CREATE_SIGNALED_BIT,
     };
 
     if (vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, nullptr,
@@ -1289,4 +1313,87 @@ void LowLevelRenderer::createSyncObjects(void) {
                       &this->inFlightFence) != VK_SUCCESS) {
         throw std::runtime_error("failed to create semaphores!");
     }
+}
+
+void LowLevelRenderer::drawFrame(void) {
+    /* -- Wait until previous frame has finished -- */
+
+    // fourth param: wait for *all* fences in array (VK_FALSE => wait for *any*)
+    // fifth param: timeout
+    vkWaitForFences(this->logicalDevice, 1, &this->inFlightFence, VK_TRUE,
+                    UINT64_MAX);
+    vkResetFences(this->logicalDevice, 1, &this->inFlightFence);
+
+    /* -- Acquire an image from the swap chain -- */
+
+    uint32_t imageIndex = 0; // index into, e.g., this->swapChainImages
+    vkAcquireNextImageKHR(this->logicalDevice, this->swapChain, UINT64_MAX,
+                          this->imageAvailableSemaphore, VK_NULL_HANDLE,
+                          &imageIndex);
+
+    /* -- Record a command buffer which draws the scene onto that image -- */
+
+    vkResetCommandBuffer(this->commandBuffer, 0);
+    this->recordCommandBuffer(this->commandBuffer, imageIndex);
+
+    /* -- Submit the recorded command buffer -- */
+
+    // tell Vulkan to wait to write write colors to the image until it's
+    // available (preceding stages could be executed while waiting)
+    // Note: These arrays have a direct correspondence. We could wait at
+    // multiple different stages on different semaphores.
+    const VkSemaphore waitSemaphores[] = {this->imageAvailableSemaphore};
+    const VkPipelineStageFlags waitStages[] = {
+        /* note that we could also use VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT */
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
+
+    const VkSemaphore signalSemaphores[] = {this->renderFinishedSemaphore};
+
+    const VkSubmitInfo submitInfo = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+
+        // specify which semaphores to wait on before execution begins and in
+        // which stage(s) of the pipeline to wait
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = waitSemaphores,
+        .pWaitDstStageMask = waitStages,
+
+        // which command buffers to submit for execution
+        .commandBufferCount = 1,
+        .pCommandBuffers = &this->commandBuffer,
+
+        // which semaphores to signal once command buffers finish execution
+        .signalSemaphoreCount = 1,
+        .pSignalSemaphores = signalSemaphores,
+    };
+
+    // fence will be signaled when the command buffers finish execution (i.e.,
+    // when it's safe to re-use the buffers)
+    if (vkQueueSubmit(this->graphicsQueue, 1, &submitInfo,
+                      this->inFlightFence) != VK_SUCCESS) {
+        throw std::runtime_error("failed to submit draw command buffer!");
+    }
+
+    /* -- Present the swap chain image -- */
+
+    VkSwapchainKHR swapChains[] = {this->swapChain};
+
+    VkPresentInfoKHR presentInfo = {
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+
+        // wait for command buffers to finish executing
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = signalSemaphores,
+
+        // swap chains to present to, indices of image(s)
+        .swapchainCount = 1,
+        .pSwapchains = swapChains,
+        .pImageIndices = &imageIndex,
+
+        // not necessary when using a single swap chain, ofc
+        .pResults = nullptr, // optional
+    };
+
+    // ~finally~ submit request to present an image to the swap chain
+    vkQueuePresentKHR(this->presentQueue, &presentInfo);
 }

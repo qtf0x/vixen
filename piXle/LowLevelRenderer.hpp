@@ -242,15 +242,15 @@ class LowLevelRenderer {
                              const uint32_t imageIndex);
 
     /**
+     * Create synchronization primitives (semaphores).
+     */
+    void createSyncObjects(void);
+
+    /**
      * Acquire an image from the swap chain, record and execute a command
      * buffer, then return the finished image to the swap chain.
      */
     void drawFrame(void);
-
-    /**
-     * Create synchronization primitives (semaphores).
-     */
-    void createSyncObjects(void);
 };
 
 #endif // PIXLE_LOW_LEVEL_RENDERER_HPP
