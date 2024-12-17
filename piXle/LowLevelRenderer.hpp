@@ -1,5 +1,4 @@
-#ifndef PIXLE_LOW_LEVEL_RENDERER_HPP
-#define PIXLE_LOW_LEVEL_RENDERER_HPP
+#pragma once
 
 #define VK_USE_PLATFORM_WAYLAND_KHR
 #define GLFW_INCLUDE_VULKAN // GLFW will include vulkan.h itself
@@ -22,6 +21,7 @@ class LowLevelRenderer {
 
     VkInstance instance =
         VK_NULL_HANDLE; // contains all state for interaction with driver
+    VkDebugUtilsMessengerEXT debugMessenger = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
     VkDevice logicalDevice = VK_NULL_HANDLE;
     VkQueue graphicsQueue = VK_NULL_HANDLE;
@@ -43,7 +43,7 @@ class LowLevelRenderer {
     VkCommandPool commandPool = VK_NULL_HANDLE;
     VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
 
-    // Sychronization Primitives
+    /* -- Sychronization Primitives -- */
 
     // image acquired from swapchain, ready for rendering
     VkSemaphore imageAvailableSemaphore;
@@ -111,22 +111,68 @@ class LowLevelRenderer {
     void cleanup(void);
 
     /**
+     * Wrapper to load and call vkCreateDebugUtilsMessengerEXT. Since it's an
+     * extension function, it does not get loaded automatically and thus we must
+     * look up its address manually.
+     */
+    static VkResult CreateDebugUtilsMessengerEXT(
+        const VkInstance instance,
+        const VkDebugUtilsMessengerCreateInfoEXT* pCreateInfo,
+        const VkAllocationCallbacks* pAllocator,
+        VkDebugUtilsMessengerEXT* pDebugMessenger);
+
+    /**
+     * Wrapper to load and call vkDestroyDebugUtilsMessengerEXT. Since it's an
+     * extension function, it does not get loaded automatically and thus we must
+     * look up its address manually.
+     */
+    static void DestroyDebugUtilsMessengerEXT(
+        const VkInstance instance,
+        const VkDebugUtilsMessengerEXT& debugMessenger,
+        const VkAllocationCallbacks* pAllocator);
+
+    /**
+     * Helper to fill in VkDebugUtilsMessengerCreateInfoEXT struct.
+     */
+    void populateDebugMessengerCreateInfo(
+        VkDebugUtilsMessengerCreateInfoEXT& createInfo);
+
+    /**
+     * Create debug messenger to handle callbacks.
+     */
+    void setupDebugMessenger(void);
+
+    /**
      * Create Vulkan instance for entire app.
      */
     void createInstance(void);
 
     /**
+     * Get a list of extensions required by the application and its subsystems
+     * (i.e., GLFW).
+     */
+    std::vector<const char*> getRequiredExtensions(void);
+
+    /**
      * Determines whether the list of requested extensions is present in the
      * list of available extensions given by the hardware.
      */
-    bool checkExtensionSupport(const uint32_t requestedCnt,
-                               const char** const requested);
+    bool checkExtensionSupport(const std::vector<const char*>& requested);
 
     /**
      * Determines whether the requested validation layers are supported by the
      * driver.
      */
     bool checkValidationLayerSupport(void);
+
+    /**
+     * Debug callback.
+     */
+    static VKAPI_ATTR VkBool32 VKAPI_CALL
+    debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+                  VkDebugUtilsMessageTypeFlagsEXT messageType,
+                  const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+                  void* pUserData);
 
     /**
      * Create a surface to draw to and associate it with the GLFW window.
@@ -252,5 +298,3 @@ class LowLevelRenderer {
      */
     void drawFrame(void);
 };
-
-#endif // PIXLE_LOW_LEVEL_RENDERER_HPP

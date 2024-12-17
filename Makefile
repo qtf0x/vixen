@@ -2,7 +2,7 @@ TARGET = VulkanTest
 SRC_FILES = piXle/main.cpp piXle/LowLevelRenderer.cpp
 OBJECTS = $(SRC_FILES:.cpp=.o)
 
-CFLAGS = -std=c++23 -Og -g
+CFLAGS = -std=c++23 -O0 -g
 LDFLAGS = -lglfw -lvulkan -ldl -lpthread -lX11 -lXxf86vm -lXrandr -lXi
 #CCFLAGS_SANITIZER = -fsanitize=address -fsanitize=pointer-compare -fsanitize=pointer-subtract -fsanitize=leak -fsanitize=undefined
 

@@ -46,6 +46,7 @@ void LowLevelRenderer::initWindow(void) {
 
 void LowLevelRenderer::initVulkan(void) {
     this->createInstance();
+    this->setupDebugMessenger();
     this->createSurface();
     this->pickPhysicalDevice();
     this->createLogicalDevice();
@@ -107,47 +108,126 @@ void LowLevelRenderer::cleanup(void) {
     // doesn't matter which platform, all use the same surface destroy
     vkDestroySurfaceKHR(this->instance, this->surface, nullptr);
 
+#if ENABLE_VALIDATION_LAYERS
+    this->DestroyDebugUtilsMessengerEXT(this->instance, this->debugMessenger,
+                                        nullptr);
+#endif
+
     // instance only gets destroyed right before exit
     // note: physicalDevice implicitly destroyed with instance
+    // note: instance-specific debug messenger destroyed with instance
     vkDestroyInstance(this->instance, nullptr);
 
     glfwDestroyWindow(this->window); // destroy internal resources
     glfwTerminate();
 }
 
+VkResult LowLevelRenderer::CreateDebugUtilsMessengerEXT(
+    const VkInstance instance,
+    const VkDebugUtilsMessengerCreateInfoEXT* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator,
+    VkDebugUtilsMessengerEXT* pDebugMessenger) {
+    // look up function address
+    auto func = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
+        instance, "vkCreateDebugUtilsMessengerEXT");
+
+    if (func != nullptr) {
+        // call the function if it exists
+        return func(instance, pCreateInfo, pAllocator, pDebugMessenger);
+    } else {
+        return VK_ERROR_EXTENSION_NOT_PRESENT;
+    }
+}
+
+void LowLevelRenderer::DestroyDebugUtilsMessengerEXT(
+    const VkInstance instance, const VkDebugUtilsMessengerEXT& debugMessenger,
+    const VkAllocationCallbacks* pAllocator) {
+    auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
+        instance, "vkDestroyDebugUtilsMessengerEXT");
+
+    if (func != nullptr) {
+        func(instance, debugMessenger, pAllocator);
+    }
+}
+
+void LowLevelRenderer::populateDebugMessengerCreateInfo(
+    VkDebugUtilsMessengerCreateInfoEXT& createInfo) {
+    createInfo = {
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+
+        // which severities/types of messages should trigger the callback
+        // note: below is all possible values
+        .messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT |
+                           VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT |
+                           VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+                           VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+        .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+                       VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                       VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+
+        .pfnUserCallback = this->debugCallback,
+        .pUserData = nullptr, // optional
+    };
+}
+
+void LowLevelRenderer::setupDebugMessenger(void) {
+#if !ENABLE_VALIDATION_LAYERS
+    return;
+#endif
+
+    VkDebugUtilsMessengerCreateInfoEXT createInfo;
+    this->populateDebugMessengerCreateInfo(createInfo);
+
+    if (this->CreateDebugUtilsMessengerEXT(this->instance, &createInfo, nullptr,
+                                           &this->debugMessenger) !=
+        VK_SUCCESS) {
+        throw std::runtime_error("failed to set up debug messenger!");
+    }
+}
+
 void LowLevelRenderer::createInstance(void) {
 #if ENABLE_VALIDATION_LAYERS
     if (!this->checkValidationLayerSupport()) {
         throw std::runtime_error(
-            "validation layers requested, but not available!");
+            "validation layers required, but not available!");
     }
 #endif
 
     /* this is all technically optional, but providing this info could allow the
-     * driver to do some optimizations */
+     * driver to do some optimizations (in the case of a well-known
+     * application/engine) */
     VkApplicationInfo appInfo{
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pApplicationName = "Hello Triangle",
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
-        .pEngineName = "No Engine",
+        .pEngineName = "VixEn",
         .engineVersion = VK_MAKE_VERSION(1, 0, 0),
         .apiVersion = VK_API_VERSION_1_4,
     };
 
-    // need to ask GLFW which extensions in wants
-    uint32_t glfwExtensionCount = 0;
-    const char** glfwExtensions =
-        glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    // need to ask GLFW which extensions it wants
+    const auto extensions = this->getRequiredExtensions();
 
     // check if the driver can support the extensions GLFW wants
-    if (!this->checkExtensionSupport(glfwExtensionCount, glfwExtensions)) {
+    if (!this->checkExtensionSupport(extensions)) {
         throw std::runtime_error("GLFW extension requirements not met!");
     }
+
+#if ENABLE_VALIDATION_LAYERS
+    VkDebugUtilsMessengerCreateInfoEXT debugCreateInfo;
+    this->populateDebugMessengerCreateInfo(debugCreateInfo);
+#endif
 
     /* this one is ~not~ optional
      * choose global extensions and validation layers */
     VkInstanceCreateInfo createInfo{
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+
+    // creates separate debug messenger just for instance creation/destruction
+#if ENABLE_VALIDATION_LAYERS
+        .pNext = (VkDebugUtilsMessengerCreateInfoEXT*)&debugCreateInfo,
+#endif
+
         .pApplicationInfo = &appInfo,
 
     // global validation layers to enable
@@ -159,8 +239,8 @@ void LowLevelRenderer::createInstance(void) {
 #endif
 
         // global extensions to enable
-        .enabledExtensionCount = glfwExtensionCount,
-        .ppEnabledExtensionNames = glfwExtensions,
+        .enabledExtensionCount = static_cast<uint32_t>(extensions.size()),
+        .ppEnabledExtensionNames = extensions.data(),
     };
 
     // finally, create the instance
@@ -172,8 +252,25 @@ void LowLevelRenderer::createInstance(void) {
     }
 }
 
-bool LowLevelRenderer::checkExtensionSupport(const uint32_t requestedCnt,
-                                             const char** const requested) {
+std::vector<const char*> LowLevelRenderer::getRequiredExtensions(void) {
+    uint32_t glfwExtensionCount = 0;
+    const char** glfwExtensions =
+        glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+
+    // range constructor
+    std::vector<const char*> extensions(glfwExtensions,
+                                        glfwExtensions + glfwExtensionCount);
+
+#if ENABLE_VALIDATION_LAYERS
+    // for debug message callbacks
+    extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+#endif
+
+    return extensions;
+}
+
+bool LowLevelRenderer::checkExtensionSupport(
+    const std::vector<const char*>& requested) {
     uint32_t availableExtensionCnt = 0;
     /* leave last parameter empty to get just the count so we can allocate a
      * buffer */
@@ -191,9 +288,8 @@ bool LowLevelRenderer::checkExtensionSupport(const uint32_t requestedCnt,
         std::cout << '\t' << ext.extensionName << '\n';
     }
 
-    // requested probably smaller than available
-    std::cout << "\nExtensions requested by GLFW:\n";
-    for (std::size_t i = 0; i < requestedCnt; ++i) {
+    std::cout << "\nGlobal extensions required by the application:\n";
+    for (std::size_t i = 0; i < requested.size(); ++i) {
         std::cout << '\t' << requested[i];
 
         bool found = false;
@@ -227,7 +323,7 @@ bool LowLevelRenderer::checkValidationLayerSupport(void) {
         std::cout << '\t' << layer.layerName << '\n';
     }
 
-    // requested probably smaller than available
+    // verify that each required layer is available
     std::cout << "\nValidation layers requested:\n";
     for (const auto& layer : validationLayers) {
         std::cout << '\t' << layer;
@@ -248,6 +344,18 @@ bool LowLevelRenderer::checkValidationLayerSupport(void) {
     }
 
     return true;
+}
+
+VKAPI_ATTR VkBool32 VKAPI_CALL LowLevelRenderer::debugCallback(
+    VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+    VkDebugUtilsMessageTypeFlagsEXT messageType,
+    const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+    void* pUserData) {
+    std::cerr << "validation layer: " << pCallbackData->pMessage << std::endl;
+
+    // indicates if the call that triggered this callback should be aborted
+    // basically only used to test the validation layers themselves
+    return VK_FALSE;
 }
 
 void LowLevelRenderer::createSurface(void) {
@@ -403,8 +511,7 @@ bool LowLevelRenderer::checkDeviceExtensionSupport(VkPhysicalDevice device) {
         std::cout << '\t' << extension.extensionName << '\n';
     }
 
-    // requested probably smaller than available
-    std::cout << "\nExtensions required by the application:\n";
+    std::cout << "\nDevice extensions required by the application:\n";
     for (const auto& extension : deviceExtensions) {
         std::cout << '\t' << extension;
 
@@ -437,7 +544,7 @@ void LowLevelRenderer::createLogicalDevice(void) {
         indices.graphicsFamily.value(), indices.presentFamily.value()};
 
     // queue priority required even if there's only one queue
-    float queuePriority = 1.0f;
+    float queuePriority = 1.f;
 
     for (const auto queueFamily : uniqueQueueFamilies) {
         // create a single queue in each of the unique families
@@ -497,7 +604,7 @@ LowLevelRenderer::querySwapChainSupport(VkPhysicalDevice device) {
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, this->surface,
                                               &details.capabilities);
 
-    // query support surface formats
+    // query supported surface formats
     uint32_t formatCnt = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(device, this->surface, &formatCnt,
                                          nullptr);
@@ -525,7 +632,7 @@ LowLevelRenderer::querySwapChainSupport(VkPhysicalDevice device) {
 
 VkSurfaceFormatKHR LowLevelRenderer::chooseSwapSurfaceFormat(
     const std::vector<VkSurfaceFormatKHR>& availableFormats) {
-    // format specifies color channels and types, colorSpace indicates wheter
+    // format specifies color channels and types, colorSpace indicates whether
     // SRGB is supported or not
     for (const auto& availableFormat : availableFormats) {
         if (availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB &&
@@ -585,11 +692,11 @@ void LowLevelRenderer::createSwapChain(void) {
     // query all the information we need to make decisions about configuration
     const auto swapChainSupport = querySwapChainSupport(this->physicalDevice);
 
+    const auto extent = this->chooseSwapExtent(swapChainSupport.capabilities);
     const auto surfaceFormat =
         this->chooseSwapSurfaceFormat(swapChainSupport.formats);
     const auto presentMode =
         this->chooseSwapPresentMode(swapChainSupport.presentModes);
-    const auto extent = this->chooseSwapExtent(swapChainSupport.capabilities);
 
     // request one more image than the minimum to reduce application waiting
     // time when requesting images from the swap chain
@@ -669,10 +776,10 @@ void LowLevelRenderer::createSwapChain(void) {
     // note: we only specified min number of images, driver could make more
     vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
                             nullptr);
-    swapChainImages.resize(imageCnt);
+    this->swapChainImages.resize(imageCnt);
 
     vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
-                            swapChainImages.data());
+                            this->swapChainImages.data());
 
     // store the image format and extent for later
     this->swapChainImageFormat = surfaceFormat.format;
@@ -680,7 +787,7 @@ void LowLevelRenderer::createSwapChain(void) {
 }
 
 void LowLevelRenderer::createImageViews(void) {
-    this->swapChainImageViews.resize(swapChainImages.size());
+    this->swapChainImageViews.resize(this->swapChainImages.size());
 
     for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
         VkImageViewCreateInfo createInfo = {
@@ -723,7 +830,7 @@ void LowLevelRenderer::createImageViews(void) {
 
 void LowLevelRenderer::createRenderPass(void) {
     const VkAttachmentDescription colorAttachment = {
-        // a single color buffer attachment represeneted by one of the swap
+        // a single color buffer attachment represented by one of the swap
         // chain images
         .format = swapChainImageFormat,
         .samples = VK_SAMPLE_COUNT_1_BIT,
@@ -992,7 +1099,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     VkPipelineMultisampleStateCreateInfo multisampling = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
 
-        // we'll keep multisampling disable for now
+        // we'll keep multisampling disabled for now
         .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
         .sampleShadingEnable = VK_FALSE,
         .minSampleShading = 1.f,           // optional
@@ -1006,7 +1113,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     /* VkPipelineDepthStencilStateCreateInfo depthTest = {}; */
 
     // Color Blending
-    // determines how color output by the fragment shader are combined with the
+    // determines how colors output by the fragment shader are combined with the
     // color already in the framebuffer (fragments map to the same pixel)
 
     // this one contains the configuration per-framebuffer
@@ -1222,7 +1329,7 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
 
     /* -- Start Render Pass -- */
 
-    VkClearValue clearColor = {{{0.f, 0.f, 0.f, 1.f}}}; // black
+    VkClearValue clearColor = {{{0.5f, 0.5f, 0.5f, 1.f}}}; // grey
 
     VkRenderPassBeginInfo renderPassInfo = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
