@@ -18,6 +18,7 @@ class LowLevelRenderer {
 
   private:
     GLFWwindow* window = nullptr; // the actual window
+    bool framebufferResized = false;
 
     VkInstance instance =
         VK_NULL_HANDLE; // contains all state for interaction with driver
@@ -114,6 +115,13 @@ class LowLevelRenderer {
      * Deallocate any resources used, in reverse order of creation, preferablly.
      */
     void cleanup(void);
+
+    /**
+     * GLFW callback for window resizes. Has to be static, b/c GLFW doesn't know
+     * about this class.
+     */
+    static void framebufferResizeCallback(GLFWwindow* window, int width,
+                                          int height);
 
     /**
      * Wrapper to load and call vkCreateDebugUtilsMessengerEXT. Since it's an
@@ -242,6 +250,19 @@ class LowLevelRenderer {
      * setup.
      */
     void createSwapChain(void);
+
+    /**
+     * Clean up swap chain and objects that depend on it. Should be called
+     * before recreating the swap chain.
+     */
+    void cleanupSwapChain(void);
+
+    /**
+     * Recreate the swap chain and objects that depend on it. Should be called
+     * when the window surface changes such that the swap chain is no longer
+     * compatible with it (e.g., on window resize).
+     */
+    void recreateSwapChain(void);
 
     /**
      * Create a basic image view for every image in the swap chian so that we

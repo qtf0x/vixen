@@ -41,10 +41,15 @@ void LowLevelRenderer::initWindow(void) {
     glfwInit(); // initializes the library (big suprise)
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
-    glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);   // disable window resize
+    // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
     this->window =
         glfwCreateWindow(WIDTH, HEIGHT, "Hello, triangle!", nullptr, nullptr);
+
+    // window resize callback (user pointer is arbitrary user data)
+    glfwSetWindowUserPointer(this->window, this);
+    glfwSetFramebufferSizeCallback(this->window,
+                                   this->framebufferResizeCallback);
 }
 
 void LowLevelRenderer::initVulkan(void) {
@@ -75,6 +80,15 @@ void LowLevelRenderer::mainLoop(void) {
 }
 
 void LowLevelRenderer::cleanup(void) {
+    // free framebuffers, image views, and swap chain
+    this->cleanupSwapChain();
+
+    vkDestroyPipeline(this->logicalDevice, this->graphicsPipeline, nullptr);
+    // created during graphics pipeline creation
+    vkDestroyPipelineLayout(this->logicalDevice, this->pipelineLayout, nullptr);
+
+    vkDestroyRenderPass(this->logicalDevice, this->renderPass, nullptr);
+
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
         vkDestroyFence(this->logicalDevice, this->inFlightFences.at(i),
                        nullptr);
@@ -87,25 +101,6 @@ void LowLevelRenderer::cleanup(void) {
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
     vkDestroyCommandPool(this->logicalDevice, this->commandPool, nullptr);
-
-    // framebuffers need to be destroyed before the image views and render pass
-    // that they are based on
-    for (auto framebuffer : this->swapChainFramebuffers) {
-        vkDestroyFramebuffer(this->logicalDevice, framebuffer, nullptr);
-    }
-
-    vkDestroyPipeline(this->logicalDevice, this->graphicsPipeline, nullptr);
-    // created during graphics pipeline creation
-    vkDestroyPipelineLayout(this->logicalDevice, this->pipelineLayout, nullptr);
-    vkDestroyRenderPass(this->logicalDevice, this->renderPass, nullptr);
-
-    // unlike images, views are created by us
-    for (auto imageView : this->swapChainImageViews) {
-        vkDestroyImageView(this->logicalDevice, imageView, nullptr);
-    }
-
-    // note: swap chain images implicitly destroyed with swap chain
-    vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
 
     // logical device doesn't interact directly with instance; need to destroy
     // it separately note: queues are implicitly destroyed with device
@@ -143,6 +138,13 @@ VkResult LowLevelRenderer::CreateDebugUtilsMessengerEXT(
     } else {
         return VK_ERROR_EXTENSION_NOT_PRESENT;
     }
+}
+
+void LowLevelRenderer::framebufferResizeCallback(GLFWwindow* window, int width,
+                                                 int height) {
+    auto app =
+        reinterpret_cast<LowLevelRenderer*>(glfwGetWindowUserPointer(window));
+    app->framebufferResized = true;
 }
 
 void LowLevelRenderer::DestroyDebugUtilsMessengerEXT(
@@ -381,7 +383,7 @@ void LowLevelRenderer::createSurface(void) {
     }
 
     // Platform-agnostic code! (GLFW will do the above, but with the subtle
-    // differences for the current platform
+    // differences for the current platform)
     /* if (glfwCreateWindowSurface(this->instance, this->window, nullptr,
      *                             &this->surface) != VK_SUCCESS) {
      *   throw std::runtime_error("failed to create window surface!");
@@ -655,11 +657,13 @@ VkSurfaceFormatKHR LowLevelRenderer::chooseSwapSurfaceFormat(
 VkPresentModeKHR LowLevelRenderer::chooseSwapPresentMode(
     const std::vector<VkPresentModeKHR>& availablePresentModes) {
     // check if mailbox mode (triple buffering) is available to improve latency
-    for (const auto& availablePresentMode : availablePresentModes) {
-        if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
-            return availablePresentMode;
-        }
-    }
+    // Note: Having the framerate unlocked like this seems to fuck up my laptop.
+    // Double buffering is much smoother.
+    // for (const auto& availablePresentMode : availablePresentModes) {
+    //    if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
+    //        return availablePresentMode;
+    //    }
+    //}
 
     // the only present mode guaranteed to exist
     // (vertical sync)
@@ -790,6 +794,43 @@ void LowLevelRenderer::createSwapChain(void) {
     // store the image format and extent for later
     this->swapChainImageFormat = surfaceFormat.format;
     this->swapChainExtent = extent;
+}
+
+void LowLevelRenderer::cleanupSwapChain(void) {
+    // framebuffers need to be destroyed before the image views and render pass
+    // that they are based on
+    for (auto& framebuffer : this->swapChainFramebuffers) {
+        vkDestroyFramebuffer(this->logicalDevice, framebuffer, nullptr);
+    }
+
+    // unlike images, views are created by us
+    for (auto& imageView : this->swapChainImageViews) {
+        vkDestroyImageView(this->logicalDevice, imageView, nullptr);
+    }
+
+    // note: swap chain images implicitly destroyed with swap chain
+    vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
+}
+
+void LowLevelRenderer::recreateSwapChain(void) {
+    int width = 0, height = 0;
+    glfwGetFramebufferSize(this->window, &width, &height);
+
+    // if window is minimized, wait until it's back in the foreground
+    // Note: Not relevant for Wayland/GNOME window manager.
+    while (width == 0 || height == 0) {
+        glfwGetFramebufferSize(this->window, &width, &height);
+        glfwWaitEvents();
+    }
+
+    vkDeviceWaitIdle(this->logicalDevice);
+
+    // free the objects before re-creating them
+    this->cleanupSwapChain();
+
+    this->createSwapChain();
+    this->createImageViews();
+    this->createFramebuffers();
 }
 
 void LowLevelRenderer::createImageViews(void) {
@@ -1246,7 +1287,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
 }
 
 void LowLevelRenderer::createFramebuffers(void) {
-    // one framebuffer per swap chain image
+    // one framebuffer per image view
     this->swapChainFramebuffers.resize(swapChainImageViews.size());
 
     for (std::size_t i = 0; i < this->swapChainImageViews.size(); ++i) {
@@ -1345,7 +1386,7 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
 
         // render pass and attachments to bind
         .renderPass = this->renderPass,
-        .framebuffer = this->swapChainFramebuffers[imageIndex],
+        .framebuffer = this->swapChainFramebuffers.at(imageIndex),
 
         // define render area (where shader loads/stores will take place)
         // pixels outside this region will have undefined values
@@ -1447,15 +1488,26 @@ void LowLevelRenderer::drawFrame(void) {
     vkWaitForFences(this->logicalDevice, 1,
                     &this->inFlightFences.at(currentFrame), VK_TRUE,
                     UINT64_MAX);
-    vkResetFences(this->logicalDevice, 1,
-                  &this->inFlightFences.at(currentFrame));
-
     /* -- Acquire an image from the swap chain -- */
 
     uint32_t imageIndex = 0; // index into, e.g., this->swapChainImages
-    vkAcquireNextImageKHR(this->logicalDevice, this->swapChain, UINT64_MAX,
-                          this->imageAvailableSemaphores.at(currentFrame),
-                          VK_NULL_HANDLE, &imageIndex);
+    VkResult res =
+        vkAcquireNextImageKHR(this->logicalDevice, this->swapChain, UINT64_MAX,
+                              this->imageAvailableSemaphores.at(currentFrame),
+                              VK_NULL_HANDLE, &imageIndex);
+
+    // check if swap chain still compatible with surface
+    if (res == VK_ERROR_OUT_OF_DATE_KHR) {
+        this->recreateSwapChain();
+        return; // we'll try again next frame
+    } else if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) {
+        // suboptimal still considered a "success" result
+        throw std::runtime_error("failed to acquire swap chain image!");
+    }
+
+    // only reset the fence if we are submitting work
+    vkResetFences(this->logicalDevice, 1,
+                  &this->inFlightFences.at(currentFrame));
 
     /* -- Record a command buffer which draws the scene onto that image -- */
 
@@ -1524,7 +1576,16 @@ void LowLevelRenderer::drawFrame(void) {
     };
 
     // ~finally~ submit request to present an image to the swap chain
-    vkQueuePresentKHR(this->presentQueue, &presentInfo);
+    res = vkQueuePresentKHR(this->presentQueue, &presentInfo);
+
+    // recreate even on suboptimal, so we don't waste the next frame
+    if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR ||
+        this->framebufferResized) {
+        this->framebufferResized = false;
+        this->recreateSwapChain();
+    } else if (res != VK_SUCCESS) {
+        throw std::runtime_error("failed to present swap chain image!");
+    }
 
     // advance to the next frame
     ++currentFrame %= MAX_FRAMES_IN_FLIGHT;
