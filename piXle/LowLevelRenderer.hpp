@@ -41,17 +41,22 @@ class LowLevelRenderer {
     VkPipeline graphicsPipeline = VK_NULL_HANDLE;
 
     VkCommandPool commandPool = VK_NULL_HANDLE;
-    VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+    // VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+    std::vector<VkCommandBuffer> commandBuffers;
 
     /* -- Sychronization Primitives -- */
 
     // image acquired from swapchain, ready for rendering
-    VkSemaphore imageAvailableSemaphore;
+    // VkSemaphore imageAvailableSemaphore;
+    std::vector<VkSemaphore> imageAvailableSemaphores;
+
     // rendering has finished, presentation can happen
-    VkSemaphore renderFinishedSemaphore;
+    // VkSemaphore renderFinishedSemaphore;
+    std::vector<VkSemaphore> renderFinishedSemaphores;
 
     // need to block host to ensure we only render one frame at a time
-    VkFence inFlightFence;
+    // VkFence inFlightFence;
+    std::vector<VkFence> inFlightFences;
 
     /**
      * Stores indices for each of the available queue families, if any.
@@ -279,7 +284,7 @@ class LowLevelRenderer {
     /**
      * Allocate a single command buffer from the class's sole command pool.
      */
-    void createCommandBuffer(void);
+    void createCommandBuffers(void);
 
     /**
      * Writes the commands we want to execute into a command buffer.

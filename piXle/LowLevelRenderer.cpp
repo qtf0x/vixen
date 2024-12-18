@@ -14,6 +14,9 @@ static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv";
 
+static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
+static uint32_t currentFrame = 0;
+
 // required validation layers and extensions that must be supported
 static const std::vector<const char*> validationLayers = {
     "VK_LAYER_KHRONOS_validation",
@@ -56,7 +59,7 @@ void LowLevelRenderer::initVulkan(void) {
     this->createGraphicsPipeline();
     this->createFramebuffers();
     this->createCommandPool();
-    this->createCommandBuffer();
+    this->createCommandBuffers();
     this->createSyncObjects();
 }
 
@@ -72,11 +75,14 @@ void LowLevelRenderer::mainLoop(void) {
 }
 
 void LowLevelRenderer::cleanup(void) {
-    vkDestroyFence(this->logicalDevice, this->inFlightFence, nullptr);
-    vkDestroySemaphore(this->logicalDevice, this->renderFinishedSemaphore,
+    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        vkDestroyFence(this->logicalDevice, this->inFlightFences.at(i),
                        nullptr);
-    vkDestroySemaphore(this->logicalDevice, this->imageAvailableSemaphore,
-                       nullptr);
+        vkDestroySemaphore(this->logicalDevice,
+                           this->renderFinishedSemaphores.at(i), nullptr);
+        vkDestroySemaphore(this->logicalDevice,
+                           this->imageAvailableSemaphores.at(i), nullptr);
+    }
 
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
@@ -1292,17 +1298,20 @@ void LowLevelRenderer::createCommandPool(void) {
     }
 }
 
-void LowLevelRenderer::createCommandBuffer(void) {
+void LowLevelRenderer::createCommandBuffers(void) {
+    this->commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
+
     VkCommandBufferAllocateInfo allocInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
 
         .commandPool = this->commandPool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount = 1,
+        .commandBufferCount =
+            static_cast<uint32_t>(this->commandBuffers.size()),
     };
 
     if (vkAllocateCommandBuffers(this->logicalDevice, &allocInfo,
-                                 &this->commandBuffer) != VK_SUCCESS) {
+                                 this->commandBuffers.data()) != VK_SUCCESS) {
         throw std::runtime_error("failed to allocate command buffer!");
     }
 }
@@ -1399,6 +1408,10 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
 }
 
 void LowLevelRenderer::createSyncObjects(void) {
+    this->imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
+    this->renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
+    this->inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
+
     VkSemaphoreCreateInfo semaphoreInfo = {
         // current version of the API only uses the sType field
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
@@ -1412,13 +1425,17 @@ void LowLevelRenderer::createSyncObjects(void) {
         .flags = VK_FENCE_CREATE_SIGNALED_BIT,
     };
 
-    if (vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, nullptr,
-                          &this->imageAvailableSemaphore) != VK_SUCCESS ||
-        vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, nullptr,
-                          &this->renderFinishedSemaphore) != VK_SUCCESS ||
-        vkCreateFence(this->logicalDevice, &fenceInfo, nullptr,
-                      &this->inFlightFence) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create semaphores!");
+    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        if (vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, nullptr,
+                              &this->imageAvailableSemaphores.at(i)) !=
+                VK_SUCCESS ||
+            vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, nullptr,
+                              &this->renderFinishedSemaphores.at(i)) !=
+                VK_SUCCESS ||
+            vkCreateFence(this->logicalDevice, &fenceInfo, nullptr,
+                          &this->inFlightFences.at(i)) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create semaphores!");
+        }
     }
 }
 
@@ -1427,21 +1444,24 @@ void LowLevelRenderer::drawFrame(void) {
 
     // fourth param: wait for *all* fences in array (VK_FALSE => wait for *any*)
     // fifth param: timeout
-    vkWaitForFences(this->logicalDevice, 1, &this->inFlightFence, VK_TRUE,
+    vkWaitForFences(this->logicalDevice, 1,
+                    &this->inFlightFences.at(currentFrame), VK_TRUE,
                     UINT64_MAX);
-    vkResetFences(this->logicalDevice, 1, &this->inFlightFence);
+    vkResetFences(this->logicalDevice, 1,
+                  &this->inFlightFences.at(currentFrame));
 
     /* -- Acquire an image from the swap chain -- */
 
     uint32_t imageIndex = 0; // index into, e.g., this->swapChainImages
     vkAcquireNextImageKHR(this->logicalDevice, this->swapChain, UINT64_MAX,
-                          this->imageAvailableSemaphore, VK_NULL_HANDLE,
-                          &imageIndex);
+                          this->imageAvailableSemaphores.at(currentFrame),
+                          VK_NULL_HANDLE, &imageIndex);
 
     /* -- Record a command buffer which draws the scene onto that image -- */
 
-    vkResetCommandBuffer(this->commandBuffer, 0);
-    this->recordCommandBuffer(this->commandBuffer, imageIndex);
+    vkResetCommandBuffer(this->commandBuffers.at(currentFrame), 0);
+    this->recordCommandBuffer(this->commandBuffers.at(currentFrame),
+                              imageIndex);
 
     /* -- Submit the recorded command buffer -- */
 
@@ -1449,12 +1469,14 @@ void LowLevelRenderer::drawFrame(void) {
     // available (preceding stages could be executed while waiting)
     // Note: These arrays have a direct correspondence. We could wait at
     // multiple different stages on different semaphores.
-    const VkSemaphore waitSemaphores[] = {this->imageAvailableSemaphore};
+    const VkSemaphore waitSemaphores[] = {
+        this->imageAvailableSemaphores.at(currentFrame)};
     const VkPipelineStageFlags waitStages[] = {
         /* note that we could also use VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT */
         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
 
-    const VkSemaphore signalSemaphores[] = {this->renderFinishedSemaphore};
+    const VkSemaphore signalSemaphores[] = {
+        this->renderFinishedSemaphores.at(currentFrame)};
 
     const VkSubmitInfo submitInfo = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
@@ -1467,7 +1489,7 @@ void LowLevelRenderer::drawFrame(void) {
 
         // which command buffers to submit for execution
         .commandBufferCount = 1,
-        .pCommandBuffers = &this->commandBuffer,
+        .pCommandBuffers = &this->commandBuffers.at(currentFrame),
 
         // which semaphores to signal once command buffers finish execution
         .signalSemaphoreCount = 1,
@@ -1477,7 +1499,7 @@ void LowLevelRenderer::drawFrame(void) {
     // fence will be signaled when the command buffers finish execution (i.e.,
     // when it's safe to re-use the buffers)
     if (vkQueueSubmit(this->graphicsQueue, 1, &submitInfo,
-                      this->inFlightFence) != VK_SUCCESS) {
+                      this->inFlightFences.at(currentFrame)) != VK_SUCCESS) {
         throw std::runtime_error("failed to submit draw command buffer!");
     }
 
@@ -1503,4 +1525,7 @@ void LowLevelRenderer::drawFrame(void) {
 
     // ~finally~ submit request to present an image to the swap chain
     vkQueuePresentKHR(this->presentQueue, &presentInfo);
+
+    // advance to the next frame
+    ++currentFrame %= MAX_FRAMES_IN_FLIGHT;
 }
