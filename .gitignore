@@ -12,6 +12,9 @@
 # Unignore readmes
 !README
 
+# SPIR-V binary files
+*.spv
+
 # Compressed archives
 *.zip
 
