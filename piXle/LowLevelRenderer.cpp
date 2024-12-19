@@ -1,7 +1,8 @@
 #include "LowLevelRenderer.hpp"
 
 #include <algorithm> // for clamp
-#include <fstream>   // for ifstream
+#include <array>
+#include <fstream> // for ifstream
 #include <iomanip>
 #include <iostream> // for cerr
 #include <limits>   // for numeric_limits
@@ -9,6 +10,52 @@
 #include <unordered_set>
 
 #include <cstddef> // for byte
+
+#include <glm/glm.hpp>
+
+struct Vertex {
+    glm::vec2 pos;
+    glm::vec3 color;
+
+    // describes at what rate to load data from memory throughout vertices
+    static VkVertexInputBindingDescription getBindingDescription(void) {
+        return {
+            // using AoS
+            .binding = 0,
+            .stride = sizeof(Vertex),
+
+            // move to the next data entry after each vertex
+            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+        };
+    }
+
+    // describes how to extract attributes from bindings
+    static std::array<VkVertexInputAttributeDescription, 2>
+    getAttributeDescriptions(void) {
+        return {
+            VkVertexInputAttributeDescription{
+                // corresponds to location directive in shader
+                .location = 0,
+                .binding = 0,
+
+                // uses color channels for all input types
+                .format = VK_FORMAT_R32G32_SFLOAT,
+                .offset = offsetof(Vertex, pos),
+            },
+
+            VkVertexInputAttributeDescription{
+                .location = 1,
+                .binding = 0,
+                .format = VK_FORMAT_R32G32_SFLOAT,
+                .offset = offsetof(Vertex, color),
+            },
+        };
+    }
+};
+
+static const std::vector<Vertex> vertices = {{{0.f, -0.5f}, {1.f, 0.f, 0.f}},
+                                             {{0.5f, 0.5f}, {0.f, 1.f, 0.f}},
+                                             {{-0.5f, 0.5f}, {0.f, 0.f, 1.f}}};
 
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
@@ -1052,18 +1099,22 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
 
     // Vertex Input
     // describes the format of vertex data
+    auto bindingDescription = Vertex::getBindingDescription();
+    auto attributeDescriptions = Vertex::getAttributeDescriptions();
+
     VkPipelineVertexInputStateCreateInfo vertexInputInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 
         // Bindings: spacing between data and whether the data is per-vertex or
         // per-instance
-        .vertexBindingDescriptionCount = 0,
-        .pVertexBindingDescriptions = nullptr, // optional
+        .vertexBindingDescriptionCount = 1,
+        .pVertexBindingDescriptions = &bindingDescription,
 
         // Attribute descriptions: types of attributes, which bindings to load
         // them from and at what offset
-        .vertexAttributeDescriptionCount = 0,
-        .pVertexAttributeDescriptions = nullptr, // optional
+        .vertexAttributeDescriptionCount =
+            static_cast<uint32_t>(attributeDescriptions.size()),
+        .pVertexAttributeDescriptions = attributeDescriptions.data(),
     };
 
     // Input Assembly
