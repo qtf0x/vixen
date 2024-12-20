@@ -54,9 +54,16 @@ struct Vertex {
     }
 };
 
-static const std::vector<Vertex> vertices = {{{0.f, -0.5f}, {1.f, 0.f, 0.f}},
-                                             {{0.5f, 0.5f}, {0.f, 1.f, 0.f}},
-                                             {{-0.5f, 0.5f}, {0.f, 0.f, 1.f}}};
+// four corners of the quad
+static const std::vector<Vertex> vertices = {
+    {{-0.5f, -0.5f}, {1.f, 0.f, 0.f}},
+    {{0.5f, -0.5f}, {0.f, 1.f, 0.f}},
+    {{0.5f, 0.5f}, {0.f, 0.f, 1.f}},
+    {{-0.5f, 0.5f}, {1.f, 1.f, 1.f}},
+};
+
+// index buffer referencing vertices
+static const std::vector<uint16_t> indices = {0, 1, 2, 2, 3, 0};
 
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
@@ -113,6 +120,7 @@ void LowLevelRenderer::initVulkan(void) {
     this->createFramebuffers();
     this->createCommandPools();
     this->createVertexBuffer();
+    this->createIndexBuffer();
     this->createCommandBuffers();
     this->createSyncObjects();
 }
@@ -153,6 +161,9 @@ void LowLevelRenderer::cleanup(void) {
                          nullptr);
     vkDestroyCommandPool(this->logicalDevice, this->transferCommandPool,
                          nullptr);
+
+    vkDestroyBuffer(this->logicalDevice, this->indexBuffer, nullptr);
+    vkFreeMemory(this->logicalDevice, this->indexBufferMemory, nullptr);
 
     vkDestroyBuffer(this->logicalDevice, this->vertexBuffer, nullptr);
     vkFreeMemory(this->logicalDevice, this->vertexBufferMemory, nullptr);
@@ -1581,6 +1592,51 @@ void LowLevelRenderer::createVertexBuffer(void) {
     vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
 }
 
+void LowLevelRenderer::createIndexBuffer(void) {
+    VkDeviceSize bufferSize = sizeof(indices.at(0)) * indices.size();
+
+    /* -- Use Host-Visible Buffer for Staging -- */
+
+    const auto queueFamilyIndices =
+        this->findQueueFamilies(this->physicalDevice);
+
+    VkBuffer stagingBuffer;
+    VkDeviceMemory stagingBufferMemory;
+    this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                       VK_SHARING_MODE_EXCLUSIVE,
+                       {queueFamilyIndices.transferFamily.value()},
+                       // w/o coherent memory, would need to flush after write
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                       stagingBuffer, stagingBufferMemory);
+
+    /* -- Map and Fill Staging Buffer Memory -- */
+
+    void* data;
+    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, bufferSize, 0,
+                &data);
+    memcpy(data, indices.data(), static_cast<std::size_t>(bufferSize));
+    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
+
+    /* -- Use Device-Local Buffer for Vertices -- */
+
+    this->createBuffer(bufferSize,
+                       VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                       VK_SHARING_MODE_CONCURRENT,
+                       {queueFamilyIndices.transferFamily.value(),
+                        queueFamilyIndices.graphicsFamily.value()},
+                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->indexBuffer,
+                       this->indexBufferMemory);
+
+    copyBuffer(stagingBuffer, this->indexBuffer, bufferSize);
+
+    /* -- Clean Up Staging Buffer -- */
+
+    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
+    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
+}
+
 void LowLevelRenderer::createCommandBuffers(void) {
     this->commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
 
@@ -1674,14 +1730,21 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     };
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
 
-    // bind vertex buffer
+    // bind vertex, index buffers
     VkBuffer vertexBuffers[] = {this->vertexBuffer};
     VkDeviceSize offsets[] = {0};
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
 
-    // issue the draw command for the triangle
+    vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0, VK_INDEX_TYPE_UINT16);
+
+    // issue the draw command
     // params: vertexCount, instanceCount, firstVertex, firstInstance
-    vkCmdDraw(commandBuffer, static_cast<uint32_t>(vertices.size()), 1, 0, 0);
+    // vkCmdDraw(commandBuffer, static_cast<uint32_t>(vertices.size()), 1, 0,
+    // 0);
+    // params: indexCount, instanceCount, firstIndex, vertexOffset,
+    // firstInstance
+    vkCmdDrawIndexed(commandBuffer, static_cast<uint32_t>(indices.size()), 1, 0,
+                     0, 0);
 
     /* -- End Render Pass -- */
 

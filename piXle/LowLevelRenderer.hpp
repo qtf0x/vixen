@@ -44,9 +44,12 @@ class LowLevelRenderer {
 
     VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
     VkCommandPool transferCommandPool = VK_NULL_HANDLE;
+    std::vector<VkCommandBuffer> commandBuffers;
+
     VkBuffer vertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
-    std::vector<VkCommandBuffer> commandBuffers;
+    VkBuffer indexBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory indexBufferMemory = VK_NULL_HANDLE;
 
     /* -- Sychronization Primitives -- */
 
@@ -333,6 +336,11 @@ class LowLevelRenderer {
      * Create AoS vertex buffer.
      */
     void createVertexBuffer(void);
+
+    /**
+     * Create AoS index buffer.
+     */
+    void createIndexBuffer(void);
 
     /**
      * Allocate a single command buffer from the class's sole command pool.
