@@ -14,6 +14,8 @@
 #include <cstring> // for memcpy
 
 #define GLM_FORCE_RADIANS
+// forces correct alignment requirements for most cases
+#define GLM_FORCE_DEFAULT_ALIGNED_GENTYPES
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -69,7 +71,9 @@ static const std::vector<Vertex> vertices = {
 static const std::vector<uint16_t> indices = {0, 1, 2, 2, 3, 0};
 
 struct UniformBufferObject {
-    glm::mat4 model, view, proj;
+    alignas(16) glm::mat4 model;
+    alignas(16) glm::mat4 view;
+    alignas(16) glm::mat4 proj;
 };
 
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
