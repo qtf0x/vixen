@@ -111,7 +111,7 @@ void LowLevelRenderer::initVulkan(void) {
     this->createRenderPass();
     this->createGraphicsPipeline();
     this->createFramebuffers();
-    this->createCommandPool();
+    this->createCommandPools();
     this->createVertexBuffer();
     this->createCommandBuffers();
     this->createSyncObjects();
@@ -149,7 +149,10 @@ void LowLevelRenderer::cleanup(void) {
 
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
-    vkDestroyCommandPool(this->logicalDevice, this->commandPool, nullptr);
+    vkDestroyCommandPool(this->logicalDevice, this->graphicsCommandPool,
+                         nullptr);
+    vkDestroyCommandPool(this->logicalDevice, this->transferCommandPool,
+                         nullptr);
 
     vkDestroyBuffer(this->logicalDevice, this->vertexBuffer, nullptr);
     vkFreeMemory(this->logicalDevice, this->vertexBufferMemory, nullptr);
@@ -538,6 +541,12 @@ LowLevelRenderer::findQueueFamilies(VkPhysicalDevice device) {
             indices.presentFamily = i;
         }
 
+        // check for transfer support
+        if ((queueFamilies.at(i).queueFlags & VK_QUEUE_TRANSFER_BIT) &&
+            !(queueFamilies.at(i).queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
+            indices.transferFamily = i;
+        }
+
         // early exit if we've already found all the fams we need
         if (indices.isComplete()) {
             break;
@@ -654,6 +663,8 @@ void LowLevelRenderer::createLogicalDevice(void) {
                      &this->graphicsQueue);
     vkGetDeviceQueue(this->logicalDevice, indices.presentFamily.value(), 0,
                      &this->presentQueue);
+    vkGetDeviceQueue(this->logicalDevice, indices.transferFamily.value(), 0,
+                     &this->transferQueue);
 }
 
 struct LowLevelRenderer::SwapChainSupportDetails
@@ -1374,7 +1385,7 @@ void LowLevelRenderer::createFramebuffers(void) {
     }
 }
 
-void LowLevelRenderer::createCommandPool(void) {
+void LowLevelRenderer::createCommandPools(void) {
     const auto queueFamilyIndices =
         this->findQueueFamilies(this->physicalDevice);
 
@@ -1390,8 +1401,17 @@ void LowLevelRenderer::createCommandPool(void) {
     };
 
     if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
-                            &this->commandPool) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create command pool!");
+                            &this->graphicsCommandPool) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create graphics command pool!");
+    }
+
+    // also create pool for transfer commands
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    poolInfo.queueFamilyIndex = queueFamilyIndices.transferFamily.value();
+
+    if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
+                            &this->transferCommandPool) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create transfer command pool!");
     }
 }
 
@@ -1414,24 +1434,29 @@ LowLevelRenderer::findMemoryType(const uint32_t typeFilter,
     throw std::runtime_error("failed to find suitable memory type!");
 }
 
-void LowLevelRenderer::createVertexBuffer(void) {
+void LowLevelRenderer::createBuffer(
+    const VkDeviceSize& size, const VkBufferUsageFlags& usage,
+    const VkSharingMode& sharingMode,
+    const std::vector<uint32_t> queueFamilyIndices,
+    const VkMemoryPropertyFlags& properties, VkBuffer& buffer,
+    VkDeviceMemory& bufferMemory) {
     /* -- Create Buffer Object -- */
 
     VkBufferCreateInfo bufferInfo = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .flags = 0,
 
-        .size = sizeof(vertices.at(0)) * vertices.size(),
-
+        .size = size,
         // can specify multiple usages w/ bitwise OR
-        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        .usage = usage,
+        .sharingMode = sharingMode,
 
-        // this buffer will only be accessed by the graphics queue family
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount =
+            static_cast<uint32_t>(queueFamilyIndices.size()),
+        .pQueueFamilyIndices = queueFamilyIndices.data(),
     };
 
-    if (vkCreateBuffer(this->logicalDevice, &bufferInfo, nullptr,
-                       &this->vertexBuffer) != VK_SUCCESS) {
+    if (vkCreateBuffer(this->logicalDevice, &bufferInfo, nullptr, &buffer) !=
+        VK_SUCCESS) {
         throw std::runtime_error("failed to create vertex buffer!");
     }
 
@@ -1439,39 +1464,121 @@ void LowLevelRenderer::createVertexBuffer(void) {
 
     // query buffer memory requirements
     VkMemoryRequirements memRequirements;
-    vkGetBufferMemoryRequirements(this->logicalDevice, this->vertexBuffer,
+    vkGetBufferMemoryRequirements(this->logicalDevice, buffer,
                                   &memRequirements);
 
     VkMemoryAllocateInfo allocInfo = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = memRequirements.size,
         .memoryTypeIndex =
-            this->findMemoryType(memRequirements.memoryTypeBits,
-                                 // need to map the memory to write from CPU
-                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
+            this->findMemoryType(memRequirements.memoryTypeBits, properties),
     };
 
     if (vkAllocateMemory(this->logicalDevice, &allocInfo, nullptr,
-                         &this->vertexBufferMemory) != VK_SUCCESS) {
+                         &bufferMemory) != VK_SUCCESS) {
         throw std::runtime_error("failed to allocate vertex buffer memory!");
     }
 
     /* -- Bind Memory to Buffer -- */
 
     // vertex buffer bound at offset 0 in allocated memory
-    vkBindBufferMemory(this->logicalDevice, this->vertexBuffer,
-                       this->vertexBufferMemory, 0);
+    vkBindBufferMemory(this->logicalDevice, buffer, bufferMemory, 0);
+}
 
-    /* -- Map and Fill Buffer Memory -- */
+void LowLevelRenderer::copyBuffer(const VkBuffer& srcBuffer,
+                                  const VkBuffer& dstBuffer,
+                                  const VkDeviceSize& size) {
+    /* -- Allocate Temporary Command Buffer -- */
+
+    VkCommandBufferAllocateInfo allocInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = this->transferCommandPool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = 1,
+    };
+
+    VkCommandBuffer commandBuffer;
+    vkAllocateCommandBuffers(this->logicalDevice, &allocInfo, &commandBuffer);
+
+    /* -- Record Commands -- */
+
+    VkCommandBufferBeginInfo beginInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+
+        // only going to use this command buffer once
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+
+    vkBeginCommandBuffer(commandBuffer, &beginInfo);
+
+    VkBufferCopy copyRegion = {
+        .srcOffset = 0, // optional
+        .dstOffset = 0, // optional
+        .size = size,
+    };
+
+    vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &copyRegion);
+
+    vkEndCommandBuffer(commandBuffer);
+
+    /* -- Execute the Command Buffer to Complete the Transfer -- */
+
+    VkSubmitInfo submitInfo = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &commandBuffer,
+    };
+
+    vkQueueSubmit(this->transferQueue, 1, &submitInfo, VK_NULL_HANDLE);
+    vkQueueWaitIdle(this->transferQueue);
+
+    vkFreeCommandBuffers(this->logicalDevice, this->transferCommandPool, 1,
+                         &commandBuffer);
+}
+
+void LowLevelRenderer::createVertexBuffer(void) {
+    VkDeviceSize bufferSize = sizeof(vertices.at(0)) * vertices.size();
+
+    /* -- Use Host-Visible Buffer for Staging -- */
+
+    const auto queueFamilyIndices =
+        this->findQueueFamilies(this->physicalDevice);
+
+    VkBuffer stagingBuffer;
+    VkDeviceMemory stagingBufferMemory;
+    this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                       VK_SHARING_MODE_EXCLUSIVE,
+                       {queueFamilyIndices.transferFamily.value()},
+                       // w/o coherent memory, would need to flush after write
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                       stagingBuffer, stagingBufferMemory);
+
+    /* -- Map and Fill Staging Buffer Memory -- */
 
     void* data;
-    vkMapMemory(this->logicalDevice, this->vertexBufferMemory, 0,
-                bufferInfo.size, 0, &data);
+    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, bufferSize, 0,
+                &data);
+    memcpy(data, vertices.data(), static_cast<std::size_t>(bufferSize));
+    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
 
-    memcpy(data, vertices.data(), static_cast<std::size_t>(bufferInfo.size));
+    /* -- Use Device-Local Buffer for Vertices -- */
 
-    vkUnmapMemory(this->logicalDevice, this->vertexBufferMemory);
+    this->createBuffer(bufferSize,
+                       VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                           VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                       VK_SHARING_MODE_CONCURRENT,
+                       {queueFamilyIndices.transferFamily.value(),
+                        queueFamilyIndices.graphicsFamily.value()},
+                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->vertexBuffer,
+                       this->vertexBufferMemory);
+
+    copyBuffer(stagingBuffer, this->vertexBuffer, bufferSize);
+
+    /* -- Clean Up Staging Buffer -- */
+
+    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
+    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
 }
 
 void LowLevelRenderer::createCommandBuffers(void) {
@@ -1480,7 +1587,7 @@ void LowLevelRenderer::createCommandBuffers(void) {
     VkCommandBufferAllocateInfo allocInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
 
-        .commandPool = this->commandPool,
+        .commandPool = this->graphicsCommandPool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
         .commandBufferCount =
             static_cast<uint32_t>(this->commandBuffers.size()),

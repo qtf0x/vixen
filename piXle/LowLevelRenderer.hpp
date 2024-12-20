@@ -27,6 +27,7 @@ class LowLevelRenderer {
     VkDevice logicalDevice = VK_NULL_HANDLE;
     VkQueue graphicsQueue = VK_NULL_HANDLE;
     VkQueue presentQueue = VK_NULL_HANDLE;
+    VkQueue transferQueue = VK_NULL_HANDLE;
 
     VkSurfaceKHR surface = VK_NULL_HANDLE;
 
@@ -41,7 +42,8 @@ class LowLevelRenderer {
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkPipeline graphicsPipeline = VK_NULL_HANDLE;
 
-    VkCommandPool commandPool = VK_NULL_HANDLE;
+    VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
+    VkCommandPool transferCommandPool = VK_NULL_HANDLE;
     VkBuffer vertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> commandBuffers;
@@ -71,6 +73,7 @@ class LowLevelRenderer {
         // it's possible the familes that support drawing and presentation are
         // different
         std::optional<uint32_t> presentFamily;
+        std::optional<uint32_t> transferFamily;
 
         /**
          * It's likely these will be the same, but we'll treat them as if they
@@ -78,7 +81,8 @@ class LowLevelRenderer {
          */
         bool isComplete(void) const {
             return this->graphicsFamily.has_value() &&
-                   this->presentFamily.has_value();
+                   this->presentFamily.has_value() &&
+                   this->transferFamily.has_value();
         }
     };
 
@@ -301,7 +305,7 @@ class LowLevelRenderer {
     /**
      * Create a command pool to manage the memory for command buffers.
      */
-    void createCommandPool(void);
+    void createCommandPools(void);
 
     /**
      * Determine the type of memory to use based on GPU properties, application
@@ -309,6 +313,21 @@ class LowLevelRenderer {
      */
     uint32_t findMemoryType(const uint32_t typeFilter,
                             const VkMemoryPropertyFlags& properties);
+
+    /**
+     * Helper function to create a device buffer.
+     */
+    void createBuffer(const VkDeviceSize& size, const VkBufferUsageFlags& usage,
+                      const VkSharingMode& sharingMode,
+                      const std::vector<uint32_t> queueFamilyIndices,
+                      const VkMemoryPropertyFlags& properties, VkBuffer& buffer,
+                      VkDeviceMemory& bufferMemory);
+
+    /**
+     * Helper function to copy the contents from one buffer to another.
+     */
+    void copyBuffer(const VkBuffer& srcBuffer, const VkBuffer& dstBuffer,
+                    const VkDeviceSize& size);
 
     /**
      * Create AoS vertex buffer.
