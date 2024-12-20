@@ -39,14 +39,25 @@ class LowLevelRenderer {
     std::vector<VkFramebuffer> swapChainFramebuffers;
 
     VkRenderPass renderPass = VK_NULL_HANDLE;
+    VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkPipeline graphicsPipeline = VK_NULL_HANDLE;
 
     VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
     VkCommandPool transferCommandPool = VK_NULL_HANDLE;
+    std::vector<VkCommandBuffer> commandBuffers;
+
+    VkDescriptorPool descriptorPool;
+    std::vector<VkDescriptorSet> descriptorSets;
+
     VkBuffer vertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
-    std::vector<VkCommandBuffer> commandBuffers;
+    VkBuffer indexBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory indexBufferMemory = VK_NULL_HANDLE;
+
+    std::vector<VkBuffer> uniformBuffers;
+    std::vector<VkDeviceMemory> uniformBuffersMemory;
+    std::vector<void*> uniformBuffersMapped;
 
     /* -- Sychronization Primitives -- */
 
@@ -290,6 +301,11 @@ class LowLevelRenderer {
     VkShaderModule createShaderModule(const std::vector<std::byte>& code);
 
     /**
+     * Defines layout for all descriptor bindings used in the shaders.
+     */
+    void createDescriptorSetLayout(void);
+
+    /**
      * Create a basic graphics pipeline with a vertex and fragment shader,
      * suitable for drawing a triangle.
      */
@@ -335,6 +351,26 @@ class LowLevelRenderer {
     void createVertexBuffer(void);
 
     /**
+     * Create AoS index buffer.
+     */
+    void createIndexBuffer(void);
+
+    /**
+     * Creates one uniform buffer per frame in flight.
+     */
+    void createUniformBuffers(void);
+
+    /**
+     * Create decriptor pool to allocate descriptor sets from.
+     */
+    void createDescriptorPool(void);
+
+    /**
+     * Allocated descriptor sets to bind descriptor layouts.
+     */
+    void createDescriptorSets(void);
+
+    /**
      * Allocate a single command buffer from the class's sole command pool.
      */
     void createCommandBuffers(void);
@@ -349,6 +385,12 @@ class LowLevelRenderer {
      * Create synchronization primitives (semaphores).
      */
     void createSyncObjects(void);
+
+    /**
+     * Generate a new transformation every frame to make the geometry spin
+     * around.
+     */
+    void updateUniformBuffer(const uint32_t currentimage);
 
     /**
      * Acquire an image from the swap chain, record and execute a command
