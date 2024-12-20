@@ -42,7 +42,8 @@ class LowLevelRenderer {
     VkPipeline graphicsPipeline = VK_NULL_HANDLE;
 
     VkCommandPool commandPool = VK_NULL_HANDLE;
-    // VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+    VkBuffer vertexBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> commandBuffers;
 
     /* -- Sychronization Primitives -- */
@@ -301,6 +302,18 @@ class LowLevelRenderer {
      * Create a command pool to manage the memory for command buffers.
      */
     void createCommandPool(void);
+
+    /**
+     * Determine the type of memory to use based on GPU properties, application
+     * requirements.
+     */
+    uint32_t findMemoryType(const uint32_t typeFilter,
+                            const VkMemoryPropertyFlags& properties);
+
+    /**
+     * Create AoS vertex buffer.
+     */
+    void createVertexBuffer(void);
 
     /**
      * Allocate a single command buffer from the class's sole command pool.

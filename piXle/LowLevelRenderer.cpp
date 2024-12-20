@@ -10,6 +10,7 @@
 #include <unordered_set>
 
 #include <cstddef> // for byte
+#include <cstring> // for memcpy
 
 #include <glm/glm.hpp>
 
@@ -46,14 +47,14 @@ struct Vertex {
             VkVertexInputAttributeDescription{
                 .location = 1,
                 .binding = 0,
-                .format = VK_FORMAT_R32G32_SFLOAT,
+                .format = VK_FORMAT_R32G32B32_SFLOAT,
                 .offset = offsetof(Vertex, color),
             },
         };
     }
 };
 
-static const std::vector<Vertex> vertices = {{{0.f, -0.5f}, {1.f, 0.f, 0.f}},
+static const std::vector<Vertex> vertices = {{{0.f, -0.5f}, {1.f, 1.f, 1.f}},
                                              {{0.5f, 0.5f}, {0.f, 1.f, 0.f}},
                                              {{-0.5f, 0.5f}, {0.f, 0.f, 1.f}}};
 
@@ -111,6 +112,7 @@ void LowLevelRenderer::initVulkan(void) {
     this->createGraphicsPipeline();
     this->createFramebuffers();
     this->createCommandPool();
+    this->createVertexBuffer();
     this->createCommandBuffers();
     this->createSyncObjects();
 }
@@ -148,6 +150,9 @@ void LowLevelRenderer::cleanup(void) {
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
     vkDestroyCommandPool(this->logicalDevice, this->commandPool, nullptr);
+
+    vkDestroyBuffer(this->logicalDevice, this->vertexBuffer, nullptr);
+    vkFreeMemory(this->logicalDevice, this->vertexBufferMemory, nullptr);
 
     // logical device doesn't interact directly with instance; need to destroy
     // it separately note: queues are implicitly destroyed with device
@@ -1390,6 +1395,85 @@ void LowLevelRenderer::createCommandPool(void) {
     }
 }
 
+uint32_t
+LowLevelRenderer::findMemoryType(const uint32_t typeFilter,
+                                 const VkMemoryPropertyFlags& properties) {
+    // query available types of memory
+    VkPhysicalDeviceMemoryProperties memProperties;
+    vkGetPhysicalDeviceMemoryProperties(this->physicalDevice, &memProperties);
+
+    // find index of suitable memory type
+    for (uint32_t i = 0; i < memProperties.memoryTypeCount; ++i) {
+        if (typeFilter & (1 << i) &&
+            (memProperties.memoryTypes[i].propertyFlags & properties) ==
+                properties) {
+            return i;
+        }
+    }
+
+    throw std::runtime_error("failed to find suitable memory type!");
+}
+
+void LowLevelRenderer::createVertexBuffer(void) {
+    /* -- Create Buffer Object -- */
+
+    VkBufferCreateInfo bufferInfo = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .flags = 0,
+
+        .size = sizeof(vertices.at(0)) * vertices.size(),
+
+        // can specify multiple usages w/ bitwise OR
+        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+
+        // this buffer will only be accessed by the graphics queue family
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+
+    if (vkCreateBuffer(this->logicalDevice, &bufferInfo, nullptr,
+                       &this->vertexBuffer) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create vertex buffer!");
+    }
+
+    /* -- Allocate GPU Memory -- */
+
+    // query buffer memory requirements
+    VkMemoryRequirements memRequirements;
+    vkGetBufferMemoryRequirements(this->logicalDevice, this->vertexBuffer,
+                                  &memRequirements);
+
+    VkMemoryAllocateInfo allocInfo = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = memRequirements.size,
+        .memoryTypeIndex =
+            this->findMemoryType(memRequirements.memoryTypeBits,
+                                 // need to map the memory to write from CPU
+                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
+    };
+
+    if (vkAllocateMemory(this->logicalDevice, &allocInfo, nullptr,
+                         &this->vertexBufferMemory) != VK_SUCCESS) {
+        throw std::runtime_error("failed to allocate vertex buffer memory!");
+    }
+
+    /* -- Bind Memory to Buffer -- */
+
+    // vertex buffer bound at offset 0 in allocated memory
+    vkBindBufferMemory(this->logicalDevice, this->vertexBuffer,
+                       this->vertexBufferMemory, 0);
+
+    /* -- Map and Fill Buffer Memory -- */
+
+    void* data;
+    vkMapMemory(this->logicalDevice, this->vertexBufferMemory, 0,
+                bufferInfo.size, 0, &data);
+
+    memcpy(data, vertices.data(), static_cast<std::size_t>(bufferInfo.size));
+
+    vkUnmapMemory(this->logicalDevice, this->vertexBufferMemory);
+}
+
 void LowLevelRenderer::createCommandBuffers(void) {
     this->commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
 
@@ -1483,9 +1567,14 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     };
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
 
+    // bind vertex buffer
+    VkBuffer vertexBuffers[] = {this->vertexBuffer};
+    VkDeviceSize offsets[] = {0};
+    vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
+
     // issue the draw command for the triangle
     // params: vertexCount, instanceCount, firstVertex, firstInstance
-    vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+    vkCmdDraw(commandBuffer, static_cast<uint32_t>(vertices.size()), 1, 0, 0);
 
     /* -- End Render Pass -- */
 
