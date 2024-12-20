@@ -1,0 +1,358 @@
+#pragma once
+
+#define VK_USE_PLATFORM_WAYLAND_KHR
+#define GLFW_INCLUDE_VULKAN // GLFW will include vulkan.h itself
+#include <GLFW/glfw3.h>
+#define GLFW_EXPOSE_NATIVE_WAYLAND
+#include <GLFW/glfw3native.h>
+
+#include <optional>
+#include <vector>
+
+#include <cstdint> // for uint32_t
+#include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
+
+class LowLevelRenderer {
+  public:
+    void run(void);
+
+  private:
+    GLFWwindow* window = nullptr; // the actual window
+    bool framebufferResized = false;
+
+    VkInstance instance =
+        VK_NULL_HANDLE; // contains all state for interaction with driver
+    VkDebugUtilsMessengerEXT debugMessenger = VK_NULL_HANDLE;
+    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    VkDevice logicalDevice = VK_NULL_HANDLE;
+    VkQueue graphicsQueue = VK_NULL_HANDLE;
+    VkQueue presentQueue = VK_NULL_HANDLE;
+    VkQueue transferQueue = VK_NULL_HANDLE;
+
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+
+    VkSwapchainKHR swapChain = VK_NULL_HANDLE;
+    std::vector<VkImage> swapChainImages;
+    std::vector<VkImageView> swapChainImageViews;
+    VkFormat swapChainImageFormat = VK_FORMAT_UNDEFINED;
+    VkExtent2D swapChainExtent = {0, 0};
+    std::vector<VkFramebuffer> swapChainFramebuffers;
+
+    VkRenderPass renderPass = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+    VkPipeline graphicsPipeline = VK_NULL_HANDLE;
+
+    VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
+    VkCommandPool transferCommandPool = VK_NULL_HANDLE;
+    VkBuffer vertexBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
+    std::vector<VkCommandBuffer> commandBuffers;
+
+    /* -- Sychronization Primitives -- */
+
+    // image acquired from swapchain, ready for rendering
+    // VkSemaphore imageAvailableSemaphore;
+    std::vector<VkSemaphore> imageAvailableSemaphores;
+
+    // rendering has finished, presentation can happen
+    // VkSemaphore renderFinishedSemaphore;
+    std::vector<VkSemaphore> renderFinishedSemaphores;
+
+    // need to block host to ensure we only render one frame at a time
+    // VkFence inFlightFence;
+    std::vector<VkFence> inFlightFences;
+
+    /**
+     * Stores indices for each of the available queue families, if any.
+     */
+    struct QueueFamilyIndices {
+        // 0 is obviously a valid queue family index, no guarantees on upper
+        // bound
+        // => just use optional
+        std::optional<uint32_t> graphicsFamily;
+        // it's possible the familes that support drawing and presentation are
+        // different
+        std::optional<uint32_t> presentFamily;
+        std::optional<uint32_t> transferFamily;
+
+        /**
+         * It's likely these will be the same, but we'll treat them as if they
+         * could be different.
+         */
+        bool isComplete(void) const {
+            return this->graphicsFamily.has_value() &&
+                   this->presentFamily.has_value() &&
+                   this->transferFamily.has_value();
+        }
+    };
+
+    /**
+     * Stores information about surface properties for purposes of determining
+     * swap chain support.
+     */
+    struct SwapChainSupportDetails {
+        // basic surface capabilities (min/max number of images in swap chian,
+        // min/max width and height of images)
+        VkSurfaceCapabilitiesKHR capabilities;
+        // surface formats (pixel format, color space)
+        std::vector<VkSurfaceFormatKHR> formats;
+        // available presentation modes
+        std::vector<VkPresentModeKHR> presentModes;
+    };
+
+  private:
+    /**
+     * Initialize GLFW and create a window.
+     */
+    void initWindow(void);
+
+    /**
+     * Call initializers for Vulkan objects.
+     */
+    void initVulkan(void);
+
+    /**
+     * Render frames until the window closes.
+     */
+    void mainLoop(void);
+
+    /**
+     * Deallocate any resources used, in reverse order of creation, preferablly.
+     */
+    void cleanup(void);
+
+    /**
+     * GLFW callback for window resizes. Has to be static, b/c GLFW doesn't know
+     * about this class.
+     */
+    static void framebufferResizeCallback(GLFWwindow* window, int width,
+                                          int height);
+
+    /**
+     * Wrapper to load and call vkCreateDebugUtilsMessengerEXT. Since it's an
+     * extension function, it does not get loaded automatically and thus we must
+     * look up its address manually.
+     */
+    static VkResult CreateDebugUtilsMessengerEXT(
+        const VkInstance instance,
+        const VkDebugUtilsMessengerCreateInfoEXT* pCreateInfo,
+        const VkAllocationCallbacks* pAllocator,
+        VkDebugUtilsMessengerEXT* pDebugMessenger);
+
+    /**
+     * Wrapper to load and call vkDestroyDebugUtilsMessengerEXT. Since it's an
+     * extension function, it does not get loaded automatically and thus we must
+     * look up its address manually.
+     */
+    static void DestroyDebugUtilsMessengerEXT(
+        const VkInstance instance,
+        const VkDebugUtilsMessengerEXT& debugMessenger,
+        const VkAllocationCallbacks* pAllocator);
+
+    /**
+     * Helper to fill in VkDebugUtilsMessengerCreateInfoEXT struct.
+     */
+    void populateDebugMessengerCreateInfo(
+        VkDebugUtilsMessengerCreateInfoEXT& createInfo);
+
+    /**
+     * Create debug messenger to handle callbacks.
+     */
+    void setupDebugMessenger(void);
+
+    /**
+     * Create Vulkan instance for entire app.
+     */
+    void createInstance(void);
+
+    /**
+     * Get a list of extensions required by the application and its subsystems
+     * (i.e., GLFW).
+     */
+    std::vector<const char*> getRequiredExtensions(void);
+
+    /**
+     * Determines whether the list of requested extensions is present in the
+     * list of available extensions given by the hardware.
+     */
+    bool checkExtensionSupport(const std::vector<const char*>& requested);
+
+    /**
+     * Determines whether the requested validation layers are supported by the
+     * driver.
+     */
+    bool checkValidationLayerSupport(void);
+
+    /**
+     * Debug callback.
+     */
+    static VKAPI_ATTR VkBool32 VKAPI_CALL
+    debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+                  VkDebugUtilsMessageTypeFlagsEXT messageType,
+                  const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+                  void* pUserData);
+
+    /**
+     * Create a surface to draw to and associate it with the GLFW window.
+     */
+    void createSurface(void);
+
+    /**
+     * Look for and select a graphics card in the system that supports the
+     * features we need.
+     */
+    void pickPhysicalDevice(void);
+
+    /**
+     * Determine if a given physical device is suitable for the operations we
+     * want to perform.
+     */
+    bool isDeviceSuitable(const VkPhysicalDevice& device);
+
+    /**
+     * Check which queue families are supported by the device.
+     */
+    struct QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
+
+    /**
+     * Determines whether the requested device extensions are supported by the
+     * driver.
+     */
+    bool checkDeviceExtensionSupport(VkPhysicalDevice device);
+
+    /**
+     * Create logical device to interface with chose physical device.
+     */
+    void createLogicalDevice(void);
+
+    /**
+     * Determines surface support properties.
+     */
+    struct SwapChainSupportDetails
+    querySwapChainSupport(VkPhysicalDevice device);
+
+    /**
+     * Choose best surface format (color depth) from those available.
+     */
+    VkSurfaceFormatKHR chooseSwapSurfaceFormat(
+        const std::vector<VkSurfaceFormatKHR>& availableFormats);
+
+    /**
+     * Choose best presentation mode (conditions for "swapping" images to the
+     * screen) from those available.
+     */
+    VkPresentModeKHR chooseSwapPresentMode(
+        const std::vector<VkPresentModeKHR>& availablePresentModes);
+
+    /**
+     * Choose best swap extent (resolution of images in the swap chain) from
+     * thsoe available.
+     */
+    VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities);
+
+    /**
+     * Create and configure a swap chain appropriate for our surface/window
+     * setup.
+     */
+    void createSwapChain(void);
+
+    /**
+     * Clean up swap chain and objects that depend on it. Should be called
+     * before recreating the swap chain.
+     */
+    void cleanupSwapChain(void);
+
+    /**
+     * Recreate the swap chain and objects that depend on it. Should be called
+     * when the window surface changes such that the swap chain is no longer
+     * compatible with it (e.g., on window resize).
+     */
+    void recreateSwapChain(void);
+
+    /**
+     * Create a basic image view for every image in the swap chian so that we
+     * can use them as color targets.
+     */
+    void createImageViews(void);
+
+    /**
+     * Create a render pass object. This details the framebuffer attachments
+     * that will be used while rendering, including the number of color/depth
+     * buffers there are, how many samples to use for each, and how their
+     * contents should be handled.
+     */
+    void createRenderPass(void);
+
+    /**
+     * Helper function to build a shader module using bytecode read from SPIR-V
+     * shader.
+     */
+    VkShaderModule createShaderModule(const std::vector<std::byte>& code);
+
+    /**
+     * Create a basic graphics pipeline with a vertex and fragment shader,
+     * suitable for drawing a triangle.
+     */
+    void createGraphicsPipeline(void);
+
+    /**
+     * Create a framebuffer for every image in the swap chain, so that we can
+     * choose the appropriate one at draw time depending on which image is
+     * returned.
+     */
+    void createFramebuffers(void);
+
+    /**
+     * Create a command pool to manage the memory for command buffers.
+     */
+    void createCommandPools(void);
+
+    /**
+     * Determine the type of memory to use based on GPU properties, application
+     * requirements.
+     */
+    uint32_t findMemoryType(const uint32_t typeFilter,
+                            const VkMemoryPropertyFlags& properties);
+
+    /**
+     * Helper function to create a device buffer.
+     */
+    void createBuffer(const VkDeviceSize& size, const VkBufferUsageFlags& usage,
+                      const VkSharingMode& sharingMode,
+                      const std::vector<uint32_t> queueFamilyIndices,
+                      const VkMemoryPropertyFlags& properties, VkBuffer& buffer,
+                      VkDeviceMemory& bufferMemory);
+
+    /**
+     * Helper function to copy the contents from one buffer to another.
+     */
+    void copyBuffer(const VkBuffer& srcBuffer, const VkBuffer& dstBuffer,
+                    const VkDeviceSize& size);
+
+    /**
+     * Create AoS vertex buffer.
+     */
+    void createVertexBuffer(void);
+
+    /**
+     * Allocate a single command buffer from the class's sole command pool.
+     */
+    void createCommandBuffers(void);
+
+    /**
+     * Writes the commands we want to execute into a command buffer.
+     */
+    void recordCommandBuffer(const VkCommandBuffer& commandBuffer,
+                             const uint32_t imageIndex);
+
+    /**
+     * Create synchronization primitives (semaphores).
+     */
+    void createSyncObjects(void);
+
+    /**
+     * Acquire an image from the swap chain, record and execute a command
+     * buffer, then return the finished image to the swap chain.
+     */
+    void drawFrame(void);
+};
