@@ -47,8 +47,11 @@ class LowLevelRenderer {
     VkCommandPool transferCommandPool = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> commandBuffers;
 
-    VkDescriptorPool descriptorPool;
+    VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> descriptorSets;
+
+    VkImage textureImage = VK_NULL_HANDLE;
+    VkDeviceMemory textureImageMemory = VK_NULL_HANDLE;
 
     VkBuffer vertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
@@ -319,6 +322,29 @@ class LowLevelRenderer {
     void createFramebuffers(void);
 
     /**
+     * Perform image layout transitions using an image memory barrier.
+     */
+    void transitionImageLayout(const VkImage& image, const VkFormat& format,
+                               const VkImageLayout& oldLayout,
+                               const VkImageLayout& newLayout);
+
+    /**
+     * Helper function to create an image object backed by device memory.
+     */
+    void createImage(const uint32_t width, const uint32_t height,
+                     const VkFormat& format, const VkImageTiling& tiling,
+                     const VkImageUsageFlags usage,
+                     const VkSharingMode& sharingMode,
+                     const std::vector<uint32_t> queueFamilyIndices,
+                     const VkMemoryPropertyFlags properties, VkImage& image,
+                     VkDeviceMemory& imageMemory);
+
+    /**
+     * Load an image and upload it into a Vulkan image object.
+     */
+    void createTextureImage(void);
+
+    /**
      * Create a command pool to manage the memory for command buffers.
      */
     void createCommandPools(void);
@@ -340,10 +366,31 @@ class LowLevelRenderer {
                       VkDeviceMemory& bufferMemory);
 
     /**
+     * Allocate a temporary command buffer from the specified pool, begin
+     * command recording. This command buffer should only be submitted once, by
+     * calling endSingleTimeCommands.
+     */
+    VkCommandBuffer beginSingleTimeCommands(const VkCommandPool& commandPool);
+
+    /**
+     * End recording for temporary command buffer and submit to the specified
+     * pool. Frees the command buffer; do not try to use it after.
+     */
+    void endSingleTimeCommands(const VkCommandBuffer& commandBuffer,
+                               const VkCommandPool& commandPool,
+                               const VkQueue& commandQueue);
+
+    /**
      * Helper function to copy the contents from one buffer to another.
      */
     void copyBuffer(const VkBuffer& srcBuffer, const VkBuffer& dstBuffer,
                     const VkDeviceSize& size);
+
+    /**
+     * Helper function to copy VkBuffer data to a VkImage.
+     */
+    void copyBufferToImage(const VkBuffer& buffer, const VkImage& image,
+                           const uint32_t width, const uint32_t height);
 
     /**
      * Create AoS vertex buffer.
