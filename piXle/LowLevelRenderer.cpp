@@ -19,9 +19,13 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb/stb_image.h>
+
 struct Vertex {
     glm::vec2 pos;
     glm::vec3 color;
+    glm::vec2 texCoord;
 
     // describes at what rate to load data from memory throughout vertices
     static VkVertexInputBindingDescription getBindingDescription(void) {
@@ -36,7 +40,7 @@ struct Vertex {
     }
 
     // describes how to extract attributes from bindings
-    static std::array<VkVertexInputAttributeDescription, 2>
+    static std::array<VkVertexInputAttributeDescription, 3>
     getAttributeDescriptions(void) {
         return {
             VkVertexInputAttributeDescription{
@@ -55,16 +59,23 @@ struct Vertex {
                 .format = VK_FORMAT_R32G32B32_SFLOAT,
                 .offset = offsetof(Vertex, color),
             },
+
+            VkVertexInputAttributeDescription{
+                .location = 2,
+                .binding = 0,
+                .format = VK_FORMAT_R32G32_SFLOAT,
+                .offset = offsetof(Vertex, texCoord),
+            },
         };
     }
 };
 
 // four corners of the quad
 static const std::vector<Vertex> vertices = {
-    {{-0.5f, -0.5f}, {1.f, 0.f, 0.f}},
-    {{0.5f, -0.5f}, {0.f, 1.f, 0.f}},
-    {{0.5f, 0.5f}, {0.f, 0.f, 1.f}},
-    {{-0.5f, 0.5f}, {1.f, 1.f, 1.f}},
+    {{-0.5f, -0.5f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
+    {{0.5f, -0.5f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
+    {{0.5f, 0.5f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
+    {{-0.5f, 0.5f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
 };
 
 // index buffer referencing vertices
@@ -78,7 +89,8 @@ struct UniformBufferObject {
 
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
-                         FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv";
+                         FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
+                         TEXTURE_IMAGE_FILE = "assets/textures/statue_small.jpg";
 
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 static uint32_t currentFrame = 0;
@@ -110,7 +122,7 @@ void LowLevelRenderer::initWindow(void) {
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
     this->window =
-        glfwCreateWindow(WIDTH, HEIGHT, "Hello, triangle!", nullptr, nullptr);
+        glfwCreateWindow(WIDTH, HEIGHT, "Hello, texture!", nullptr, nullptr);
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
@@ -131,6 +143,9 @@ void LowLevelRenderer::initVulkan(void) {
     this->createGraphicsPipeline();
     this->createFramebuffers();
     this->createCommandPools();
+    this->createTextureImage();
+    this->createTextureImageView();
+    this->createTextureSampler();
     this->createVertexBuffer();
     this->createIndexBuffer();
     this->createUniformBuffers();
@@ -176,6 +191,11 @@ void LowLevelRenderer::cleanup(void) {
         vkDestroySemaphore(this->logicalDevice,
                            this->imageAvailableSemaphores.at(i), nullptr);
     }
+
+    vkDestroySampler(this->logicalDevice, this->textureSampler, nullptr);
+    vkDestroyImageView(this->logicalDevice, this->textureImageView, nullptr);
+    vkDestroyImage(this->logicalDevice, this->textureImage, nullptr);
+    vkFreeMemory(this->logicalDevice, this->textureImageMemory, nullptr);
 
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
@@ -532,8 +552,8 @@ bool LowLevelRenderer::isDeviceSuitable(const VkPhysicalDevice& device) {
 
     // query for optional features
     // (e.g., texture compression, 64-bit floats, multi-viewport rendering)
-    /* VkPhysicalDeviceFeatures deviceFeatures;
-     * vkGetPhysicalDeviceFeatures(device, &deviceFeatures); */
+    VkPhysicalDeviceFeatures deviceFeatures;
+    vkGetPhysicalDeviceFeatures(device, &deviceFeatures);
 
     // there are other things we can query
     // (e.g., device memory, queue families)
@@ -551,7 +571,8 @@ bool LowLevelRenderer::isDeviceSuitable(const VkPhysicalDevice& device) {
                             !swapChainSupport.presentModes.empty();
     }
 
-    return indices.isComplete() && extensionsSupported && swapChainAdequate;
+    return indices.isComplete() && extensionsSupported && swapChainAdequate &&
+           deviceFeatures.samplerAnisotropy;
 }
 
 struct LowLevelRenderer::QueueFamilyIndices
@@ -665,8 +686,9 @@ void LowLevelRenderer::createLogicalDevice(void) {
         });
     }
 
-    // don't need any features right now
-    VkPhysicalDeviceFeatures deviceFeatures = {};
+    VkPhysicalDeviceFeatures deviceFeatures = {
+        .samplerAnisotropy = VK_TRUE,
+    };
 
     VkDeviceCreateInfo createInfo = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
@@ -935,45 +957,54 @@ void LowLevelRenderer::recreateSwapChain(void) {
     this->createFramebuffers();
 }
 
+VkImageView LowLevelRenderer::createImageView(const VkImage& image,
+                                              const VkFormat& format) {
+    VkImageViewCreateInfo createInfo = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = image,
+
+        // specify how the image should be interpreted
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = format,
+
+        // allows you to swizzle the color channels around, or map them to
+        // constants
+        .components =
+            {
+                .r = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .g = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .b = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .a = VK_COMPONENT_SWIZZLE_IDENTITY,
+            },
+
+        // describes the image's purpose and which part to access
+        // we'll use them as color targets w/ no mipmapping levels or
+        // multiple layers
+        .subresourceRange =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+    };
+
+    VkImageView imageView = VK_NULL_HANDLE;
+    if (vkCreateImageView(this->logicalDevice, &createInfo, nullptr,
+                          &imageView) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create image view!");
+    }
+
+    return imageView;
+}
+
 void LowLevelRenderer::createImageViews(void) {
     this->swapChainImageViews.resize(this->swapChainImages.size());
 
     for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
-        VkImageViewCreateInfo createInfo = {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-            .image = this->swapChainImages.at(i),
-
-            // specify how the image should be interpreted
-            .viewType = VK_IMAGE_VIEW_TYPE_2D,
-            .format = this->swapChainImageFormat,
-
-            // allows you to swizzle the color channels around, or map them to
-            // constants
-            .components =
-                {
-                    .r = VK_COMPONENT_SWIZZLE_IDENTITY,
-                    .g = VK_COMPONENT_SWIZZLE_IDENTITY,
-                    .b = VK_COMPONENT_SWIZZLE_IDENTITY,
-                    .a = VK_COMPONENT_SWIZZLE_IDENTITY,
-                },
-
-            // describes the image's purpose and which part to access
-            // we'll use them as color targets w/ no mipmapping levels or
-            // multiple layers
-            .subresourceRange =
-                {
-                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                    .baseMipLevel = 0,
-                    .levelCount = 1,
-                    .baseArrayLayer = 0,
-                    .layerCount = 1,
-                },
-        };
-
-        if (vkCreateImageView(this->logicalDevice, &createInfo, nullptr,
-                              &this->swapChainImageViews.at(i)) != VK_SUCCESS) {
-            throw std::runtime_error("failed to create image views!");
-        }
+        this->swapChainImageViews.at(i) = this->createImageView(
+            this->swapChainImages.at(i), this->swapChainImageFormat);
     }
 }
 
@@ -1107,13 +1138,24 @@ void LowLevelRenderer::createDescriptorSetLayout(void) {
         .pImmutableSamplers = nullptr, // optional
     };
 
+    VkDescriptorSetLayoutBinding samplerLayoutBinding = {
+        .binding = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+        .pImmutableSamplers = nullptr,
+    };
+
+    std::array<VkDescriptorSetLayoutBinding, 2> bindings = {
+        uboLayoutBinding, samplerLayoutBinding};
+
     // all bindings are combined into one layout
     VkDescriptorSetLayoutCreateInfo layoutInfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 
         // simply an array of the bindings
-        .bindingCount = 1,
-        .pBindings = &uboLayoutBinding,
+        .bindingCount = static_cast<uint32_t>(bindings.size()),
+        .pBindings = bindings.data(),
     };
 
     if (vkCreateDescriptorSetLayout(this->logicalDevice, &layoutInfo, nullptr,
@@ -1451,6 +1493,266 @@ void LowLevelRenderer::createFramebuffers(void) {
     }
 }
 
+void LowLevelRenderer::transitionImageLayout(const VkImage& image,
+                                             const VkFormat& format,
+                                             const VkImageLayout& oldLayout,
+                                             const VkImageLayout& newLayout) {
+    auto commandBuffer =
+        this->beginSingleTimeCommands(this->graphicsCommandPool);
+
+    /* -- Set Up Image Memory Barrier -- */
+
+    VkImageMemoryBarrier barrier = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+
+        .srcAccessMask = VK_ACCESS_NONE, // see below
+        .dstAccessMask = VK_ACCESS_NONE, // see below
+
+        .oldLayout = oldLayout,
+        .newLayout = newLayout,
+
+        // barrier can also be used to transfer queue family ownership when
+        // VK_SHARING_MODE_EXCLUSIVE is used
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+
+        // which image is affected, and which part of the image
+        .image = image,
+        .subresourceRange =
+            {
+                // could be color, depth, stencil, metadata, etc.
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+    };
+
+    /* -- Determine Access Masks and Pipeline Stages Based on Layouts -- */
+
+    VkPipelineStageFlags srcStage = VK_PIPELINE_STAGE_NONE,
+                         dstStage = VK_PIPELINE_STAGE_NONE;
+
+    if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
+        newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+        // transfer writes that don't need to wait on anything
+        barrier.srcAccessMask = VK_ACCESS_NONE;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+
+        srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    } else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
+               newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        // shader reads should wait on transfer writes
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+        srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        dstStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    } else {
+        throw std::invalid_argument("unsupported layout transition!");
+    }
+
+    vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, 0, nullptr, 0,
+                         nullptr, 1, &barrier);
+
+    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
+                                this->graphicsQueue);
+}
+
+void LowLevelRenderer::createImage(
+    const uint32_t width, const uint32_t height, const VkFormat& format,
+    const VkImageTiling& tiling, const VkImageUsageFlags usage,
+    const VkSharingMode& sharingMode,
+    const std::vector<uint32_t> queueFamilyIndices,
+    const VkMemoryPropertyFlags properties, VkImage& image,
+    VkDeviceMemory& imageMemory) {
+    VkImageCreateInfo imageInfo = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .flags = 0, // optional
+
+        // coordinate system for addressing texels
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = format,
+        .extent =
+            {
+                .width = static_cast<uint32_t>(width),
+                .height = static_cast<uint32_t>(height),
+                .depth = 1,
+            },
+
+        // not using array textures, multisampling, or mip mapping for now
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+
+        // only need to access texels from shader(s)
+        .tiling = tiling,
+
+        // used as transfer destination, sampler source, etc.
+        .usage = usage,
+
+        .sharingMode = sharingMode,
+        .queueFamilyIndexCount =
+            static_cast<uint32_t>(queueFamilyIndices.size()),
+        .pQueueFamilyIndices = queueFamilyIndices.data(),
+
+        // first transition discards texels
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+
+    if (vkCreateImage(this->logicalDevice, &imageInfo, nullptr, &image) !=
+        VK_SUCCESS) {
+        throw std::runtime_error("failed to create image!");
+    }
+
+    // query memory requirements for texture image
+    VkMemoryRequirements memRequirements;
+    vkGetImageMemoryRequirements(this->logicalDevice, image, &memRequirements);
+
+    VkMemoryAllocateInfo allocInfo = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+
+        .allocationSize = memRequirements.size,
+        .memoryTypeIndex =
+            this->findMemoryType(memRequirements.memoryTypeBits, properties),
+    };
+
+    if (vkAllocateMemory(this->logicalDevice, &allocInfo, nullptr,
+                         &imageMemory) != VK_SUCCESS) {
+        throw std::runtime_error("failed to allocate image memory!");
+    }
+
+    // bind texture image to device-local memory
+    vkBindImageMemory(this->logicalDevice, image, imageMemory, 0);
+}
+
+void LowLevelRenderer::createTextureImage(void) {
+    /* -- Load Image Into an Array of Pixels -- */
+
+    int texWidth = 0, texHeight = 0, texChannels = 0;
+    auto pixels = stbi_load(TEXTURE_IMAGE_FILE.c_str(), &texWidth, &texHeight,
+                            &texChannels, STBI_rgb_alpha);
+    // 4 bytes per pixel (RGBA)
+    VkDeviceSize imageSize = texWidth * texHeight * 4;
+
+    if (!pixels) {
+        throw std::runtime_error("failed to load texture image!");
+    }
+
+    /* -- Copy Pixels to Host-Visible Staging Buffer -- */
+
+    VkBuffer stagingBuffer;
+    VkDeviceMemory stagingBufferMemory;
+
+    const auto queueFamilyIndices =
+        this->findQueueFamilies(this->physicalDevice);
+
+    this->createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                       VK_SHARING_MODE_EXCLUSIVE,
+                       {queueFamilyIndices.transferFamily.value()},
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                       stagingBuffer, stagingBufferMemory);
+
+    void* data = nullptr;
+    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, imageSize, 0,
+                &data);
+    memcpy(data, pixels, static_cast<std::size_t>(imageSize));
+    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
+
+    // clean up after stb
+    stbi_image_free(pixels);
+
+    /* -- Create Image Object Backed by Device-Local Memory -- */
+
+    this->createImage(
+        texWidth, texHeight, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
+        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_SHARING_MODE_CONCURRENT,
+        {queueFamilyIndices.transferFamily.value(),
+         queueFamilyIndices.graphicsFamily.value()},
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->textureImage,
+        this->textureImageMemory);
+
+    /* -- Copy Staging Buffer to Texture Image -- */
+
+    // transition to layout optimal for copying pixels to
+    this->transitionImageLayout(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
+                                VK_IMAGE_LAYOUT_UNDEFINED,
+                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+    // perform the copy
+    this->copyBufferToImage(stagingBuffer, this->textureImage,
+                            static_cast<uint32_t>(texWidth),
+                            static_cast<uint32_t>(texHeight));
+
+    // final transition to prepare image for shader access
+    this->transitionImageLayout(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
+                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    /* -- Clean Up Staging Buffer -- */
+
+    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
+    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
+}
+
+void LowLevelRenderer::createTextureImageView(void) {
+    this->textureImageView =
+        this->createImageView(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB);
+}
+
+void LowLevelRenderer::createTextureSampler(void) {
+    // need to know device capabilities
+    VkPhysicalDeviceProperties properties;
+    vkGetPhysicalDeviceProperties(this->physicalDevice, &properties);
+
+    // specifies all filters and transformations to apply
+    VkSamplerCreateInfo samplerInfo = {
+        .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+
+        // filters for over- and undersampling
+        // only options are nearest and linear
+        .magFilter = VK_FILTER_LINEAR,
+        .minFilter = VK_FILTER_LINEAR,
+
+        .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+
+        // transformation mode for sampling outside texture boundaries
+        .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+
+        .mipLodBias = 0.f,
+
+        // anisotropic filtering for handling undersampling at oblique angles
+        .anisotropyEnable = VK_TRUE,
+        .maxAnisotropy = properties.limits.maxSamplerAnisotropy,
+
+        // if enabled, texels first compared to a value, result used in
+        // filtering operations
+        .compareEnable = VK_FALSE,
+        .compareOp = VK_COMPARE_OP_ALWAYS,
+
+        .minLod = 0.f,
+        .maxLod = 0.f,
+
+        // color used for clamp-to-border transformation
+        // can be black, white, or transparent, float or int
+        .borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+
+        // almost always use normalized [0, 1) coordinates
+        .unnormalizedCoordinates = VK_FALSE,
+    };
+
+    if (vkCreateSampler(this->logicalDevice, &samplerInfo, nullptr,
+                        &this->textureSampler) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create texture sampler!");
+    }
+}
+
 void LowLevelRenderer::createCommandPools(void) {
     const auto queueFamilyIndices =
         this->findQueueFamilies(this->physicalDevice);
@@ -1551,14 +1853,13 @@ void LowLevelRenderer::createBuffer(
     vkBindBufferMemory(this->logicalDevice, buffer, bufferMemory, 0);
 }
 
-void LowLevelRenderer::copyBuffer(const VkBuffer& srcBuffer,
-                                  const VkBuffer& dstBuffer,
-                                  const VkDeviceSize& size) {
+VkCommandBuffer
+LowLevelRenderer::beginSingleTimeCommands(const VkCommandPool& commandPool) {
     /* -- Allocate Temporary Command Buffer -- */
 
     VkCommandBufferAllocateInfo allocInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = this->transferCommandPool,
+        .commandPool = commandPool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
         .commandBufferCount = 1,
     };
@@ -1566,7 +1867,7 @@ void LowLevelRenderer::copyBuffer(const VkBuffer& srcBuffer,
     VkCommandBuffer commandBuffer;
     vkAllocateCommandBuffers(this->logicalDevice, &allocInfo, &commandBuffer);
 
-    /* -- Record Commands -- */
+    /* -- Begin Recording -- */
 
     VkCommandBufferBeginInfo beginInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -1577,6 +1878,34 @@ void LowLevelRenderer::copyBuffer(const VkBuffer& srcBuffer,
 
     vkBeginCommandBuffer(commandBuffer, &beginInfo);
 
+    return commandBuffer;
+}
+
+void LowLevelRenderer::endSingleTimeCommands(
+    const VkCommandBuffer& commandBuffer, const VkCommandPool& commandPool,
+    const VkQueue& commandQueue) {
+    vkEndCommandBuffer(commandBuffer);
+
+    /* -- Execute the Command Buffer -- */
+
+    VkSubmitInfo submitInfo = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &commandBuffer,
+    };
+
+    vkQueueSubmit(commandQueue, 1, &submitInfo, VK_NULL_HANDLE);
+    vkQueueWaitIdle(commandQueue);
+
+    vkFreeCommandBuffers(this->logicalDevice, commandPool, 1, &commandBuffer);
+}
+
+void LowLevelRenderer::copyBuffer(const VkBuffer& srcBuffer,
+                                  const VkBuffer& dstBuffer,
+                                  const VkDeviceSize& size) {
+    auto commandBuffer =
+        this->beginSingleTimeCommands(this->transferCommandPool);
+
     VkBufferCopy copyRegion = {
         .srcOffset = 0, // optional
         .dstOffset = 0, // optional
@@ -1585,21 +1914,42 @@ void LowLevelRenderer::copyBuffer(const VkBuffer& srcBuffer,
 
     vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &copyRegion);
 
-    vkEndCommandBuffer(commandBuffer);
+    this->endSingleTimeCommands(commandBuffer, this->transferCommandPool,
+                                this->transferQueue);
+}
 
-    /* -- Execute the Command Buffer to Complete the Transfer -- */
+void LowLevelRenderer::copyBufferToImage(const VkBuffer& buffer,
+                                         const VkImage& image,
+                                         const uint32_t width,
+                                         const uint32_t height) {
+    auto commandBuffer =
+        this->beginSingleTimeCommands(this->transferCommandPool);
 
-    VkSubmitInfo submitInfo = {
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .commandBufferCount = 1,
-        .pCommandBuffers = &commandBuffer,
+    // defines which part of the buffer is copied to which part of the image
+    VkBufferImageCopy region = {
+        .bufferOffset = 0,
+
+        // for tightly packed pixels, specify 0 for both
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+
+        // to which part of the image will pixels be copied
+        .imageSubresource =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .mipLevel = 0,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+        .imageOffset = {0, 0, 0},
+        .imageExtent = {width, height, 1},
     };
 
-    vkQueueSubmit(this->transferQueue, 1, &submitInfo, VK_NULL_HANDLE);
-    vkQueueWaitIdle(this->transferQueue);
+    vkCmdCopyBufferToImage(commandBuffer, buffer, image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
-    vkFreeCommandBuffers(this->logicalDevice, this->transferCommandPool, 1,
-                         &commandBuffer);
+    this->endSingleTimeCommands(commandBuffer, this->transferCommandPool,
+                                this->transferQueue);
 }
 
 void LowLevelRenderer::createVertexBuffer(void) {
@@ -1721,9 +2071,15 @@ void LowLevelRenderer::createUniformBuffers(void) {
 
 void LowLevelRenderer::createDescriptorPool(void) {
     // which descriptor types will sets have, and how many of them?
-    VkDescriptorPoolSize poolSize = {
-        .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        .descriptorCount = MAX_FRAMES_IN_FLIGHT,
+    std::array<VkDescriptorPoolSize, 2> poolSizes = {
+        VkDescriptorPoolSize{
+            .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            .descriptorCount = MAX_FRAMES_IN_FLIGHT,
+        },
+        VkDescriptorPoolSize{
+            .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .descriptorCount = MAX_FRAMES_IN_FLIGHT,
+        },
     };
 
     VkDescriptorPoolCreateInfo poolInfo = {
@@ -1733,8 +2089,8 @@ void LowLevelRenderer::createDescriptorPool(void) {
         .maxSets = MAX_FRAMES_IN_FLIGHT,
 
         // max number of individual descriptors available
-        .poolSizeCount = 1,
-        .pPoolSizes = &poolSize,
+        .poolSizeCount = static_cast<uint32_t>(poolSizes.size()),
+        .pPoolSizes = poolSizes.data(),
     };
 
     if (vkCreateDescriptorPool(this->logicalDevice, &poolInfo, nullptr,
@@ -1777,29 +2133,55 @@ void LowLevelRenderer::createDescriptorSets(void) {
             //.range = VK_WHOLE_SIZE,
         };
 
-        // specifies configuration for a descriptor
-        VkWriteDescriptorSet descriptorWrite = {
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-
-            .dstSet = this->descriptorSets.at(i),
-            .dstBinding = 0,
-
-            // remember, descriptors can be arrays
-            .dstArrayElement = 0,
-
-            // possible to update multiple descriptors at once in an array
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-
-            // only use one of the three, based on descriptorType
-            .pImageInfo = nullptr, // optional
-            .pBufferInfo = &bufferInfo,
-            .pTexelBufferView = nullptr, // optional
+        // create combined image sampler by binding a sampler to an actual image
+        // view
+        VkDescriptorImageInfo imageInfo = {
+            .sampler = this->textureSampler,
+            .imageView = this->textureImageView,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
 
-        // configure teh descriptor
-        vkUpdateDescriptorSets(this->logicalDevice, 1, &descriptorWrite, 0,
-                               nullptr);
+        // specifies configurations for descriptors
+        std::array<VkWriteDescriptorSet, 2> descriptorWrites = {
+            VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+
+                .dstSet = this->descriptorSets.at(i),
+                .dstBinding = 0,
+
+                // remember, descriptors can be arrays
+                .dstArrayElement = 0,
+
+                // possible to update multiple descriptors at once in an array
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+
+                // only use one of the three, based on descriptorType
+                .pImageInfo = nullptr, // optional
+                .pBufferInfo = &bufferInfo,
+                .pTexelBufferView = nullptr, // optional
+            },
+            VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+
+                .dstSet = this->descriptorSets.at(i),
+                .dstBinding = 1,
+
+                .dstArrayElement = 0,
+
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+
+                .pImageInfo = &imageInfo,
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            },
+        };
+
+        // configure the descriptor
+        vkUpdateDescriptorSets(this->logicalDevice,
+                               static_cast<uint32_t>(descriptorWrites.size()),
+                               descriptorWrites.data(), 0, nullptr);
     }
 }
 

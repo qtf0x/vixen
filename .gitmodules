@@ -13,3 +13,6 @@
 [submodule "deps/PerlinWorms"]
 	path = deps/PerlinWorms
 	url = git@github.com:qtf0x/PerlinWorms.git
+[submodule "deps/stb"]
+	path = deps/stb
+	url = git@github.com:nothings/stb.git

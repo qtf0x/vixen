@@ -1,6 +1,8 @@
 TARGET = VulkanTest
 SRC_FILES = piXle/main.cpp piXle/LowLevelRenderer.cpp
 OBJECTS = $(SRC_FILES:.cpp=.o)
+SHADER_DIR = assets/shaders/
+SHADER_OBJECTS = $(SHADER_DIR)vert.spv $(SHADER_DIR)frag.spv
 
 CFLAGS = -std=c++23 -O0 -g
 LDFLAGS = -lglfw -lvulkan -ldl -lpthread -lX11 -lXxf86vm -lXrandr -lXi -lglm
@@ -16,10 +18,14 @@ $(TARGET): $(OBJECTS)
 .cpp.o:
 	g++ $(DEBUG) $(CFLAGS) $(CCFLAGS_SANITIZER) -o $@ -c $<
 
+shaders:
+	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)vert.spv $(SHADER_DIR)shader.vert
+	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)frag.spv $(SHADER_DIR)shader.frag
+
 test: $(TARGET)
 	./$(TARGET)
 
 clean:
-	rm -f $(TARGET) $(OBJECTS)
+	rm -f $(TARGET) $(OBJECTS) $(SHADER_OBJECTS)
 
-.PHONY: all test clean
+.PHONY: all shaders test clean
