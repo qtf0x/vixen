@@ -1130,13 +1130,24 @@ void LowLevelRenderer::createDescriptorSetLayout(void) {
         .pImmutableSamplers = nullptr, // optional
     };
 
+    VkDescriptorSetLayoutBinding samplerLayoutBinding = {
+        .binding = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+        .pImmutableSamplers = nullptr,
+    };
+
+    std::array<VkDescriptorSetLayoutBinding, 2> bindings = {
+        uboLayoutBinding, samplerLayoutBinding};
+
     // all bindings are combined into one layout
     VkDescriptorSetLayoutCreateInfo layoutInfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 
         // simply an array of the bindings
-        .bindingCount = 1,
-        .pBindings = &uboLayoutBinding,
+        .bindingCount = static_cast<uint32_t>(bindings.size()),
+        .pBindings = bindings.data(),
     };
 
     if (vkCreateDescriptorSetLayout(this->logicalDevice, &layoutInfo, nullptr,
@@ -2052,9 +2063,15 @@ void LowLevelRenderer::createUniformBuffers(void) {
 
 void LowLevelRenderer::createDescriptorPool(void) {
     // which descriptor types will sets have, and how many of them?
-    VkDescriptorPoolSize poolSize = {
-        .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        .descriptorCount = MAX_FRAMES_IN_FLIGHT,
+    std::array<VkDescriptorPoolSize, 2> poolSizes = {
+        VkDescriptorPoolSize{
+            .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            .descriptorCount = MAX_FRAMES_IN_FLIGHT,
+        },
+        VkDescriptorPoolSize{
+            .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .descriptorCount = MAX_FRAMES_IN_FLIGHT,
+        },
     };
 
     VkDescriptorPoolCreateInfo poolInfo = {
@@ -2064,8 +2081,8 @@ void LowLevelRenderer::createDescriptorPool(void) {
         .maxSets = MAX_FRAMES_IN_FLIGHT,
 
         // max number of individual descriptors available
-        .poolSizeCount = 1,
-        .pPoolSizes = &poolSize,
+        .poolSizeCount = static_cast<uint32_t>(poolSizes.size()),
+        .pPoolSizes = poolSizes.data(),
     };
 
     if (vkCreateDescriptorPool(this->logicalDevice, &poolInfo, nullptr,
@@ -2108,29 +2125,55 @@ void LowLevelRenderer::createDescriptorSets(void) {
             //.range = VK_WHOLE_SIZE,
         };
 
-        // specifies configuration for a descriptor
-        VkWriteDescriptorSet descriptorWrite = {
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-
-            .dstSet = this->descriptorSets.at(i),
-            .dstBinding = 0,
-
-            // remember, descriptors can be arrays
-            .dstArrayElement = 0,
-
-            // possible to update multiple descriptors at once in an array
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-
-            // only use one of the three, based on descriptorType
-            .pImageInfo = nullptr, // optional
-            .pBufferInfo = &bufferInfo,
-            .pTexelBufferView = nullptr, // optional
+        // create combined image sampler by binding a sampler to an actual image
+        // view
+        VkDescriptorImageInfo imageInfo = {
+            .sampler = this->textureSampler,
+            .imageView = this->textureImageView,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
 
-        // configure teh descriptor
-        vkUpdateDescriptorSets(this->logicalDevice, 1, &descriptorWrite, 0,
-                               nullptr);
+        // specifies configurations for descriptors
+        std::array<VkWriteDescriptorSet, 2> descriptorWrites = {
+            VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+
+                .dstSet = this->descriptorSets.at(i),
+                .dstBinding = 0,
+
+                // remember, descriptors can be arrays
+                .dstArrayElement = 0,
+
+                // possible to update multiple descriptors at once in an array
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+
+                // only use one of the three, based on descriptorType
+                .pImageInfo = nullptr, // optional
+                .pBufferInfo = &bufferInfo,
+                .pTexelBufferView = nullptr, // optional
+            },
+            VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+
+                .dstSet = this->descriptorSets.at(i),
+                .dstBinding = 1,
+
+                .dstArrayElement = 0,
+
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+
+                .pImageInfo = &imageInfo,
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            },
+        };
+
+        // configure the descriptor
+        vkUpdateDescriptorSets(this->logicalDevice,
+                               static_cast<uint32_t>(descriptorWrites.size()),
+                               descriptorWrites.data(), 0, nullptr);
     }
 }
 
