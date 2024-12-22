@@ -81,7 +81,8 @@ struct UniformBufferObject {
 
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
-                         FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv";
+                         FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
+                         TEXTURE_IMAGE_FILE = "assets/textures/statue.jpg";
 
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 static uint32_t currentFrame = 0;
@@ -135,6 +136,8 @@ void LowLevelRenderer::initVulkan(void) {
     this->createFramebuffers();
     this->createCommandPools();
     this->createTextureImage();
+    this->createTextureImageView();
+    this->createTextureSampler();
     this->createVertexBuffer();
     this->createIndexBuffer();
     this->createUniformBuffers();
@@ -181,6 +184,8 @@ void LowLevelRenderer::cleanup(void) {
                            this->imageAvailableSemaphores.at(i), nullptr);
     }
 
+    vkDestroySampler(this->logicalDevice, this->textureSampler, nullptr);
+    vkDestroyImageView(this->logicalDevice, this->textureImageView, nullptr);
     vkDestroyImage(this->logicalDevice, this->textureImage, nullptr);
     vkFreeMemory(this->logicalDevice, this->textureImageMemory, nullptr);
 
@@ -539,8 +544,8 @@ bool LowLevelRenderer::isDeviceSuitable(const VkPhysicalDevice& device) {
 
     // query for optional features
     // (e.g., texture compression, 64-bit floats, multi-viewport rendering)
-    /* VkPhysicalDeviceFeatures deviceFeatures;
-     * vkGetPhysicalDeviceFeatures(device, &deviceFeatures); */
+    VkPhysicalDeviceFeatures deviceFeatures;
+    vkGetPhysicalDeviceFeatures(device, &deviceFeatures);
 
     // there are other things we can query
     // (e.g., device memory, queue families)
@@ -558,7 +563,8 @@ bool LowLevelRenderer::isDeviceSuitable(const VkPhysicalDevice& device) {
                             !swapChainSupport.presentModes.empty();
     }
 
-    return indices.isComplete() && extensionsSupported && swapChainAdequate;
+    return indices.isComplete() && extensionsSupported && swapChainAdequate &&
+           deviceFeatures.samplerAnisotropy;
 }
 
 struct LowLevelRenderer::QueueFamilyIndices
@@ -672,8 +678,9 @@ void LowLevelRenderer::createLogicalDevice(void) {
         });
     }
 
-    // don't need any features right now
-    VkPhysicalDeviceFeatures deviceFeatures = {};
+    VkPhysicalDeviceFeatures deviceFeatures = {
+        .samplerAnisotropy = VK_TRUE,
+    };
 
     VkDeviceCreateInfo createInfo = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
@@ -942,45 +949,54 @@ void LowLevelRenderer::recreateSwapChain(void) {
     this->createFramebuffers();
 }
 
+VkImageView LowLevelRenderer::createImageView(const VkImage& image,
+                                              const VkFormat& format) {
+    VkImageViewCreateInfo createInfo = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = image,
+
+        // specify how the image should be interpreted
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = format,
+
+        // allows you to swizzle the color channels around, or map them to
+        // constants
+        .components =
+            {
+                .r = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .g = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .b = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .a = VK_COMPONENT_SWIZZLE_IDENTITY,
+            },
+
+        // describes the image's purpose and which part to access
+        // we'll use them as color targets w/ no mipmapping levels or
+        // multiple layers
+        .subresourceRange =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+    };
+
+    VkImageView imageView = VK_NULL_HANDLE;
+    if (vkCreateImageView(this->logicalDevice, &createInfo, nullptr,
+                          &imageView) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create image view!");
+    }
+
+    return imageView;
+}
+
 void LowLevelRenderer::createImageViews(void) {
     this->swapChainImageViews.resize(this->swapChainImages.size());
 
     for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
-        VkImageViewCreateInfo createInfo = {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-            .image = this->swapChainImages.at(i),
-
-            // specify how the image should be interpreted
-            .viewType = VK_IMAGE_VIEW_TYPE_2D,
-            .format = this->swapChainImageFormat,
-
-            // allows you to swizzle the color channels around, or map them to
-            // constants
-            .components =
-                {
-                    .r = VK_COMPONENT_SWIZZLE_IDENTITY,
-                    .g = VK_COMPONENT_SWIZZLE_IDENTITY,
-                    .b = VK_COMPONENT_SWIZZLE_IDENTITY,
-                    .a = VK_COMPONENT_SWIZZLE_IDENTITY,
-                },
-
-            // describes the image's purpose and which part to access
-            // we'll use them as color targets w/ no mipmapping levels or
-            // multiple layers
-            .subresourceRange =
-                {
-                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                    .baseMipLevel = 0,
-                    .levelCount = 1,
-                    .baseArrayLayer = 0,
-                    .layerCount = 1,
-                },
-        };
-
-        if (vkCreateImageView(this->logicalDevice, &createInfo, nullptr,
-                              &this->swapChainImageViews.at(i)) != VK_SUCCESS) {
-            throw std::runtime_error("failed to create image views!");
-        }
+        this->swapChainImageViews.at(i) = this->createImageView(
+            this->swapChainImages.at(i), this->swapChainImageFormat);
     }
 }
 
@@ -1597,7 +1613,7 @@ void LowLevelRenderer::createTextureImage(void) {
     /* -- Load Image Into an Array of Pixels -- */
 
     int texWidth = 0, texHeight = 0, texChannels = 0;
-    auto pixels = stbi_load("assets/textures/statue.jpg", &texWidth, &texHeight,
+    auto pixels = stbi_load(TEXTURE_IMAGE_FILE.c_str(), &texWidth, &texHeight,
                             &texChannels, STBI_rgb_alpha);
     // 4 bytes per pixel (RGBA)
     VkDeviceSize imageSize = texWidth * texHeight * 4;
@@ -1662,6 +1678,60 @@ void LowLevelRenderer::createTextureImage(void) {
 
     vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
     vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
+}
+
+void LowLevelRenderer::createTextureImageView(void) {
+    this->textureImageView =
+        this->createImageView(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB);
+}
+
+void LowLevelRenderer::createTextureSampler(void) {
+    // need to know device capabilities
+    VkPhysicalDeviceProperties properties;
+    vkGetPhysicalDeviceProperties(this->physicalDevice, &properties);
+
+    // specifies all filters and transformations to apply
+    VkSamplerCreateInfo samplerInfo = {
+        .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+
+        // filters for over- and undersampling
+        // only options are nearest and linear
+        .magFilter = VK_FILTER_LINEAR,
+        .minFilter = VK_FILTER_LINEAR,
+
+        .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+
+        // transformation mode for sampling outside texture boundaries
+        .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+
+        .mipLodBias = 0.f,
+
+        // anisotropic filtering for handling undersampling at oblique angles
+        .anisotropyEnable = VK_TRUE,
+        .maxAnisotropy = properties.limits.maxSamplerAnisotropy,
+
+        // if enabled, texels first compared to a value, result used in
+        // filtering operations
+        .compareEnable = VK_FALSE,
+        .compareOp = VK_COMPARE_OP_ALWAYS,
+
+        .minLod = 0.f,
+        .maxLod = 0.f,
+
+        // color used for clamp-to-border transformation
+        // can be black, white, or transparent, float or int
+        .borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+
+        // almost always use normalized [0, 1) coordinates
+        .unnormalizedCoordinates = VK_FALSE,
+    };
+
+    if (vkCreateSampler(this->logicalDevice, &samplerInfo, nullptr,
+                        &this->textureSampler) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create texture sampler!");
+    }
 }
 
 void LowLevelRenderer::createCommandPools(void) {

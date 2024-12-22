@@ -52,6 +52,8 @@ class LowLevelRenderer {
 
     VkImage textureImage = VK_NULL_HANDLE;
     VkDeviceMemory textureImageMemory = VK_NULL_HANDLE;
+    VkImageView textureImageView = VK_NULL_HANDLE;
+    VkSampler textureSampler = VK_NULL_HANDLE;
 
     VkBuffer vertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
@@ -284,6 +286,11 @@ class LowLevelRenderer {
     void recreateSwapChain(void);
 
     /**
+     * Helper function to create an image view to reference a given image.
+     */
+    VkImageView createImageView(const VkImage& image, const VkFormat& format);
+
+    /**
      * Create a basic image view for every image in the swap chian so that we
      * can use them as color targets.
      */
@@ -343,6 +350,17 @@ class LowLevelRenderer {
      * Load an image and upload it into a Vulkan image object.
      */
     void createTextureImage(void);
+
+    /**
+     * Create image view to reference texture image.
+     */
+    void createTextureImageView(void);
+
+    /**
+     * Set up texture sampler object for the shader to read colors from the
+     * texture image.
+     */
+    void createTextureSampler(void);
 
     /**
      * Create a command pool to manage the memory for command buffers.
