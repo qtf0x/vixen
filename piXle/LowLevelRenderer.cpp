@@ -25,6 +25,7 @@
 struct Vertex {
     glm::vec2 pos;
     glm::vec3 color;
+    glm::vec2 texCoord;
 
     // describes at what rate to load data from memory throughout vertices
     static VkVertexInputBindingDescription getBindingDescription(void) {
@@ -39,7 +40,7 @@ struct Vertex {
     }
 
     // describes how to extract attributes from bindings
-    static std::array<VkVertexInputAttributeDescription, 2>
+    static std::array<VkVertexInputAttributeDescription, 3>
     getAttributeDescriptions(void) {
         return {
             VkVertexInputAttributeDescription{
@@ -58,16 +59,23 @@ struct Vertex {
                 .format = VK_FORMAT_R32G32B32_SFLOAT,
                 .offset = offsetof(Vertex, color),
             },
+
+            VkVertexInputAttributeDescription{
+                .location = 2,
+                .binding = 0,
+                .format = VK_FORMAT_R32G32_SFLOAT,
+                .offset = offsetof(Vertex, texCoord),
+            },
         };
     }
 };
 
 // four corners of the quad
 static const std::vector<Vertex> vertices = {
-    {{-0.5f, -0.5f}, {1.f, 0.f, 0.f}},
-    {{0.5f, -0.5f}, {0.f, 1.f, 0.f}},
-    {{0.5f, 0.5f}, {0.f, 0.f, 1.f}},
-    {{-0.5f, 0.5f}, {1.f, 1.f, 1.f}},
+    {{-0.5f, -0.5f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
+    {{0.5f, -0.5f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
+    {{0.5f, 0.5f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
+    {{-0.5f, 0.5f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
 };
 
 // index buffer referencing vertices
@@ -82,7 +90,7 @@ struct UniformBufferObject {
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
-                         TEXTURE_IMAGE_FILE = "assets/textures/statue.jpg";
+                         TEXTURE_IMAGE_FILE = "assets/textures/statue_small.jpg";
 
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 static uint32_t currentFrame = 0;
@@ -114,7 +122,7 @@ void LowLevelRenderer::initWindow(void) {
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
     this->window =
-        glfwCreateWindow(WIDTH, HEIGHT, "Hello, triangle!", nullptr, nullptr);
+        glfwCreateWindow(WIDTH, HEIGHT, "Hello, texture!", nullptr, nullptr);
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
