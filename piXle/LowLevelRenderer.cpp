@@ -130,8 +130,8 @@ void LowLevelRenderer::initWindow(void) {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
-    this->window =
-        glfwCreateWindow(WIDTH, HEIGHT, "Hello, texture!", nullptr, nullptr);
+    this->window = glfwCreateWindow(WIDTH, HEIGHT, "Hello, depth buffer!",
+                                    nullptr, nullptr);
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
@@ -150,9 +150,9 @@ void LowLevelRenderer::initVulkan(void) {
     this->createRenderPass();
     this->createDescriptorSetLayout();
     this->createGraphicsPipeline();
-    this->createFramebuffers();
     this->createCommandPools();
     this->createDepthResources();
+    this->createFramebuffers();
     this->createTextureImage();
     this->createTextureImageView();
     this->createTextureSampler();
@@ -177,7 +177,7 @@ void LowLevelRenderer::mainLoop(void) {
 }
 
 void LowLevelRenderer::cleanup(void) {
-    // free framebuffers, image views, and swap chain
+    // free framebuffers, image views, depth buffer, and swap chain
     this->cleanupSwapChain();
 
     vkDestroyPipeline(this->logicalDevice, this->graphicsPipeline, nullptr);
@@ -207,11 +207,6 @@ void LowLevelRenderer::cleanup(void) {
     vkDestroyImageView(this->logicalDevice, this->textureImageView, nullptr);
     vkDestroyImage(this->logicalDevice, this->textureImage, nullptr);
     vkFreeMemory(this->logicalDevice, this->textureImageMemory, nullptr);
-
-    // depth resources
-    vkDestroyImageView(this->logicalDevice, this->depthImageView, nullptr);
-    vkDestroyImage(this->logicalDevice, this->depthImage, nullptr);
-    vkFreeMemory(this->logicalDevice, this->depthImageMemory, nullptr);
 
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
@@ -950,11 +945,16 @@ void LowLevelRenderer::cleanupSwapChain(void) {
 
     // note: swap chain images implicitly destroyed with swap chain
     vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
+
+    // destroy depth resources
+    vkDestroyImageView(this->logicalDevice, this->depthImageView, nullptr);
+    vkDestroyImage(this->logicalDevice, this->depthImage, nullptr);
+    vkFreeMemory(this->logicalDevice, this->depthImageMemory, nullptr);
 }
 
 void LowLevelRenderer::recreateSwapChain(void) {
     int width = 0, height = 0;
-    glfwGetFramebufferSize(this->window, &width, &height);
+    // glfwGetFramebufferSize(this->window, &width, &height);
 
     // if window is minimized, wait until it's back in the foreground
     // Note: Not relevant for Wayland/GNOME window manager.
@@ -970,6 +970,7 @@ void LowLevelRenderer::recreateSwapChain(void) {
 
     this->createSwapChain();
     this->createImageViews();
+    this->createDepthResources(); // depth buffer should match color buffer res
     this->createFramebuffers();
 }
 
@@ -1052,15 +1053,42 @@ void LowLevelRenderer::createRenderPass(void) {
         .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
     };
 
+    const VkAttachmentDescription depthAttachment = {
+        // depth buffer attachment
+        .format = this->findDepthFormat(),
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+
+        // don't need to store, b/c data won't be used after drawing
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+
+        // not using the stencil buffer
+        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+
+        // don't care what layout the image is in before rendering (we're going
+        // to clear it)
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        // transition to layout suitable for depth image attachment
+        .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+    };
+
+    std::array<VkAttachmentDescription, 2> attachments = {colorAttachment,
+                                                          depthAttachment};
+
     // each subpass can reference one or more of the framebuffer attachments
     // associated with a render pass
     const VkAttachmentReference colorAttachmentRef = {
-        // we only have the one attachment, so index 0
         .attachment = 0,
 
         // Vulkan will automatically transition the attachment to whatever
         // layout we want when the subpass starts
         .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    };
+
+    const VkAttachmentReference depthAttachmentRef = {
+        .attachment = 1,
+        .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
     };
 
     const VkSubpassDescription subpass = {
@@ -1069,6 +1097,9 @@ void LowLevelRenderer::createRenderPass(void) {
 
         .colorAttachmentCount = 1,
         .pColorAttachments = &colorAttachmentRef,
+
+        // can only reference a single depth+stencil attachment
+        .pDepthStencilAttachment = &depthAttachmentRef,
     };
 
     // dependency to control when (implicit) image layout transition at the
@@ -1080,18 +1111,24 @@ void LowLevelRenderer::createRenderPass(void) {
 
         // wait to write to the color attachment until the swap chain is
         // finished reading from the image
-        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        // also wait to write to the depth attachment until the early fragment
+        // tests (want to avoid a conflict between the write-clear load op and
+        // the layout transition)
+        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
         .srcAccessMask = 0,
-        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                         VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
     };
 
     // finally, create the actual render pass
     VkRenderPassCreateInfo renderPassInfo = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
 
-        .attachmentCount = 1,
-        .pAttachments = &colorAttachment,
+        .attachmentCount = static_cast<uint32_t>(attachments.size()),
+        .pAttachments = attachments.data(),
         .subpassCount = 1,
         .pSubpasses = &subpass,
         .dependencyCount = 1,
@@ -1349,7 +1386,28 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
 
     // Depth and Stencil Testing
     // if using a depth and/or stencil buffer, need to configure it here
-    /* VkPipelineDepthStencilStateCreateInfo depthTest = {}; */
+    VkPipelineDepthStencilStateCreateInfo depthStencilTest = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+
+        // compare fragments to contents of depth buffer
+        .depthTestEnable = VK_TRUE,
+        // update depth buffer contents after performing depth test
+        .depthWriteEnable = VK_TRUE,
+
+        // conventional depth test (lower == closer)
+        .depthCompareOp = VK_COMPARE_OP_LESS,
+
+        // would let you only keep a sub-range of the full [0, 1] depth range
+        .depthBoundsTestEnable = VK_FALSE,
+
+        .stencilTestEnable = VK_FALSE,
+        .front = {}, // optional
+        .back = {},  // optional
+
+        // see depth bounds test above
+        .minDepthBounds = 0.f, // optional
+        .maxDepthBounds = 1.f, // optional
+    };
 
     // Color Blending
     // determines how colors output by the fragment shader are combined with the
@@ -1452,7 +1510,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
         .pViewportState = &viewportState,
         .pRasterizationState = &rasterizer,
         .pMultisampleState = &multisampling,
-        .pDepthStencilState = nullptr, // optional
+        .pDepthStencilState = &depthStencilTest,
         .pColorBlendState = &colorBlending,
         .pDynamicState = &dynamicState,
 
@@ -1484,7 +1542,8 @@ void LowLevelRenderer::createFramebuffers(void) {
     this->swapChainFramebuffers.resize(swapChainImageViews.size());
 
     for (std::size_t i = 0; i < this->swapChainImageViews.size(); ++i) {
-        VkImageView attachments[] = {this->swapChainImageViews.at(i)};
+        std::array<VkImageView, 2> attachments = {
+            this->swapChainImageViews.at(i), this->depthImageView};
 
         VkFramebufferCreateInfo framebufferInfo = {
             .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
@@ -1495,8 +1554,8 @@ void LowLevelRenderer::createFramebuffers(void) {
 
             // these are bound to the attachment descriptions referenced by the
             // render pass
-            .attachmentCount = 1,
-            .pAttachments = attachments,
+            .attachmentCount = static_cast<uint32_t>(attachments.size()),
+            .pAttachments = attachments.data(),
 
             .width = this->swapChainExtent.width,
             .height = this->swapChainExtent.height,
@@ -1551,7 +1610,7 @@ void LowLevelRenderer::transitionImageLayout(const VkImage& image,
     if (newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
         barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
 
-        if (LowLevelRenderer::hasStencilCompnent(format)) {
+        if (LowLevelRenderer::hasStencilComponent(format)) {
             barrier.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
         }
     } else {
@@ -1851,7 +1910,7 @@ VkFormat LowLevelRenderer::findDepthFormat(void) {
         VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
 }
 
-bool LowLevelRenderer::hasStencilCompnent(const VkFormat& format) {
+bool LowLevelRenderer::hasStencilComponent(const VkFormat& format) {
     return format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
            format == VK_FORMAT_D24_UNORM_S8_UINT;
 }
@@ -1874,7 +1933,7 @@ void LowLevelRenderer::createDepthResources(void) {
     this->depthImageView = this->createImageView(this->depthImage, depthFormat,
                                                  VK_IMAGE_ASPECT_DEPTH_BIT);
 
-    // not really necessary, as we handle this in the render pass
+    // not really necessary, as we handle this in the render pass on loads
     this->transitionImageLayout(
         this->depthImage, depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,
         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -2322,7 +2381,17 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
 
     /* -- Start Render Pass -- */
 
-    VkClearValue clearColor = {{{0.5f, 0.5f, 0.5f, 1.f}}}; // grey
+    std::array<VkClearValue, 2> clearValues = {
+        VkClearValue{
+            // grey clear for color atachment
+            .color = {{0.5f, 0.5f, 0.5f, 1.f}},
+        },
+        VkClearValue{
+            // furthest possible depth (at far view plane) clear depth
+            // attachment
+            .depthStencil = {1.f, 0},
+        },
+    };
 
     VkRenderPassBeginInfo renderPassInfo = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -2340,8 +2409,8 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
             },
 
         // clear vals used for VK_ATTACHMENT_LOAD_OP_CLEAR
-        .clearValueCount = 1,
-        .pClearValues = &clearColor,
+        .clearValueCount = static_cast<uint32_t>(clearValues.size()),
+        .pClearValues = clearValues.data(),
     };
 
     vkCmdBeginRenderPass(commandBuffer, &renderPassInfo,

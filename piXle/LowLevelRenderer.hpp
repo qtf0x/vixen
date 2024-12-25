@@ -389,7 +389,7 @@ class LowLevelRenderer {
     /**
      * Determine if the given image format has any stencil component.
      */
-    static bool hasStencilCompnent(const VkFormat& format);
+    static bool hasStencilComponent(const VkFormat& format);
 
     /**
      * Create resources for depth buffer testing (image, memory, image view).
