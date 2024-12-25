@@ -16,6 +16,8 @@
 #define GLM_FORCE_RADIANS
 // forces correct alignment requirements for most cases
 #define GLM_FORCE_DEFAULT_ALIGNED_GENTYPES
+// will use OpenGL range -1 to 1 otherwise
+#define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -23,7 +25,7 @@
 #include <stb/stb_image.h>
 
 struct Vertex {
-    glm::vec2 pos;
+    glm::vec3 pos;
     glm::vec3 color;
     glm::vec2 texCoord;
 
@@ -49,7 +51,7 @@ struct Vertex {
                 .binding = 0,
 
                 // uses color channels for all input types
-                .format = VK_FORMAT_R32G32_SFLOAT,
+                .format = VK_FORMAT_R32G32B32_SFLOAT,
                 .offset = offsetof(Vertex, pos),
             },
 
@@ -72,14 +74,20 @@ struct Vertex {
 
 // four corners of the quad
 static const std::vector<Vertex> vertices = {
-    {{-0.5f, -0.5f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
-    {{0.5f, -0.5f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
-    {{0.5f, 0.5f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
-    {{-0.5f, 0.5f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
+    {{-0.5f, -0.5f, 0.f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
+    {{0.5f, -0.5f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
+    {{0.5f, 0.5f, 0.f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
+    {{-0.5f, 0.5f, 0.f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
+
+    {{-0.5f, -0.5f, -0.5f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
+    {{0.5f, -0.5f, -0.5f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
+    {{0.5f, 0.5f, -0.5f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
+    {{-0.5f, 0.5f, -0.5f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
 };
 
 // index buffer referencing vertices
-static const std::vector<uint16_t> indices = {0, 1, 2, 2, 3, 0};
+static const std::vector<uint16_t> indices = {0, 1, 2, 2, 3, 0,
+                                              4, 5, 6, 6, 7, 4};
 
 struct UniformBufferObject {
     alignas(16) glm::mat4 model;
@@ -90,7 +98,8 @@ struct UniformBufferObject {
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
-                         TEXTURE_IMAGE_FILE = "assets/textures/statue_small.jpg";
+                         TEXTURE_IMAGE_FILE =
+                             "assets/textures/statue_small.jpg";
 
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 static uint32_t currentFrame = 0;
@@ -143,6 +152,7 @@ void LowLevelRenderer::initVulkan(void) {
     this->createGraphicsPipeline();
     this->createFramebuffers();
     this->createCommandPools();
+    this->createDepthResources();
     this->createTextureImage();
     this->createTextureImageView();
     this->createTextureSampler();
@@ -192,10 +202,16 @@ void LowLevelRenderer::cleanup(void) {
                            this->imageAvailableSemaphores.at(i), nullptr);
     }
 
+    // texture resources
     vkDestroySampler(this->logicalDevice, this->textureSampler, nullptr);
     vkDestroyImageView(this->logicalDevice, this->textureImageView, nullptr);
     vkDestroyImage(this->logicalDevice, this->textureImage, nullptr);
     vkFreeMemory(this->logicalDevice, this->textureImageMemory, nullptr);
+
+    // depth resources
+    vkDestroyImageView(this->logicalDevice, this->depthImageView, nullptr);
+    vkDestroyImage(this->logicalDevice, this->depthImage, nullptr);
+    vkFreeMemory(this->logicalDevice, this->depthImageMemory, nullptr);
 
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
@@ -957,8 +973,9 @@ void LowLevelRenderer::recreateSwapChain(void) {
     this->createFramebuffers();
 }
 
-VkImageView LowLevelRenderer::createImageView(const VkImage& image,
-                                              const VkFormat& format) {
+VkImageView
+LowLevelRenderer::createImageView(const VkImage& image, const VkFormat& format,
+                                  const VkImageAspectFlags& aspectFlags) {
     VkImageViewCreateInfo createInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = image,
@@ -982,7 +999,7 @@ VkImageView LowLevelRenderer::createImageView(const VkImage& image,
         // multiple layers
         .subresourceRange =
             {
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .aspectMask = aspectFlags,
                 .baseMipLevel = 0,
                 .levelCount = 1,
                 .baseArrayLayer = 0,
@@ -1004,7 +1021,8 @@ void LowLevelRenderer::createImageViews(void) {
 
     for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
         this->swapChainImageViews.at(i) = this->createImageView(
-            this->swapChainImages.at(i), this->swapChainImageFormat);
+            this->swapChainImages.at(i), this->swapChainImageFormat,
+            VK_IMAGE_ASPECT_COLOR_BIT);
     }
 }
 
@@ -1700,8 +1718,8 @@ void LowLevelRenderer::createTextureImage(void) {
 }
 
 void LowLevelRenderer::createTextureImageView(void) {
-    this->textureImageView =
-        this->createImageView(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB);
+    this->textureImageView = this->createImageView(
+        this->textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT);
 }
 
 void LowLevelRenderer::createTextureSampler(void) {
@@ -1781,6 +1799,61 @@ void LowLevelRenderer::createCommandPools(void) {
                             &this->transferCommandPool) != VK_SUCCESS) {
         throw std::runtime_error("failed to create transfer command pool!");
     }
+}
+
+VkFormat
+LowLevelRenderer::findSupportedFormat(const std::vector<VkFormat>& candidates,
+                                      const VkImageTiling& tiling,
+                                      const VkFormatFeatureFlags& features) {
+    for (const auto& format : candidates) {
+        VkFormatProperties props;
+        vkGetPhysicalDeviceFormatProperties(this->physicalDevice, format,
+                                            &props);
+
+        // check use cases that are supported with the selected tiling mode
+        if ((tiling == VK_IMAGE_TILING_LINEAR &&
+             (props.linearTilingFeatures & features) == features) ||
+            (tiling == VK_IMAGE_TILING_OPTIMAL &&
+             (props.optimalTilingFeatures & features) == features)) {
+            return format;
+        }
+    }
+
+    throw std::runtime_error("failed to find supported format!");
+}
+
+VkFormat LowLevelRenderer::findDepthFormat(void) {
+    // format must have a depth component, use optimal tiling, and support being
+    // used as a depth attachment
+    return this->findSupportedFormat(
+        {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT,
+         VK_FORMAT_D24_UNORM_S8_UINT},
+        VK_IMAGE_TILING_OPTIMAL,
+        VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
+}
+
+bool LowLevelRenderer::hasStencilCompnent(const VkFormat& format) {
+    return format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
+           format == VK_FORMAT_D24_UNORM_S8_UINT;
+}
+
+void LowLevelRenderer::createDepthResources(void) {
+    // find a suitable format for the depth image
+    const auto depthFormat = this->findDepthFormat();
+
+    const auto queueFamilyIndices =
+        this->findQueueFamilies(this->physicalDevice);
+
+    // same resolution as the color attachment, usage that allows use as a depth
+    // attachment, optimal tiling, and device-local memory
+    this->createImage(
+        this->swapChainExtent.width, this->swapChainExtent.height, depthFormat,
+        VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+        VK_SHARING_MODE_EXCLUSIVE, {queueFamilyIndices.graphicsFamily.value()},
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->depthImage,
+        this->depthImageMemory);
+    this->depthImageView = this->createImageView(this->depthImage, depthFormat,
+                                                 VK_IMAGE_ASPECT_DEPTH_BIT);
 }
 
 uint32_t

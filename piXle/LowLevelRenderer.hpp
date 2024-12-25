@@ -64,6 +64,10 @@ class LowLevelRenderer {
     std::vector<VkDeviceMemory> uniformBuffersMemory;
     std::vector<void*> uniformBuffersMapped;
 
+    VkImage depthImage = VK_NULL_HANDLE;
+    VkDeviceMemory depthImageMemory = VK_NULL_HANDLE;
+    VkImageView depthImageView = VK_NULL_HANDLE;
+
     /* -- Sychronization Primitives -- */
 
     // image acquired from swapchain, ready for rendering
@@ -288,7 +292,8 @@ class LowLevelRenderer {
     /**
      * Helper function to create an image view to reference a given image.
      */
-    VkImageView createImageView(const VkImage& image, const VkFormat& format);
+    VkImageView createImageView(const VkImage& image, const VkFormat& format,
+                                const VkImageAspectFlags& aspectFlags);
 
     /**
      * Create a basic image view for every image in the swap chian so that we
@@ -366,6 +371,30 @@ class LowLevelRenderer {
      * Create a command pool to manage the memory for command buffers.
      */
     void createCommandPools(void);
+
+    /**
+     * Takes a list of candidate formats in order from most desirable to least
+     * desirable and checks which is the first one that is supported.
+     */
+    VkFormat findSupportedFormat(const std::vector<VkFormat>& candidates,
+                                 const VkImageTiling& tiling,
+                                 const VkFormatFeatureFlags& features);
+
+    /**
+     * Select an image format with a depth component that supports usage as a
+     * depth attachment.
+     */
+    VkFormat findDepthFormat(void);
+
+    /**
+     * Determine if the given image format has any stencil component.
+     */
+    static bool hasStencilCompnent(const VkFormat& format);
+
+    /**
+     * Create resources for depth buffer testing (image, memory, image view).
+     */
+    void createDepthResources(void);
 
     /**
      * Determine the type of memory to use based on GPU properties, application
