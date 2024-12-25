@@ -1539,13 +1539,24 @@ void LowLevelRenderer::transitionImageLayout(const VkImage& image,
         .subresourceRange =
             {
                 // could be color, depth, stencil, metadata, etc.
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .aspectMask = VK_IMAGE_ASPECT_NONE, // see below
                 .baseMipLevel = 0,
                 .levelCount = 1,
                 .baseArrayLayer = 0,
                 .layerCount = 1,
             },
     };
+
+    // choose correct subresource aspect based on the new layout
+    if (newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
+        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+
+        if (LowLevelRenderer::hasStencilCompnent(format)) {
+            barrier.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+        }
+    } else {
+        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    }
 
     /* -- Determine Access Masks and Pipeline Stages Based on Layouts -- */
 
@@ -1568,6 +1579,14 @@ void LowLevelRenderer::transitionImageLayout(const VkImage& image,
 
         srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
         dstStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    } else if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
+               newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
+        barrier.srcAccessMask = VK_ACCESS_NONE;
+        barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+        srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        dstStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
     } else {
         throw std::invalid_argument("unsupported layout transition!");
     }
@@ -1854,6 +1873,11 @@ void LowLevelRenderer::createDepthResources(void) {
         this->depthImageMemory);
     this->depthImageView = this->createImageView(this->depthImage, depthFormat,
                                                  VK_IMAGE_ASPECT_DEPTH_BIT);
+
+    // not really necessary, as we handle this in the render pass
+    this->transitionImageLayout(
+        this->depthImage, depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 }
 
 uint32_t
