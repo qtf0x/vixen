@@ -8,6 +8,7 @@
 #include <iostream> // for cerr
 #include <limits>   // for numeric_limits
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 #include <cstddef> // for byte
@@ -133,8 +134,8 @@ void LowLevelRenderer::initWindow(void) {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
-    this->window = glfwCreateWindow(WIDTH, HEIGHT, "Hello, depth buffer!",
-                                    nullptr, nullptr);
+    this->window =
+        glfwCreateWindow(WIDTH, HEIGHT, "Hello, mesh!", nullptr, nullptr);
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
@@ -2128,12 +2129,15 @@ void LowLevelRenderer::loadModel(void) {
 
     /* -- Combine All Faces Into a Single Model -- */
 
-    this->vertices.reserve(shapes.size() * 3);
+    // this->vertices.reserve(shapes.size() * 3);
     this->indices.reserve(shapes.size() * 3);
+
+    // use hash map to optimize vertex/index buffer
+    std::unordered_map<Vertex, uint32_t> uniqueVertices;
 
     for (const auto& shape : shapes) {
         for (const auto& index : shape.mesh.indices) {
-            this->vertices.push_back(Vertex{
+            Vertex vtx = {
                 .pos =
                     {
                         // vertex array given as flat array, multiply index by 3
@@ -2149,9 +2153,15 @@ void LowLevelRenderer::loadModel(void) {
                         // opposite; flip vertical component
                         1.f - attrib.texcoords.at(2 * index.texcoord_index + 1),
                     },
-            });
+            };
 
-            this->indices.push_back(indices.size());
+            // only store unique vertices
+            if (!uniqueVertices.contains(vtx)) {
+                uniqueVertices[vtx] = static_cast<uint32_t>(vertices.size());
+                vertices.push_back(vtx);
+            }
+
+            this->indices.push_back(uniqueVertices.at(vtx));
         }
     }
 }

@@ -10,8 +10,11 @@
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#define GLM_ENABLE_EXPERIMENTAL
+#include <glm/gtx/hash.hpp>
 
 #include <array>
+#include <functional> // for hash
 
 struct Vertex {
     glm::vec3 pos;
@@ -59,4 +62,21 @@ struct Vertex {
             },
         };
     }
+
+    bool operator==(const Vertex& that) const {
+        return this->pos == that.pos && this->color == that.color &&
+               this->texCoord == that.texCoord;
+    }
 };
+
+namespace std {
+template <>
+struct hash<Vertex> {
+    size_t operator()(Vertex const& vertex) const {
+        return ((hash<glm::vec3>()(vertex.pos) ^
+                 (hash<glm::vec3>()(vertex.color) << 1)) >>
+                1) ^
+               (hash<glm::vec2>()(vertex.texCoord) << 1);
+    }
+};
+} // namespace std
