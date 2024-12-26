@@ -12,6 +12,8 @@
 #include <cstdint> // for uint32_t
 #include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
 
+#include "Vertex.hpp"
+
 class LowLevelRenderer {
   public:
     void run(void);
@@ -81,6 +83,11 @@ class LowLevelRenderer {
     // need to block host to ensure we only render one frame at a time
     // VkFence inFlightFence;
     std::vector<VkFence> inFlightFences;
+
+    /* -- Assets and Data -- */
+
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
 
     /**
      * Stores indices for each of the available queue families, if any.
@@ -438,6 +445,12 @@ class LowLevelRenderer {
      */
     void copyBufferToImage(const VkBuffer& buffer, const VkImage& image,
                            const uint32_t width, const uint32_t height);
+
+    /**
+     * Use TinyObjLoader to populate the vertices and indices arrays with vertex
+     * data from the mesh file.
+     */
+    void loadModel(void);
 
     /**
      * Create AoS vertex buffer.
