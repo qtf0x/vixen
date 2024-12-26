@@ -52,6 +52,7 @@ class LowLevelRenderer {
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> descriptorSets;
 
+    uint32_t textureMipLevels = 0;
     VkImage textureImage = VK_NULL_HANDLE;
     VkDeviceMemory textureImageMemory = VK_NULL_HANDLE;
     VkImageView textureImageView = VK_NULL_HANDLE;
@@ -300,7 +301,8 @@ class LowLevelRenderer {
      * Helper function to create an image view to reference a given image.
      */
     VkImageView createImageView(const VkImage& image, const VkFormat& format,
-                                const VkImageAspectFlags& aspectFlags);
+                                const VkImageAspectFlags& aspectFlags,
+                                const uint32_t mipLevels);
 
     /**
      * Create a basic image view for every image in the swap chian so that we
@@ -345,14 +347,15 @@ class LowLevelRenderer {
      */
     void transitionImageLayout(const VkImage& image, const VkFormat& format,
                                const VkImageLayout& oldLayout,
-                               const VkImageLayout& newLayout);
+                               const VkImageLayout& newLayout,
+                               const uint32_t mipLevels);
 
     /**
      * Helper function to create an image object backed by device memory.
      */
     void createImage(const uint32_t width, const uint32_t height,
-                     const VkFormat& format, const VkImageTiling& tiling,
-                     const VkImageUsageFlags usage,
+                     const uint32_t mipLevels, const VkFormat& format,
+                     const VkImageTiling& tiling, const VkImageUsageFlags usage,
                      const VkSharingMode& sharingMode,
                      const std::vector<uint32_t> queueFamilyIndices,
                      const VkMemoryPropertyFlags properties, VkImage& image,
