@@ -24,70 +24,73 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
 
-struct Vertex {
-    glm::vec3 pos;
-    glm::vec3 color;
-    glm::vec2 texCoord;
+#define TINYOBJLOADER_IMPLEMENTATION
+#include <tiny_obj_loader.h>
 
-    // describes at what rate to load data from memory throughout vertices
-    static VkVertexInputBindingDescription getBindingDescription(void) {
-        return {
-            // using AoS
-            .binding = 0,
-            .stride = sizeof(Vertex),
-
-            // move to the next data entry after each vertex
-            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
-        };
-    }
-
-    // describes how to extract attributes from bindings
-    static std::array<VkVertexInputAttributeDescription, 3>
-    getAttributeDescriptions(void) {
-        return {
-            VkVertexInputAttributeDescription{
-                // corresponds to location directive in shader
-                .location = 0,
-                .binding = 0,
-
-                // uses color channels for all input types
-                .format = VK_FORMAT_R32G32B32_SFLOAT,
-                .offset = offsetof(Vertex, pos),
-            },
-
-            VkVertexInputAttributeDescription{
-                .location = 1,
-                .binding = 0,
-                .format = VK_FORMAT_R32G32B32_SFLOAT,
-                .offset = offsetof(Vertex, color),
-            },
-
-            VkVertexInputAttributeDescription{
-                .location = 2,
-                .binding = 0,
-                .format = VK_FORMAT_R32G32_SFLOAT,
-                .offset = offsetof(Vertex, texCoord),
-            },
-        };
-    }
-};
+// struct Vertex {
+//     glm::vec3 pos;
+//     glm::vec3 color;
+//     glm::vec2 texCoord;
+//
+//     // describes at what rate to load data from memory throughout vertices
+//     static VkVertexInputBindingDescription getBindingDescription(void) {
+//         return {
+//             // using AoS
+//             .binding = 0,
+//             .stride = sizeof(Vertex),
+//
+//             // move to the next data entry after each vertex
+//             .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+//         };
+//     }
+//
+//     // describes how to extract attributes from bindings
+//     static std::array<VkVertexInputAttributeDescription, 3>
+//     getAttributeDescriptions(void) {
+//         return {
+//             VkVertexInputAttributeDescription{
+//                 // corresponds to location directive in shader
+//                 .location = 0,
+//                 .binding = 0,
+//
+//                 // uses color channels for all input types
+//                 .format = VK_FORMAT_R32G32B32_SFLOAT,
+//                 .offset = offsetof(Vertex, pos),
+//             },
+//
+//             VkVertexInputAttributeDescription{
+//                 .location = 1,
+//                 .binding = 0,
+//                 .format = VK_FORMAT_R32G32B32_SFLOAT,
+//                 .offset = offsetof(Vertex, color),
+//             },
+//
+//             VkVertexInputAttributeDescription{
+//                 .location = 2,
+//                 .binding = 0,
+//                 .format = VK_FORMAT_R32G32_SFLOAT,
+//                 .offset = offsetof(Vertex, texCoord),
+//             },
+//         };
+//     }
+// };
 
 // four corners of the quad
-static const std::vector<Vertex> vertices = {
-    {{-0.5f, -0.5f, 0.f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
-    {{0.5f, -0.5f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
-    {{0.5f, 0.5f, 0.f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
-    {{-0.5f, 0.5f, 0.f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
-
-    {{-0.5f, -0.5f, -0.5f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
-    {{0.5f, -0.5f, -0.5f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
-    {{0.5f, 0.5f, -0.5f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
-    {{-0.5f, 0.5f, -0.5f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
-};
+// static const std::vector<Vertex> vertices = {
+//    {{-0.5f, -0.5f, 0.f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
+//    {{0.5f, -0.5f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
+//    {{0.5f, 0.5f, 0.f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
+//    {{-0.5f, 0.5f, 0.f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
+//
+//    {{-0.5f, -0.5f, -0.5f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
+//    {{0.5f, -0.5f, -0.5f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
+//    {{0.5f, 0.5f, -0.5f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
+//    {{-0.5f, 0.5f, -0.5f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
+//};
 
 // index buffer referencing vertices
-static const std::vector<uint16_t> indices = {0, 1, 2, 2, 3, 0,
-                                              4, 5, 6, 6, 7, 4};
+// static const std::vector<uint16_t> indices = {0, 1, 2, 2, 3, 0,
+//                                              4, 5, 6, 6, 7, 4};
 
 struct UniformBufferObject {
     alignas(16) glm::mat4 model;
@@ -98,8 +101,8 @@ struct UniformBufferObject {
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
-                         TEXTURE_IMAGE_FILE =
-                             "assets/textures/statue_small.jpg";
+                         TEXTURE_IMAGE_FILE = "assets/textures/viking_room.png",
+                         MODEL_OBJ_FILE = "assets/models/viking_room.obj";
 
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 static uint32_t currentFrame = 0;
@@ -156,6 +159,7 @@ void LowLevelRenderer::initVulkan(void) {
     this->createTextureImage();
     this->createTextureImageView();
     this->createTextureSampler();
+    this->loadModel();
     this->createVertexBuffer();
     this->createIndexBuffer();
     this->createUniformBuffers();
@@ -2108,6 +2112,50 @@ void LowLevelRenderer::copyBufferToImage(const VkBuffer& buffer,
                                 this->transferQueue);
 }
 
+void LowLevelRenderer::loadModel(void) {
+    /* -- Load Data From File -- */
+
+    tinyobj::attrib_t attrib;
+    std::vector<tinyobj::shape_t> shapes;
+    std::vector<tinyobj::material_t> materials;
+    std::string warn, err;
+
+    // this function automatically triangulates all faces
+    if (!tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err,
+                          MODEL_OBJ_FILE.c_str())) {
+        throw std::runtime_error(warn + err);
+    }
+
+    /* -- Combine All Faces Into a Single Model -- */
+
+    this->vertices.reserve(shapes.size() * 3);
+    this->indices.reserve(shapes.size() * 3);
+
+    for (const auto& shape : shapes) {
+        for (const auto& index : shape.mesh.indices) {
+            this->vertices.push_back(Vertex{
+                .pos =
+                    {
+                        // vertex array given as flat array, multiply index by 3
+                        attrib.vertices.at(3 * index.vertex_index + 0),
+                        attrib.vertices.at(3 * index.vertex_index + 1),
+                        attrib.vertices.at(3 * index.vertex_index + 2),
+                    },
+                .color = {1.f, 1.f, 1.f},
+                .texCoord =
+                    {
+                        attrib.texcoords.at(2 * index.texcoord_index + 0),
+                        // OBJ assumes 0 is bottom of image, Vulkan assumes
+                        // opposite; flip vertical component
+                        1.f - attrib.texcoords.at(2 * index.texcoord_index + 1),
+                    },
+            });
+
+            this->indices.push_back(indices.size());
+        }
+    }
+}
+
 void LowLevelRenderer::createVertexBuffer(void) {
     VkDeviceSize bufferSize = sizeof(vertices.at(0)) * vertices.size();
 
@@ -2449,7 +2497,7 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     VkDeviceSize offsets[] = {0};
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
 
-    vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0, VK_INDEX_TYPE_UINT16);
+    vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
 
     // bind descriptor set to descriptor in shader
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
