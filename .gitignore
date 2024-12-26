@@ -28,7 +28,7 @@ build/
 *.slo
 *.lo
 *.o
-*.obj
+#*.obj
 
 # Precompiled Headers
 *.gch
@@ -59,7 +59,7 @@ build/
 # Object files
 *.o
 *.ko
-*.obj
+#*.obj
 *.elf
 
 # Linker output
@@ -129,7 +129,7 @@ luac.out
 *.o
 *.os
 *.ko
-*.obj
+#*.obj
 *.elf
 
 # Precompiled Headers
