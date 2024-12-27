@@ -29,54 +29,6 @@
 #define TINYOBJLOADER_IMPLEMENTATION
 #include <tiny_obj_loader.h>
 
-// struct Vertex {
-//     glm::vec3 pos;
-//     glm::vec3 color;
-//     glm::vec2 texCoord;
-//
-//     // describes at what rate to load data from memory throughout vertices
-//     static VkVertexInputBindingDescription getBindingDescription(void) {
-//         return {
-//             // using AoS
-//             .binding = 0,
-//             .stride = sizeof(Vertex),
-//
-//             // move to the next data entry after each vertex
-//             .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
-//         };
-//     }
-//
-//     // describes how to extract attributes from bindings
-//     static std::array<VkVertexInputAttributeDescription, 3>
-//     getAttributeDescriptions(void) {
-//         return {
-//             VkVertexInputAttributeDescription{
-//                 // corresponds to location directive in shader
-//                 .location = 0,
-//                 .binding = 0,
-//
-//                 // uses color channels for all input types
-//                 .format = VK_FORMAT_R32G32B32_SFLOAT,
-//                 .offset = offsetof(Vertex, pos),
-//             },
-//
-//             VkVertexInputAttributeDescription{
-//                 .location = 1,
-//                 .binding = 0,
-//                 .format = VK_FORMAT_R32G32B32_SFLOAT,
-//                 .offset = offsetof(Vertex, color),
-//             },
-//
-//             VkVertexInputAttributeDescription{
-//                 .location = 2,
-//                 .binding = 0,
-//                 .format = VK_FORMAT_R32G32_SFLOAT,
-//                 .offset = offsetof(Vertex, texCoord),
-//             },
-//         };
-//     }
-// };
-
 // four corners of the quad
 // static const std::vector<Vertex> vertices = {
 //    {{-0.5f, -0.5f, 0.f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
@@ -156,6 +108,7 @@ void LowLevelRenderer::initVulkan(void) {
     this->createDescriptorSetLayout();
     this->createGraphicsPipeline();
     this->createCommandPools();
+    this->createColorResources();
     this->createDepthResources();
     this->createFramebuffers();
     this->createTextureImage();
@@ -522,6 +475,35 @@ void LowLevelRenderer::createSurface(void) {
      * } */
 }
 
+VkSampleCountFlagBits LowLevelRenderer::getMaxUsableSampleCount(
+    const VkPhysicalDeviceProperties& props) {
+    // selected sample count must be supported by both color and frame buffers
+    VkSampleCountFlags counts = props.limits.framebufferColorSampleCounts &
+                                props.limits.framebufferDepthSampleCounts;
+
+    // just select highest one
+    if (counts & VK_SAMPLE_COUNT_64_BIT) {
+        return VK_SAMPLE_COUNT_64_BIT;
+    }
+    if (counts & VK_SAMPLE_COUNT_32_BIT) {
+        return VK_SAMPLE_COUNT_32_BIT;
+    }
+    if (counts & VK_SAMPLE_COUNT_16_BIT) {
+        return VK_SAMPLE_COUNT_16_BIT;
+    }
+    if (counts & VK_SAMPLE_COUNT_8_BIT) {
+        return VK_SAMPLE_COUNT_8_BIT;
+    }
+    if (counts & VK_SAMPLE_COUNT_4_BIT) {
+        return VK_SAMPLE_COUNT_4_BIT;
+    }
+    if (counts & VK_SAMPLE_COUNT_2_BIT) {
+        return VK_SAMPLE_COUNT_2_BIT;
+    }
+
+    return VK_SAMPLE_COUNT_1_BIT;
+}
+
 void LowLevelRenderer::pickPhysicalDevice(void) {
     // determine if there are any devices with Vulkan support
     uint32_t deviceCnt = 0;
@@ -547,6 +529,7 @@ void LowLevelRenderer::pickPhysicalDevice(void) {
         if (this->physicalDevice == VK_NULL_HANDLE &&
             this->isDeviceSuitable(device)) {
             this->physicalDevice = device;
+            this->msaaSamples = this->getMaxUsableSampleCount(deviceProperties);
         }
     }
 
@@ -952,6 +935,11 @@ void LowLevelRenderer::cleanupSwapChain(void) {
     // note: swap chain images implicitly destroyed with swap chain
     vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
 
+    // destroy color resources
+    vkDestroyImageView(this->logicalDevice, this->colorImageView, nullptr);
+    vkDestroyImage(this->logicalDevice, this->colorImage, nullptr);
+    vkFreeMemory(this->logicalDevice, this->colorImageMemory, nullptr);
+
     // destroy depth resources
     vkDestroyImageView(this->logicalDevice, this->depthImageView, nullptr);
     vkDestroyImage(this->logicalDevice, this->depthImage, nullptr);
@@ -976,6 +964,7 @@ void LowLevelRenderer::recreateSwapChain(void) {
 
     this->createSwapChain();
     this->createImageViews();
+    this->createColorResources();
     this->createDepthResources(); // depth buffer should match color buffer res
     this->createFramebuffers();
 }
@@ -1357,7 +1346,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
 
         // fill polygon areas with fragments, as opposed to just edges or
         // vertices
-        .polygonMode = VK_POLYGON_MODE_FILL,
+        .polygonMode = VK_POLYGON_MODE_LINE,
 
         // which faces are fronts, which to cull
         .cullMode = VK_CULL_MODE_BACK_BIT,
@@ -1666,8 +1655,9 @@ void LowLevelRenderer::transitionImageLayout(const VkImage& image,
 
 void LowLevelRenderer::createImage(
     const uint32_t width, const uint32_t height, const uint32_t mipLevels,
-    const VkFormat& format, const VkImageTiling& tiling,
-    const VkImageUsageFlags usage, const VkSharingMode& sharingMode,
+    const VkSampleCountFlagBits& numSamples, const VkFormat& format,
+    const VkImageTiling& tiling, const VkImageUsageFlags usage,
+    const VkSharingMode& sharingMode,
     const std::vector<uint32_t> queueFamilyIndices,
     const VkMemoryPropertyFlags properties, VkImage& image,
     VkDeviceMemory& imageMemory) {
@@ -1688,7 +1678,7 @@ void LowLevelRenderer::createImage(
         // not using array textures, multisampling, or mip mapping for now
         .mipLevels = mipLevels,
         .arrayLayers = 1,
-        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .samples = numSamples,
 
         // only need to access texels from shader(s)
         .tiling = tiling,
@@ -1924,16 +1914,16 @@ void LowLevelRenderer::createTextureImage(void) {
 
     /* -- Create Image Object Backed by Device-Local Memory -- */
 
-    this->createImage(texWidth, texHeight, this->textureMipLevels,
-                      VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
-                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                          VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                          VK_IMAGE_USAGE_SAMPLED_BIT,
-                      VK_SHARING_MODE_CONCURRENT,
-                      {queueFamilyIndices.transferFamily.value(),
-                       queueFamilyIndices.graphicsFamily.value()},
-                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->textureImage,
-                      this->textureImageMemory);
+    this->createImage(
+        texWidth, texHeight, this->textureMipLevels, VK_SAMPLE_COUNT_1_BIT,
+        VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
+        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+            VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_SHARING_MODE_CONCURRENT,
+        {queueFamilyIndices.transferFamily.value(),
+         queueFamilyIndices.graphicsFamily.value()},
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->textureImage,
+        this->textureImageMemory);
 
     /* -- Copy Staging Buffer to Texture Image -- */
 
@@ -2092,6 +2082,24 @@ bool LowLevelRenderer::hasStencilComponent(const VkFormat& format) {
            format == VK_FORMAT_D24_UNORM_S8_UINT;
 }
 
+void LowLevelRenderer::createColorResources(void) {
+    const auto colorFormat = this->swapChainImageFormat;
+    const auto queueFamilyIndices =
+        this->findQueueFamilies(this->physicalDevice);
+
+    // same as weap chain images, but with multiple samples
+    this->createImage(
+        this->swapChainExtent.width, this->swapChainExtent.height, 1,
+        this->msaaSamples, colorFormat, VK_IMAGE_TILING_OPTIMAL,
+        VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT |
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        VK_SHARING_MODE_EXCLUSIVE, {queueFamilyIndices.graphicsFamily.value()},
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->colorImage,
+        this->colorImageMemory);
+    this->colorImageView = this->createImageView(this->colorImage, colorFormat,
+                                                 VK_IMAGE_ASPECT_COLOR_BIT, 1);
+}
+
 void LowLevelRenderer::createDepthResources(void) {
     // find a suitable format for the depth image
     const auto depthFormat = this->findDepthFormat();
@@ -2101,13 +2109,13 @@ void LowLevelRenderer::createDepthResources(void) {
 
     // same resolution as the color attachment, usage that allows use as a depth
     // attachment, optimal tiling, and device-local memory
-    this->createImage(this->swapChainExtent.width, this->swapChainExtent.height,
-                      1, depthFormat, VK_IMAGE_TILING_OPTIMAL,
-                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                      VK_SHARING_MODE_EXCLUSIVE,
-                      {queueFamilyIndices.graphicsFamily.value()},
-                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->depthImage,
-                      this->depthImageMemory);
+    this->createImage(
+        this->swapChainExtent.width, this->swapChainExtent.height, 1,
+        this->msaaSamples, depthFormat, VK_IMAGE_TILING_OPTIMAL,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_SHARING_MODE_EXCLUSIVE,
+        {queueFamilyIndices.graphicsFamily.value()},
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->depthImage,
+        this->depthImageMemory);
     this->depthImageView = this->createImageView(this->depthImage, depthFormat,
                                                  VK_IMAGE_ASPECT_DEPTH_BIT, 1);
 
