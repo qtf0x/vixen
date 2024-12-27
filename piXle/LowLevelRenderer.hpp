@@ -362,6 +362,12 @@ class LowLevelRenderer {
                      VkDeviceMemory& imageMemory);
 
     /**
+     * Generate all mipmap levels for the given image.
+     */
+    void generateMipmaps(const VkImage& image, const int32_t texWidth,
+                         const int32_t texHeight, const uint32_t mipLevels);
+
+    /**
      * Load an image and upload it into a Vulkan image object.
      */
     void createTextureImage(void);

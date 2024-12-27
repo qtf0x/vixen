@@ -1731,6 +1731,141 @@ void LowLevelRenderer::createImage(
     vkBindImageMemory(this->logicalDevice, image, imageMemory, 0);
 }
 
+void LowLevelRenderer::generateMipmaps(const VkImage& image,
+                                       const int32_t texWidth,
+                                       const int32_t texHeight,
+                                       const uint32_t mipLevels) {
+    /* -- Set Up Image Memory Barrier for Transitions -- */
+
+    // we'll reuse this barrier (and most of its initial values) for each
+    // transition
+    VkImageMemoryBarrier barrier = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .pNext = nullptr,
+
+        .srcAccessMask = VK_ACCESS_NONE, // varies
+        .dstAccessMask = VK_ACCESS_NONE, // varies
+
+        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, // varies
+        .newLayout = VK_IMAGE_LAYOUT_UNDEFINED, // varies
+
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+
+        .image = image,
+        .subresourceRange =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+
+                .baseMipLevel = 0, // varies
+                .levelCount = 1,
+
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+    };
+
+    /* -- Begin Recording -- */
+
+    // vkCmdBlitImage is considered a transfer operation, but must be submitted
+    // to a queue with graphics capability
+    auto commandBuffer =
+        this->beginSingleTimeCommands(this->graphicsCommandPool);
+
+    int32_t mipWidth = texWidth, mipHeight = texHeight;
+
+    for (uint32_t i = 1; i < mipLevels; ++i) {
+        /* -- Transition Previous Level to Transfer Source -- */
+
+        // wait for transfer writes to finish (either from initial
+        // buffer-to-image copy or from previous blit command)
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.subresourceRange.baseMipLevel = i - 1;
+
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                             nullptr, 1, &barrier);
+
+        /* --  Blit From Previous Level to Current -- */
+
+        VkImageBlit blit = {
+            .srcSubresource =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .mipLevel = i - 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+            .srcOffsets =
+                {
+                    // note the Z-coordinate going from 0 to 1
+                    // (2D images have a depth of 1)
+                    {0, 0, 0},
+                    {mipWidth, mipHeight, 1},
+                },
+
+            .dstSubresource =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .mipLevel = i,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+            .dstOffsets =
+                {
+                    {0, 0, 0},
+                    // each mip level half the size of previous, avoid 0
+                    // dimensions
+                    {std::max(mipWidth / 2, 1), std::max(mipHeight / 2, 1), 1},
+                },
+        };
+
+        vkCmdBlitImage(
+            commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+
+        /* -- Transition Previous Level to Shader Source -- */
+
+        // wait on transfer reads
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.subresourceRange.baseMipLevel = i - 1;
+
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                             nullptr, 0, nullptr, 1, &barrier);
+
+        // halve the next mip level size
+        // Note: For non-square images, once the smaller dimension reaches 1, it
+        // should remain there for all remaining mip levels.
+        mipWidth = std::max(mipWidth / 2, 1);
+        mipHeight = std::max(mipHeight / 2, 1);
+    }
+
+    /* -- Transition Very Last Level to Shader Source -- */
+
+    // wait on transfer writes
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    barrier.subresourceRange.baseMipLevel = mipLevels - 1;
+
+    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
+                         0, nullptr, 1, &barrier);
+
+    /* -- Stop Recording -- */
+
+    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
+                                this->graphicsQueue);
+}
+
 void LowLevelRenderer::createTextureImage(void) {
     /* -- Load Image Into an Array of Pixels -- */
 
@@ -1779,7 +1914,8 @@ void LowLevelRenderer::createTextureImage(void) {
 
     this->createImage(texWidth, texHeight, this->textureMipLevels,
                       VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
-                      VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                          VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                           VK_IMAGE_USAGE_SAMPLED_BIT,
                       VK_SHARING_MODE_CONCURRENT,
                       {queueFamilyIndices.transferFamily.value(),
@@ -1799,11 +1935,20 @@ void LowLevelRenderer::createTextureImage(void) {
                             static_cast<uint32_t>(texWidth),
                             static_cast<uint32_t>(texHeight));
 
+    // Transitioned to VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL during mipmap
+    // generation!
+
     // final transition to prepare image for shader access
-    this->transitionImageLayout(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
-                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                this->textureMipLevels);
+    // this->transitionImageLayout(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
+    //                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    //                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    //                            this->textureMipLevels);
+    //
+
+    /* -- Generate Mipmaps -- */
+
+    this->generateMipmaps(this->textureImage, texWidth, texHeight,
+                          this->textureMipLevels);
 
     /* -- Clean Up Staging Buffer -- */
 
