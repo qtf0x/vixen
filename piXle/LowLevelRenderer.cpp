@@ -87,8 +87,8 @@ void LowLevelRenderer::initWindow(void) {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
-    this->window =
-        glfwCreateWindow(WIDTH, HEIGHT, "Hello, mipmaps!", nullptr, nullptr);
+    this->window = glfwCreateWindow(WIDTH, HEIGHT, "Hello, antialiasing!",
+                                    nullptr, nullptr);
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
@@ -688,7 +688,8 @@ void LowLevelRenderer::createLogicalDevice(void) {
     }
 
     VkPhysicalDeviceFeatures deviceFeatures = {
-        .samplerAnisotropy = VK_TRUE,
+        .sampleRateShading = VK_TRUE, // enable sample-rate shading
+        .samplerAnisotropy = VK_TRUE, // enable anisotropic filtering
     };
 
     VkDeviceCreateInfo createInfo = {
@@ -1400,8 +1401,9 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
 
         .rasterizationSamples = this->msaaSamples,
         //.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-        .sampleShadingEnable = VK_FALSE,
-        .minSampleShading = 1.f,           // optional
+        .sampleShadingEnable = VK_TRUE,
+        // min fraction for sample-rate shading (closer to 1 is smoother)
+        .minSampleShading = .2f,
         .pSampleMask = nullptr,            // optional
         .alphaToCoverageEnable = VK_FALSE, // optional
         .alphaToOneEnable = VK_FALSE,      // optional
