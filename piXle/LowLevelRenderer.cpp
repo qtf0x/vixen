@@ -530,6 +530,7 @@ void LowLevelRenderer::pickPhysicalDevice(void) {
             this->isDeviceSuitable(device)) {
             this->physicalDevice = device;
             this->msaaSamples = this->getMaxUsableSampleCount(deviceProperties);
+            // std::cout << "USING " << this->msaaSamples << "x MSAA\n";
         }
     }
 
@@ -1026,8 +1027,8 @@ void LowLevelRenderer::createRenderPass(void) {
     const VkAttachmentDescription colorAttachment = {
         // a single color buffer attachment represented by one of the swap
         // chain images
-        .format = swapChainImageFormat,
-        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .format = this->swapChainImageFormat,
+        .samples = this->msaaSamples,
 
         // clear the framebuffer to black before rendering, store rendered
         // contents in the framebuffer after rendering (so we can put them on
@@ -1043,15 +1044,14 @@ void LowLevelRenderer::createRenderPass(void) {
         // don't care what layout the image is in before rendering (we're going
         // to clear it)
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        // need to transition after rendering to a layout suitable for
-        // presentation using the swap chain
-        .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        // multisampled images cannot be presented directly, will be resolved
+        .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     };
 
     const VkAttachmentDescription depthAttachment = {
         // depth buffer attachment
         .format = this->findDepthFormat(),
-        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .samples = this->msaaSamples,
 
         // don't need to store, b/c data won't be used after drawing
         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
@@ -1068,8 +1068,30 @@ void LowLevelRenderer::createRenderPass(void) {
         .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
     };
 
-    std::array<VkAttachmentDescription, 2> attachments = {colorAttachment,
-                                                          depthAttachment};
+    const VkAttachmentDescription colorAttachmentResolve = {
+        // multisampled color attachment will be resolved to a regular image
+        // with 1 sample per pixel
+        .format = this->swapChainImageFormat,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+
+        // no need for explicit clear here, will carry over from above
+        .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+
+        // not using the stencil buffer
+        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+
+        // this is the image that will actually get presented to the screen!
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+    };
+
+    std::array<VkAttachmentDescription, 3> attachments = {
+        colorAttachment,
+        depthAttachment,
+        colorAttachmentResolve,
+    };
 
     // each subpass can reference one or more of the framebuffer attachments
     // associated with a render pass
@@ -1086,12 +1108,18 @@ void LowLevelRenderer::createRenderPass(void) {
         .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
     };
 
+    const VkAttachmentReference colorAttachmentResolveRef = {
+        .attachment = 2,
+        .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    };
+
     const VkSubpassDescription subpass = {
         // could also be a compute or raytracing pass, etc.
         .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
 
         .colorAttachmentCount = 1,
         .pColorAttachments = &colorAttachmentRef,
+        .pResolveAttachments = &colorAttachmentResolveRef,
 
         // can only reference a single depth+stencil attachment
         .pDepthStencilAttachment = &depthAttachmentRef,
@@ -1346,7 +1374,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
 
         // fill polygon areas with fragments, as opposed to just edges or
         // vertices
-        .polygonMode = VK_POLYGON_MODE_LINE,
+        .polygonMode = VK_POLYGON_MODE_FILL,
 
         // which faces are fronts, which to cull
         .cullMode = VK_CULL_MODE_BACK_BIT,
@@ -1370,8 +1398,8 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     VkPipelineMultisampleStateCreateInfo multisampling = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
 
-        // we'll keep multisampling disabled for now
-        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+        .rasterizationSamples = this->msaaSamples,
+        //.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
         .sampleShadingEnable = VK_FALSE,
         .minSampleShading = 1.f,           // optional
         .pSampleMask = nullptr,            // optional
@@ -1537,8 +1565,12 @@ void LowLevelRenderer::createFramebuffers(void) {
     this->swapChainFramebuffers.resize(swapChainImageViews.size());
 
     for (std::size_t i = 0; i < this->swapChainImageViews.size(); ++i) {
-        std::array<VkImageView, 2> attachments = {
-            this->swapChainImageViews.at(i), this->depthImageView};
+        // same order as attachment descriptions in render pass!!
+        std::array<VkImageView, 3> attachments = {
+            this->colorImageView,
+            this->depthImageView,
+            this->swapChainImageViews.at(i),
+        };
 
         VkFramebufferCreateInfo framebufferInfo = {
             .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
