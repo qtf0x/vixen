@@ -1,6 +1,6 @@
 #include "LowLevelRenderer.hpp"
 
-#include <algorithm> // for clamp
+#include <algorithm> // for clamp, max
 #include <array>
 #include <chrono>
 #include <fstream> // for ifstream
@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <cmath>   // for floor, log2
 #include <cstddef> // for byte
 #include <cstring> // for memcpy
 
@@ -135,7 +136,7 @@ void LowLevelRenderer::initWindow(void) {
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
     this->window =
-        glfwCreateWindow(WIDTH, HEIGHT, "Hello, mesh!", nullptr, nullptr);
+        glfwCreateWindow(WIDTH, HEIGHT, "Hello, mipmaps!", nullptr, nullptr);
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
@@ -981,7 +982,8 @@ void LowLevelRenderer::recreateSwapChain(void) {
 
 VkImageView
 LowLevelRenderer::createImageView(const VkImage& image, const VkFormat& format,
-                                  const VkImageAspectFlags& aspectFlags) {
+                                  const VkImageAspectFlags& aspectFlags,
+                                  const uint32_t mipLevels) {
     VkImageViewCreateInfo createInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = image,
@@ -1001,13 +1003,12 @@ LowLevelRenderer::createImageView(const VkImage& image, const VkFormat& format,
             },
 
         // describes the image's purpose and which part to access
-        // we'll use them as color targets w/ no mipmapping levels or
-        // multiple layers
+        // we'll use them as color targets w/o multiple layers
         .subresourceRange =
             {
                 .aspectMask = aspectFlags,
                 .baseMipLevel = 0,
-                .levelCount = 1,
+                .levelCount = mipLevels,
                 .baseArrayLayer = 0,
                 .layerCount = 1,
             },
@@ -1028,7 +1029,7 @@ void LowLevelRenderer::createImageViews(void) {
     for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
         this->swapChainImageViews.at(i) = this->createImageView(
             this->swapChainImages.at(i), this->swapChainImageFormat,
-            VK_IMAGE_ASPECT_COLOR_BIT);
+            VK_IMAGE_ASPECT_COLOR_BIT, 1);
     }
 }
 
@@ -1578,7 +1579,8 @@ void LowLevelRenderer::createFramebuffers(void) {
 void LowLevelRenderer::transitionImageLayout(const VkImage& image,
                                              const VkFormat& format,
                                              const VkImageLayout& oldLayout,
-                                             const VkImageLayout& newLayout) {
+                                             const VkImageLayout& newLayout,
+                                             const uint32_t mipLevels) {
     auto commandBuffer =
         this->beginSingleTimeCommands(this->graphicsCommandPool);
 
@@ -1605,7 +1607,7 @@ void LowLevelRenderer::transitionImageLayout(const VkImage& image,
                 // could be color, depth, stencil, metadata, etc.
                 .aspectMask = VK_IMAGE_ASPECT_NONE, // see below
                 .baseMipLevel = 0,
-                .levelCount = 1,
+                .levelCount = mipLevels,
                 .baseArrayLayer = 0,
                 .layerCount = 1,
             },
@@ -1663,9 +1665,9 @@ void LowLevelRenderer::transitionImageLayout(const VkImage& image,
 }
 
 void LowLevelRenderer::createImage(
-    const uint32_t width, const uint32_t height, const VkFormat& format,
-    const VkImageTiling& tiling, const VkImageUsageFlags usage,
-    const VkSharingMode& sharingMode,
+    const uint32_t width, const uint32_t height, const uint32_t mipLevels,
+    const VkFormat& format, const VkImageTiling& tiling,
+    const VkImageUsageFlags usage, const VkSharingMode& sharingMode,
     const std::vector<uint32_t> queueFamilyIndices,
     const VkMemoryPropertyFlags properties, VkImage& image,
     VkDeviceMemory& imageMemory) {
@@ -1684,7 +1686,7 @@ void LowLevelRenderer::createImage(
             },
 
         // not using array textures, multisampling, or mip mapping for now
-        .mipLevels = 1,
+        .mipLevels = mipLevels,
         .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT,
 
@@ -1729,6 +1731,153 @@ void LowLevelRenderer::createImage(
     vkBindImageMemory(this->logicalDevice, image, imageMemory, 0);
 }
 
+void LowLevelRenderer::generateMipmaps(const VkImage& image,
+                                       const VkFormat& imageFormat,
+                                       const int32_t texWidth,
+                                       const int32_t texHeight,
+                                       const uint32_t mipLevels) {
+    // check if image format supports linear blitting
+    VkFormatProperties formatProperties;
+    vkGetPhysicalDeviceFormatProperties(this->physicalDevice, imageFormat,
+                                        &formatProperties);
+
+    if (!(formatProperties.optimalTilingFeatures &
+          VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
+        throw std::runtime_error(
+            "texture image format does not support linear blitting!");
+    }
+
+    /* -- Set Up Image Memory Barrier for Transitions -- */
+
+    // we'll reuse this barrier (and most of its initial values) for each
+    // transition
+    VkImageMemoryBarrier barrier = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .pNext = nullptr,
+
+        .srcAccessMask = VK_ACCESS_NONE, // varies
+        .dstAccessMask = VK_ACCESS_NONE, // varies
+
+        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, // varies
+        .newLayout = VK_IMAGE_LAYOUT_UNDEFINED, // varies
+
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+
+        .image = image,
+        .subresourceRange =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+
+                .baseMipLevel = 0, // varies
+                .levelCount = 1,
+
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+    };
+
+    /* -- Begin Recording -- */
+
+    // vkCmdBlitImage is considered a transfer operation, but must be submitted
+    // to a queue with graphics capability
+    auto commandBuffer =
+        this->beginSingleTimeCommands(this->graphicsCommandPool);
+
+    int32_t mipWidth = texWidth, mipHeight = texHeight;
+
+    for (uint32_t i = 1; i < mipLevels; ++i) {
+        /* -- Transition Previous Level to Transfer Source -- */
+
+        // wait for transfer writes to finish (either from initial
+        // buffer-to-image copy or from previous blit command)
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.subresourceRange.baseMipLevel = i - 1;
+
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                             nullptr, 1, &barrier);
+
+        /* --  Blit From Previous Level to Current -- */
+
+        VkImageBlit blit = {
+            .srcSubresource =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .mipLevel = i - 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+            .srcOffsets =
+                {
+                    // note the Z-coordinate going from 0 to 1
+                    // (2D images have a depth of 1)
+                    {0, 0, 0},
+                    {mipWidth, mipHeight, 1},
+                },
+
+            .dstSubresource =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .mipLevel = i,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+            .dstOffsets =
+                {
+                    {0, 0, 0},
+                    // each mip level half the size of previous, avoid 0
+                    // dimensions
+                    {std::max(mipWidth / 2, 1), std::max(mipHeight / 2, 1), 1},
+                },
+        };
+
+        vkCmdBlitImage(
+            commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+
+        /* -- Transition Previous Level to Shader Source -- */
+
+        // wait on transfer reads
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.subresourceRange.baseMipLevel = i - 1;
+
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                             nullptr, 0, nullptr, 1, &barrier);
+
+        // halve the next mip level size
+        // Note: For non-square images, once the smaller dimension reaches 1, it
+        // should remain there for all remaining mip levels.
+        mipWidth = std::max(mipWidth / 2, 1);
+        mipHeight = std::max(mipHeight / 2, 1);
+    }
+
+    /* -- Transition Very Last Level to Shader Source -- */
+
+    // wait on transfer writes
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    barrier.subresourceRange.baseMipLevel = mipLevels - 1;
+
+    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
+                         0, nullptr, 1, &barrier);
+
+    /* -- Stop Recording -- */
+
+    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
+                                this->graphicsQueue);
+}
+
 void LowLevelRenderer::createTextureImage(void) {
     /* -- Load Image Into an Array of Pixels -- */
 
@@ -1741,6 +1890,13 @@ void LowLevelRenderer::createTextureImage(void) {
     if (!pixels) {
         throw std::runtime_error("failed to load texture image!");
     }
+
+    // determine mip levels for this texture
+    // Note: +1 so that original image has a mip level.
+    this->textureMipLevels = static_cast<uint32_t>(std::floor(
+                                 std::log2(std::max(texWidth, texHeight)))) +
+                             1;
+    // std::cout << "MIP LEVELS: " << this->textureMipLevels << "\n";
 
     /* -- Copy Pixels to Host-Visible Staging Buffer -- */
 
@@ -1768,31 +1924,43 @@ void LowLevelRenderer::createTextureImage(void) {
 
     /* -- Create Image Object Backed by Device-Local Memory -- */
 
-    this->createImage(
-        texWidth, texHeight, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
-        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_SHARING_MODE_CONCURRENT,
-        {queueFamilyIndices.transferFamily.value(),
-         queueFamilyIndices.graphicsFamily.value()},
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->textureImage,
-        this->textureImageMemory);
+    this->createImage(texWidth, texHeight, this->textureMipLevels,
+                      VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
+                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                          VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                          VK_IMAGE_USAGE_SAMPLED_BIT,
+                      VK_SHARING_MODE_CONCURRENT,
+                      {queueFamilyIndices.transferFamily.value(),
+                       queueFamilyIndices.graphicsFamily.value()},
+                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->textureImage,
+                      this->textureImageMemory);
 
     /* -- Copy Staging Buffer to Texture Image -- */
 
     // transition to layout optimal for copying pixels to
-    this->transitionImageLayout(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
-                                VK_IMAGE_LAYOUT_UNDEFINED,
-                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    this->transitionImageLayout(
+        this->textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, this->textureMipLevels);
 
     // perform the copy
     this->copyBufferToImage(stagingBuffer, this->textureImage,
                             static_cast<uint32_t>(texWidth),
                             static_cast<uint32_t>(texHeight));
 
+    // Transitioned to VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL during mipmap
+    // generation!
+
     // final transition to prepare image for shader access
-    this->transitionImageLayout(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
-                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    // this->transitionImageLayout(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
+    //                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    //                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    //                            this->textureMipLevels);
+    //
+
+    /* -- Generate Mipmaps -- */
+
+    this->generateMipmaps(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB, texWidth,
+                          texHeight, this->textureMipLevels);
 
     /* -- Clean Up Staging Buffer -- */
 
@@ -1802,7 +1970,8 @@ void LowLevelRenderer::createTextureImage(void) {
 
 void LowLevelRenderer::createTextureImageView(void) {
     this->textureImageView = this->createImageView(
-        this->textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT);
+        this->textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT,
+        this->textureMipLevels);
 }
 
 void LowLevelRenderer::createTextureSampler(void) {
@@ -1819,6 +1988,8 @@ void LowLevelRenderer::createTextureSampler(void) {
         .magFilter = VK_FILTER_LINEAR,
         .minFilter = VK_FILTER_LINEAR,
 
+        // LOD is used to select two mip levels to be sampled, results linearlly
+        // blended
         .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
 
         // transformation mode for sampling outside texture boundaries
@@ -1826,7 +1997,8 @@ void LowLevelRenderer::createTextureSampler(void) {
         .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
         .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
 
-        .mipLodBias = 0.f,
+        // allows us to force offset the chosen LOD
+        .mipLodBias = 0.f, // optional
 
         // anisotropic filtering for handling undersampling at oblique angles
         .anisotropyEnable = VK_TRUE,
@@ -1837,8 +2009,8 @@ void LowLevelRenderer::createTextureSampler(void) {
         .compareEnable = VK_FALSE,
         .compareOp = VK_COMPARE_OP_ALWAYS,
 
-        .minLod = 0.f,
-        .maxLod = 0.f,
+        .minLod = 0.f, // optional
+        .maxLod = static_cast<float>(this->textureMipLevels),
 
         // color used for clamp-to-border transformation
         // can be black, white, or transparent, float or int
@@ -1929,19 +2101,20 @@ void LowLevelRenderer::createDepthResources(void) {
 
     // same resolution as the color attachment, usage that allows use as a depth
     // attachment, optimal tiling, and device-local memory
-    this->createImage(
-        this->swapChainExtent.width, this->swapChainExtent.height, depthFormat,
-        VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-        VK_SHARING_MODE_EXCLUSIVE, {queueFamilyIndices.graphicsFamily.value()},
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->depthImage,
-        this->depthImageMemory);
+    this->createImage(this->swapChainExtent.width, this->swapChainExtent.height,
+                      1, depthFormat, VK_IMAGE_TILING_OPTIMAL,
+                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                      VK_SHARING_MODE_EXCLUSIVE,
+                      {queueFamilyIndices.graphicsFamily.value()},
+                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->depthImage,
+                      this->depthImageMemory);
     this->depthImageView = this->createImageView(this->depthImage, depthFormat,
-                                                 VK_IMAGE_ASPECT_DEPTH_BIT);
+                                                 VK_IMAGE_ASPECT_DEPTH_BIT, 1);
 
     // not really necessary, as we handle this in the render pass on loads
     this->transitionImageLayout(
         this->depthImage, depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1);
 }
 
 uint32_t
