@@ -71,6 +71,10 @@ class LowLevelRenderer {
     VkDeviceMemory depthImageMemory = VK_NULL_HANDLE;
     VkImageView depthImageView = VK_NULL_HANDLE;
 
+    VkImage colorImage = VK_NULL_HANDLE;
+    VkDeviceMemory colorImageMemory = VK_NULL_HANDLE;
+    VkImageView colorImageView = VK_NULL_HANDLE;
+
     /* -- Sychronization Primitives -- */
 
     // image acquired from swapchain, ready for rendering
@@ -89,6 +93,8 @@ class LowLevelRenderer {
 
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
+
+    VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
 
     /**
      * Stores indices for each of the available queue families, if any.
@@ -226,6 +232,13 @@ class LowLevelRenderer {
     void createSurface(void);
 
     /**
+     * Fetch the highest sample count supported by the hardware for both the
+     * color and depth attachments.
+     */
+    VkSampleCountFlagBits
+    getMaxUsableSampleCount(const VkPhysicalDeviceProperties& props);
+
+    /**
      * Look for and select a graphics card in the system that supports the
      * features we need.
      */
@@ -354,8 +367,10 @@ class LowLevelRenderer {
      * Helper function to create an image object backed by device memory.
      */
     void createImage(const uint32_t width, const uint32_t height,
-                     const uint32_t mipLevels, const VkFormat& format,
-                     const VkImageTiling& tiling, const VkImageUsageFlags usage,
+                     const uint32_t mipLevels,
+                     const VkSampleCountFlagBits& numSamples,
+                     const VkFormat& format, const VkImageTiling& tiling,
+                     const VkImageUsageFlags usage,
                      const VkSharingMode& sharingMode,
                      const std::vector<uint32_t> queueFamilyIndices,
                      const VkMemoryPropertyFlags properties, VkImage& image,
@@ -409,7 +424,14 @@ class LowLevelRenderer {
     static bool hasStencilComponent(const VkFormat& format);
 
     /**
-     * Create resources for depth buffer testing (image, memory, image view).
+     * Create resources for multisampled color buffer (image, memory, image
+     * view).
+     */
+    void createColorResources(void);
+
+    /**
+     * Create resources for multisampled depth buffer (image, memory, image
+     * view).
      */
     void createDepthResources(void);
 
