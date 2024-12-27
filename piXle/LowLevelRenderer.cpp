@@ -1732,9 +1732,21 @@ void LowLevelRenderer::createImage(
 }
 
 void LowLevelRenderer::generateMipmaps(const VkImage& image,
+                                       const VkFormat& imageFormat,
                                        const int32_t texWidth,
                                        const int32_t texHeight,
                                        const uint32_t mipLevels) {
+    // check if image format supports linear blitting
+    VkFormatProperties formatProperties;
+    vkGetPhysicalDeviceFormatProperties(this->physicalDevice, imageFormat,
+                                        &formatProperties);
+
+    if (!(formatProperties.optimalTilingFeatures &
+          VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
+        throw std::runtime_error(
+            "texture image format does not support linear blitting!");
+    }
+
     /* -- Set Up Image Memory Barrier for Transitions -- */
 
     // we'll reuse this barrier (and most of its initial values) for each
@@ -1947,8 +1959,8 @@ void LowLevelRenderer::createTextureImage(void) {
 
     /* -- Generate Mipmaps -- */
 
-    this->generateMipmaps(this->textureImage, texWidth, texHeight,
-                          this->textureMipLevels);
+    this->generateMipmaps(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB, texWidth,
+                          texHeight, this->textureMipLevels);
 
     /* -- Clean Up Staging Buffer -- */
 
