@@ -136,7 +136,7 @@ void LowLevelRenderer::initWindow(void) {
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
     this->window =
-        glfwCreateWindow(WIDTH, HEIGHT, "Hello, mesh!", nullptr, nullptr);
+        glfwCreateWindow(WIDTH, HEIGHT, "Hello, mipmaps!", nullptr, nullptr);
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
@@ -1988,6 +1988,8 @@ void LowLevelRenderer::createTextureSampler(void) {
         .magFilter = VK_FILTER_LINEAR,
         .minFilter = VK_FILTER_LINEAR,
 
+        // LOD is used to select two mip levels to be sampled, results linearlly
+        // blended
         .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
 
         // transformation mode for sampling outside texture boundaries
@@ -1995,7 +1997,8 @@ void LowLevelRenderer::createTextureSampler(void) {
         .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
         .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
 
-        .mipLodBias = 0.f,
+        // allows us to force offset the chosen LOD
+        .mipLodBias = 0.f, // optional
 
         // anisotropic filtering for handling undersampling at oblique angles
         .anisotropyEnable = VK_TRUE,
@@ -2006,8 +2009,8 @@ void LowLevelRenderer::createTextureSampler(void) {
         .compareEnable = VK_FALSE,
         .compareOp = VK_COMPARE_OP_ALWAYS,
 
-        .minLod = 0.f,
-        .maxLod = 0.f,
+        .minLod = 0.f, // optional
+        .maxLod = static_cast<float>(this->textureMipLevels),
 
         // color used for clamp-to-border transformation
         // can be black, white, or transparent, float or int
