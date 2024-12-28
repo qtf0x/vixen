@@ -1,5 +1,7 @@
 #include "LowLevelRenderer.hpp"
 
+#include "rng.hpp"
+
 #include <algorithm> // for clamp, max
 #include <array>
 #include <chrono>
@@ -47,19 +49,23 @@
 //                                              4, 5, 6, 6, 7, 4};
 
 struct UniformBufferObject {
-    alignas(16) glm::mat4 model;
-    alignas(16) glm::mat4 view;
-    alignas(16) glm::mat4 proj;
+    float deltaTime = 1.f;
+    // alignas(16) glm::mat4 model;
+    // alignas(16) glm::mat4 view;
+    // alignas(16) glm::mat4 proj;
 };
 
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
+                         COMPUTE_SHADER_FILE = "assets/shaders/compute.spv",
                          TEXTURE_IMAGE_FILE = "assets/textures/viking_room.png",
                          MODEL_OBJ_FILE = "assets/models/viking_room.obj";
 
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 static uint32_t currentFrame = 0;
+
+static constexpr uint32_t PARTICLE_COUNT = 8192;
 
 // required validation layers and extensions that must be supported
 static const std::vector<const char*> validationLayers = {
@@ -87,8 +93,8 @@ void LowLevelRenderer::initWindow(void) {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
-    this->window = glfwCreateWindow(WIDTH, HEIGHT, "Hello, antialiasing!",
-                                    nullptr, nullptr);
+    this->window =
+        glfwCreateWindow(WIDTH, HEIGHT, "Hello, particles!", nullptr, nullptr);
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
@@ -591,8 +597,9 @@ LowLevelRenderer::findQueueFamilies(VkPhysicalDevice device) {
 
     for (uint32_t i = 0; i < queueFamilies.size(); ++i) {
         // check for drawing support
-        if (queueFamilies.at(i).queueFlags & VK_QUEUE_GRAPHICS_BIT) {
-            indices.graphicsFamily = i;
+        if ((queueFamilies.at(i).queueFlags & VK_QUEUE_GRAPHICS_BIT) &&
+            (queueFamilies.at(i).queueFlags & VK_QUEUE_COMPUTE_BIT)) {
+            indices.graphicsComputeFamily = i;
         }
 
         // check for present support
@@ -672,7 +679,7 @@ void LowLevelRenderer::createLogicalDevice(void) {
     // only need to create one queue per unique family (they could be the same)
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
     std::unordered_set<uint32_t> uniqueQueueFamilies = {
-        indices.graphicsFamily.value(), indices.presentFamily.value()};
+        indices.graphicsComputeFamily.value(), indices.presentFamily.value()};
 
     // queue priority required even if there's only one queue
     float queuePriority = 1.f;
@@ -723,8 +730,10 @@ void LowLevelRenderer::createLogicalDevice(void) {
 
     // get handles to the queues created with the device
     // note: we can just use index 0 since we only have one queue per family
-    vkGetDeviceQueue(this->logicalDevice, indices.graphicsFamily.value(), 0,
-                     &this->graphicsQueue);
+    vkGetDeviceQueue(this->logicalDevice, indices.graphicsComputeFamily.value(),
+                     0, &this->graphicsQueue);
+    vkGetDeviceQueue(this->logicalDevice, indices.graphicsComputeFamily.value(),
+                     0, &this->computeQueue);
     vkGetDeviceQueue(this->logicalDevice, indices.presentFamily.value(), 0,
                      &this->presentQueue);
     vkGetDeviceQueue(this->logicalDevice, indices.transferFamily.value(), 0,
@@ -883,10 +892,10 @@ void LowLevelRenderer::createSwapChain(void) {
 
     // how to handle images used by multiple queues (graphics and presentation)
     const auto indices = this->findQueueFamilies(this->physicalDevice);
-    uint32_t queueFamilyIndices[] = {indices.graphicsFamily.value(),
+    uint32_t queueFamilyIndices[] = {indices.graphicsComputeFamily.value(),
                                      indices.presentFamily.value()};
 
-    if (indices.graphicsFamily != indices.presentFamily) {
+    if (indices.graphicsComputeFamily != indices.presentFamily) {
         // queues are actually different, we'll settle for the performance loss
         // of using concurrent mode to share images
         createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
@@ -1238,8 +1247,56 @@ void LowLevelRenderer::createDescriptorSetLayout(void) {
     };
 
     if (vkCreateDescriptorSetLayout(this->logicalDevice, &layoutInfo, nullptr,
-                                    &descriptorSetLayout) != VK_SUCCESS) {
+                                    &this->descriptorSetLayout) != VK_SUCCESS) {
         throw std::runtime_error("failed to create descriptor set layout!");
+    }
+}
+
+void LowLevelRenderer::createComputeDescriptorSetLayout(void) {
+    VkDescriptorSetLayoutBinding uboLayoutBinding = {
+        .binding = 0,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+        .pImmutableSamplers = nullptr, // optional
+    };
+
+    VkDescriptorSetLayoutBinding ssboLastFrameBinding = {
+        .binding = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+        .pImmutableSamplers = nullptr,
+    };
+
+    VkDescriptorSetLayoutBinding ssboCurrentFrameBinding = {
+        .binding = 2,
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+        .pImmutableSamplers = nullptr,
+    };
+
+    std::array<VkDescriptorSetLayoutBinding, 3> bindings = {
+        uboLayoutBinding,
+        ssboLastFrameBinding,
+        ssboCurrentFrameBinding,
+    };
+
+    // all bindings are combined into one layout
+    VkDescriptorSetLayoutCreateInfo layoutInfo = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+
+        // simply an array of the bindings
+        .bindingCount = static_cast<uint32_t>(bindings.size()),
+        .pBindings = bindings.data(),
+    };
+
+    if (vkCreateDescriptorSetLayout(this->logicalDevice, &layoutInfo, nullptr,
+                                    &this->computeDescriptorSetLayout) !=
+        VK_SUCCESS) {
+        throw std::runtime_error(
+            "failed to create compute descriptor set layout!");
     }
 }
 
@@ -1560,6 +1617,57 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     // we're allowed to delete the shader modules once the pipeline is created
     vkDestroyShaderModule(this->logicalDevice, fragShaderModule, nullptr);
     vkDestroyShaderModule(this->logicalDevice, vertShaderModule, nullptr);
+}
+
+void LowLevelRenderer::createComputePipeline(void) {
+    /* -- Read Compute Shader, Create Module -- */
+
+    const auto compShaderCode = readFile(COMPUTE_SHADER_FILE);
+    std::cout << "Size of compute shader:\t" << compShaderCode.size() << "B\n";
+
+    const auto compShaderModule = this->createShaderModule(compShaderCode);
+
+    VkPipelineShaderStageCreateInfo computeShaderStageInfo = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+
+        .module = compShaderModule,
+        .pName = "main",
+    };
+
+    /* -- Create Compute Pipeline Layout -- */
+
+    VkPipelineLayoutCreateInfo pipelineLayoutInfo = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .pNext = VK_NULL_HANDLE,
+        .flags = 0,
+
+        .setLayoutCount = 1,
+        .pSetLayouts = &this->computeDescriptorSetLayout,
+    };
+
+    if (vkCreatePipelineLayout(this->logicalDevice, &pipelineLayoutInfo,
+                               nullptr,
+                               &this->computePipelineLayout) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create compute pipeline layout!");
+    }
+
+    /* -- Create Compute Pipeline -- */
+
+    VkComputePipelineCreateInfo pipelineInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .pNext = VK_NULL_HANDLE,
+        .flags = 0,
+
+        .stage = computeShaderStageInfo,
+        .layout = this->computePipelineLayout,
+    };
+
+    if (vkCreateComputePipelines(this->logicalDevice, VK_NULL_HANDLE, 1,
+                                 &pipelineInfo, nullptr,
+                                 &this->computePipeline) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create compute pipeline!");
+    }
 }
 
 void LowLevelRenderer::createFramebuffers(void) {
@@ -1955,7 +2063,7 @@ void LowLevelRenderer::createTextureImage(void) {
             VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_SHARING_MODE_CONCURRENT,
         {queueFamilyIndices.transferFamily.value(),
-         queueFamilyIndices.graphicsFamily.value()},
+         queueFamilyIndices.graphicsComputeFamily.value()},
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->textureImage,
         this->textureImageMemory);
 
@@ -2062,7 +2170,7 @@ void LowLevelRenderer::createCommandPools(void) {
 
         // this pool can only allocate command buffers that are submitted to the
         // graphics queue (drawing commands)
-        .queueFamilyIndex = queueFamilyIndices.graphicsFamily.value(),
+        .queueFamilyIndex = queueFamilyIndices.graphicsComputeFamily.value(),
     };
 
     if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
@@ -2122,14 +2230,15 @@ void LowLevelRenderer::createColorResources(void) {
         this->findQueueFamilies(this->physicalDevice);
 
     // same as weap chain images, but with multiple samples
-    this->createImage(
-        this->swapChainExtent.width, this->swapChainExtent.height, 1,
-        this->msaaSamples, colorFormat, VK_IMAGE_TILING_OPTIMAL,
-        VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT |
-            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-        VK_SHARING_MODE_EXCLUSIVE, {queueFamilyIndices.graphicsFamily.value()},
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->colorImage,
-        this->colorImageMemory);
+    this->createImage(this->swapChainExtent.width, this->swapChainExtent.height,
+                      1, this->msaaSamples, colorFormat,
+                      VK_IMAGE_TILING_OPTIMAL,
+                      VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT |
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                      VK_SHARING_MODE_EXCLUSIVE,
+                      {queueFamilyIndices.graphicsComputeFamily.value()},
+                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->colorImage,
+                      this->colorImageMemory);
     this->colorImageView = this->createImageView(this->colorImage, colorFormat,
                                                  VK_IMAGE_ASPECT_COLOR_BIT, 1);
 }
@@ -2147,7 +2256,7 @@ void LowLevelRenderer::createDepthResources(void) {
         this->swapChainExtent.width, this->swapChainExtent.height, 1,
         this->msaaSamples, depthFormat, VK_IMAGE_TILING_OPTIMAL,
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_SHARING_MODE_EXCLUSIVE,
-        {queueFamilyIndices.graphicsFamily.value()},
+        {queueFamilyIndices.graphicsComputeFamily.value()},
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->depthImage,
         this->depthImageMemory);
     this->depthImageView = this->createImageView(this->depthImage, depthFormat,
@@ -2414,7 +2523,7 @@ void LowLevelRenderer::createVertexBuffer(void) {
                            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                        VK_SHARING_MODE_CONCURRENT,
                        {queueFamilyIndices.transferFamily.value(),
-                        queueFamilyIndices.graphicsFamily.value()},
+                        queueFamilyIndices.graphicsComputeFamily.value()},
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->vertexBuffer,
                        this->vertexBufferMemory);
 
@@ -2459,11 +2568,82 @@ void LowLevelRenderer::createIndexBuffer(void) {
                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                        VK_SHARING_MODE_CONCURRENT,
                        {queueFamilyIndices.transferFamily.value(),
-                        queueFamilyIndices.graphicsFamily.value()},
+                        queueFamilyIndices.graphicsComputeFamily.value()},
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->indexBuffer,
                        this->indexBufferMemory);
 
     copyBuffer(stagingBuffer, this->indexBuffer, bufferSize);
+
+    /* -- Clean Up Staging Buffer -- */
+
+    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
+    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
+}
+
+void LowLevelRenderer::createShaderStorageBuffers(void) {
+    // allocate space for handles
+    this->shaderStorageBuffers.resize(MAX_FRAMES_IN_FLIGHT);
+    this->shaderStorageBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
+
+    /* -- Initialize Particles -- */
+
+    // initial particle positions on a circle
+    std::vector<Particle> particles(PARTICLE_COUNT);
+    for (auto& particle : particles) {
+        const float r = .25f * std::sqrt(rng::Random()),
+                    theta = rng::Random() * 2.f * M_PIf;
+        const float x = r * std::cos(theta) * HEIGHT / WIDTH,
+                    y = r * std::sin(theta);
+
+        particle.position = glm::vec2(x, y);
+        particle.velocity = glm::normalize(glm::vec2(x, y)) * 2.5e-4f;
+        particle.color =
+            glm::vec4(rng::Random(), rng::Random(), rng::Random(), 1.f);
+    }
+
+    /* -- Transfer to Host-Visible Staging Buffer -- */
+
+    const VkDeviceSize bufferSize = sizeof(Particle) * PARTICLE_COUNT;
+
+    const auto queueFamilyIndices =
+        this->findQueueFamilies(this->physicalDevice);
+
+    VkBuffer stagingBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory stagingBufferMemory = VK_NULL_HANDLE;
+    this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                       VK_SHARING_MODE_EXCLUSIVE,
+                       {queueFamilyIndices.transferFamily.value()},
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                       stagingBuffer, stagingBufferMemory);
+
+    // map buffer, copy particles to GPU
+    void* data = nullptr;
+    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, bufferSize, 0,
+                &data);
+    memcpy(data, particles.data(), static_cast<std::size_t>(bufferSize));
+    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
+
+    /* -- Create Per-Frame SSBOs, Transfer From Staging Buffer -- */
+
+    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        // create device-local buffer that will be used as both a vertex buffer
+        // and SSBO
+        this->createBuffer(bufferSize,
+                           VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                               VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                           VK_SHARING_MODE_CONCURRENT,
+                           {queueFamilyIndices.transferFamily.value(),
+                            queueFamilyIndices.graphicsComputeFamily.value()},
+                           VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                           this->shaderStorageBuffers.at(i),
+                           this->shaderStorageBuffersMemory.at(i));
+
+        // copy data from staging buffer (host) to shader storage buffer (GPU)
+        this->copyBuffer(stagingBuffer, this->shaderStorageBuffers.at(i),
+                         bufferSize);
+    }
 
     /* -- Clean Up Staging Buffer -- */
 
@@ -2486,7 +2666,7 @@ void LowLevelRenderer::createUniformBuffers(void) {
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
         this->createBuffer(bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                            VK_SHARING_MODE_EXCLUSIVE,
-                           {queueFamilyIndices.graphicsFamily.value()},
+                           {queueFamilyIndices.graphicsComputeFamily.value()},
                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                            this->uniformBuffers.at(i),
@@ -2506,9 +2686,13 @@ void LowLevelRenderer::createDescriptorPool(void) {
             .descriptorCount = MAX_FRAMES_IN_FLIGHT,
         },
         VkDescriptorPoolSize{
-            .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            .descriptorCount = MAX_FRAMES_IN_FLIGHT,
+            .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount = MAX_FRAMES_IN_FLIGHT * 2,
         },
+        // VkDescriptorPoolSize{
+        //     .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        //     .descriptorCount = MAX_FRAMES_IN_FLIGHT,
+        // },
     };
 
     VkDescriptorPoolCreateInfo poolInfo = {
@@ -2603,6 +2787,109 @@ void LowLevelRenderer::createDescriptorSets(void) {
 
                 .pImageInfo = &imageInfo,
                 .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            },
+        };
+
+        // configure the descriptor
+        vkUpdateDescriptorSets(this->logicalDevice,
+                               static_cast<uint32_t>(descriptorWrites.size()),
+                               descriptorWrites.data(), 0, nullptr);
+    }
+}
+
+void LowLevelRenderer::createComputeDescriptorSets(void) {
+    /* -- Define, Allocate Descriptor Sets -- */
+
+    // will need one descriptor set per frame in flight
+    std::vector<VkDescriptorSetLayout> layouts(
+        MAX_FRAMES_IN_FLIGHT, this->computeDescriptorSetLayout);
+
+    VkDescriptorSetAllocateInfo allocInfo = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+
+        .descriptorPool = this->descriptorPool,
+        .descriptorSetCount = MAX_FRAMES_IN_FLIGHT,
+        .pSetLayouts = layouts.data(),
+    };
+
+    // allocate, store handles
+    this->computeDescriptorSets.resize(MAX_FRAMES_IN_FLIGHT);
+    if (vkAllocateDescriptorSets(this->logicalDevice, &allocInfo,
+                                 this->computeDescriptorSets.data()) !=
+        VK_SUCCESS) {
+        throw std::runtime_error("failed to allocate compute descriptor sets!");
+    }
+
+    /* -- Configure Descriptors -- */
+
+    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        // specifies buffer and region w/in it that contains descriptor data
+        VkDescriptorBufferInfo bufferInfo = {
+            .buffer = this->uniformBuffers.at(i),
+            .offset = 0,
+            .range = sizeof(UniformBufferObject),
+        };
+
+        VkDescriptorBufferInfo storageBufferLastFrameInfo = {
+            // wrap around to ssbo from last frame
+            .buffer = this->shaderStorageBuffers.at(
+                i > 0 ? i - 1 : MAX_FRAMES_IN_FLIGHT - 1),
+            .offset = 0,
+            .range = sizeof(Particle) * PARTICLE_COUNT,
+        };
+
+        VkDescriptorBufferInfo storageBufferCurrentFrameInfo = {
+            .buffer = this->shaderStorageBuffers.at(i),
+            .offset = 0,
+            .range = sizeof(Particle) * PARTICLE_COUNT,
+        };
+
+        // specifies configurations for descriptors
+        std::array<VkWriteDescriptorSet, 3> descriptorWrites = {
+            VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+
+                .dstSet = this->computeDescriptorSets.at(i),
+                .dstBinding = 0,
+
+                .dstArrayElement = 0,
+
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+
+                .pImageInfo = nullptr,
+                .pBufferInfo = &bufferInfo,
+                .pTexelBufferView = nullptr,
+            },
+            VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+
+                .dstSet = this->computeDescriptorSets.at(i),
+                .dstBinding = 1,
+
+                .dstArrayElement = 0,
+
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+
+                .pImageInfo = nullptr,
+                .pBufferInfo = &storageBufferLastFrameInfo,
+                .pTexelBufferView = nullptr,
+            },
+            VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+
+                .dstSet = this->computeDescriptorSets.at(i),
+                .dstBinding = 2,
+
+                .dstArrayElement = 0,
+
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+
+                .pImageInfo = nullptr,
+                .pBufferInfo = &storageBufferCurrentFrameInfo,
                 .pTexelBufferView = nullptr,
             },
         };

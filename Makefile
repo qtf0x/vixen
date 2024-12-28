@@ -21,6 +21,7 @@ $(TARGET): $(OBJECTS)
 shaders:
 	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)vert.spv $(SHADER_DIR)shader.vert
 	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)frag.spv $(SHADER_DIR)shader.frag
+	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)comp.spv $(SHADER_DIR)shader.comp
 
 test: $(TARGET)
 	./$(TARGET)

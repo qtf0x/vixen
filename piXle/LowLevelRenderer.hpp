@@ -12,7 +12,7 @@
 #include <cstdint> // for uint32_t
 #include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
 
-#include "Vertex.hpp"
+#include "structures.hpp"
 
 class LowLevelRenderer {
   public:
@@ -28,6 +28,7 @@ class LowLevelRenderer {
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
     VkDevice logicalDevice = VK_NULL_HANDLE;
     VkQueue graphicsQueue = VK_NULL_HANDLE;
+    VkQueue computeQueue = VK_NULL_HANDLE;
     VkQueue presentQueue = VK_NULL_HANDLE;
     VkQueue transferQueue = VK_NULL_HANDLE;
 
@@ -45,12 +46,18 @@ class LowLevelRenderer {
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkPipeline graphicsPipeline = VK_NULL_HANDLE;
 
+    // compute pipeline resources
+    VkDescriptorSetLayout computeDescriptorSetLayout = VK_NULL_HANDLE;
+    VkPipelineLayout computePipelineLayout = VK_NULL_HANDLE;
+    VkPipeline computePipeline = VK_NULL_HANDLE;
+
     VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
     VkCommandPool transferCommandPool = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> commandBuffers;
 
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> descriptorSets;
+    std::vector<VkDescriptorSet> computeDescriptorSets;
 
     uint32_t textureMipLevels = 0;
     VkImage textureImage = VK_NULL_HANDLE;
@@ -66,6 +73,9 @@ class LowLevelRenderer {
     std::vector<VkBuffer> uniformBuffers;
     std::vector<VkDeviceMemory> uniformBuffersMemory;
     std::vector<void*> uniformBuffersMapped;
+
+    std::vector<VkBuffer> shaderStorageBuffers;
+    std::vector<VkDeviceMemory> shaderStorageBuffersMemory;
 
     VkImage depthImage = VK_NULL_HANDLE;
     VkDeviceMemory depthImageMemory = VK_NULL_HANDLE;
@@ -103,7 +113,7 @@ class LowLevelRenderer {
         // 0 is obviously a valid queue family index, no guarantees on upper
         // bound
         // => just use optional
-        std::optional<uint32_t> graphicsFamily;
+        std::optional<uint32_t> graphicsComputeFamily;
         // it's possible the familes that support drawing and presentation are
         // different
         std::optional<uint32_t> presentFamily;
@@ -114,7 +124,7 @@ class LowLevelRenderer {
          * could be different.
          */
         bool isComplete(void) const {
-            return this->graphicsFamily.has_value() &&
+            return this->graphicsComputeFamily.has_value() &&
                    this->presentFamily.has_value() &&
                    this->transferFamily.has_value();
         }
@@ -338,15 +348,25 @@ class LowLevelRenderer {
     VkShaderModule createShaderModule(const std::vector<std::byte>& code);
 
     /**
-     * Defines layout for all descriptor bindings used in the shaders.
+     * Defines layout for all descriptor bindings used in the graphics shaders.
      */
     void createDescriptorSetLayout(void);
+
+    /**
+     * Defines layout for all descriptor bindings used in the compute shaders.
+     */
+    void createComputeDescriptorSetLayout(void);
 
     /**
      * Create a basic graphics pipeline with a vertex and fragment shader,
      * suitable for drawing a triangle.
      */
     void createGraphicsPipeline(void);
+
+    /**
+     * Create compute pipeline for executing compute commands.
+     */
+    void createComputePipeline(void);
 
     /**
      * Create a framebuffer for every image in the swap chain, so that we can
@@ -500,14 +520,24 @@ class LowLevelRenderer {
     void createUniformBuffers(void);
 
     /**
+     * Create SSBO per frame in flight.
+     */
+    void createShaderStorageBuffers(void);
+
+    /**
      * Create decriptor pool to allocate descriptor sets from.
      */
     void createDescriptorPool(void);
 
     /**
-     * Allocated descriptor sets to bind descriptor layouts.
+     * Allocate descriptor sets to bind descriptor layouts.
      */
     void createDescriptorSets(void);
+
+    /**
+     * Allocate descriptor sets to bind descriptor layouts for compute shader.
+     */
+    void createComputeDescriptorSets(void);
 
     /**
      * Allocate a single command buffer from the class's sole command pool.

@@ -80,3 +80,9 @@ struct hash<Vertex> {
     }
 };
 } // namespace std
+
+struct Particle {
+    glm::vec2 position;
+    glm::vec2 velocity;
+    glm::vec4 color;
+};
