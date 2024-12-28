@@ -54,6 +54,7 @@ class LowLevelRenderer {
     VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
     VkCommandPool transferCommandPool = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> commandBuffers;
+    std::vector<VkCommandBuffer> computeCommandBuffers;
 
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> descriptorSets;
@@ -94,10 +95,12 @@ class LowLevelRenderer {
     // rendering has finished, presentation can happen
     // VkSemaphore renderFinishedSemaphore;
     std::vector<VkSemaphore> renderFinishedSemaphores;
+    std::vector<VkSemaphore> computeFinishedSemaphores;
 
     // need to block host to ensure we only render one frame at a time
     // VkFence inFlightFence;
     std::vector<VkFence> inFlightFences;
+    std::vector<VkFence> computeInFlightFences;
 
     /* -- Assets and Data -- */
 
@@ -105,6 +108,10 @@ class LowLevelRenderer {
     std::vector<uint32_t> indices;
 
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    // time in milliseconds it took to draw the last frame
+    float lastFrameTime = 0.f;
+    double lastTime = 0.f;
 
     /**
      * Stores indices for each of the available queue families, if any.
@@ -544,11 +551,18 @@ class LowLevelRenderer {
      */
     void createCommandBuffers(void);
 
+    void createComputeCommandBuffers(void);
+
     /**
      * Writes the commands we want to execute into a command buffer.
      */
     void recordCommandBuffer(const VkCommandBuffer& commandBuffer,
                              const uint32_t imageIndex);
+
+    /**
+     * Writes compute commands to a buffer.
+     */
+    void recordComputeCommandBuffer(const VkCommandBuffer& commandBuffer);
 
     /**
      * Create synchronization primitives (semaphores).
@@ -559,7 +573,7 @@ class LowLevelRenderer {
      * Generate a new transformation every frame to make the geometry spin
      * around.
      */
-    void updateUniformBuffer(const uint32_t currentimage);
+    void updateUniformBuffer(const uint32_t currentImage);
 
     /**
      * Acquire an image from the swap chain, record and execute a command

@@ -100,6 +100,8 @@ void LowLevelRenderer::initWindow(void) {
     glfwSetWindowUserPointer(this->window, this);
     glfwSetFramebufferSizeCallback(this->window,
                                    this->framebufferResizeCallback);
+
+    this->lastTime = glfwGetTime();
 }
 
 void LowLevelRenderer::initVulkan(void) {
@@ -135,6 +137,12 @@ void LowLevelRenderer::mainLoop(void) {
     while (!glfwWindowShouldClose(this->window)) {
         glfwPollEvents();
         drawFrame();
+
+        // we want to animate the particle system using the last frame's time to
+        // get smooth, frame-rate independent animation
+        const auto currentTime = glfwGetTime();
+        this->lastFrameTime = (currentTime - this->lastTime) * 1000.f;
+        this->lastTime = currentTime;
     }
 
     // wait for all operations to finish before shutting down
@@ -2919,6 +2927,25 @@ void LowLevelRenderer::createCommandBuffers(void) {
     }
 }
 
+void LowLevelRenderer::createComputeCommandBuffers(void) {
+    this->computeCommandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
+
+    VkCommandBufferAllocateInfo allocInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+
+        .commandPool = this->graphicsCommandPool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount =
+            static_cast<uint32_t>(this->computeCommandBuffers.size()),
+    };
+
+    if (vkAllocateCommandBuffers(this->logicalDevice, &allocInfo,
+                                 this->computeCommandBuffers.data()) !=
+        VK_SUCCESS) {
+        throw std::runtime_error("failed to allocate compute command buffers!");
+    }
+}
+
 void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
                                            const uint32_t imageIndex) {
     /* -- Begin Recording -- */
@@ -3037,10 +3064,47 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     }
 }
 
+void LowLevelRenderer::recordComputeCommandBuffer(
+    /* -- Begin Recording -- */
+
+    const VkCommandBuffer& commandBuffer) {
+    VkCommandBufferBeginInfo beginInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .pNext = NULL,
+        .flags = 0,
+        .pInheritanceInfo = NULL,
+    };
+
+    if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
+        throw std::runtime_error(
+            "failed to begin recording compute command buffer!");
+    }
+
+    /* -- Bind Pipeline and Descriptor Set, Record Dispatch -- */
+
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                      this->computePipeline);
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                            this->computePipelineLayout, 0, 1,
+                            &this->computeDescriptorSets.at(currentFrame), 0,
+                            NULL);
+
+    // each work group has 256 invocations, only in X-dimension
+    vkCmdDispatch(commandBuffer, PARTICLE_COUNT / 256, 1, 1);
+
+    /* -- Stop Recording -- */
+
+    if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
+        throw std::runtime_error("failed to record compute command buffer!");
+    }
+}
+
 void LowLevelRenderer::createSyncObjects(void) {
     this->imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
     this->renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
+    this->computeFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
     this->inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
+    this->computeInFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
 
     VkSemaphoreCreateInfo semaphoreInfo = {
         // current version of the API only uses the sType field
@@ -3056,6 +3120,7 @@ void LowLevelRenderer::createSyncObjects(void) {
     };
 
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        // create graphics sync objects
         if (vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, nullptr,
                               &this->imageAvailableSemaphores.at(i)) !=
                 VK_SUCCESS ||
@@ -3064,44 +3129,97 @@ void LowLevelRenderer::createSyncObjects(void) {
                 VK_SUCCESS ||
             vkCreateFence(this->logicalDevice, &fenceInfo, nullptr,
                           &this->inFlightFences.at(i)) != VK_SUCCESS) {
-            throw std::runtime_error("failed to create semaphores!");
+            throw std::runtime_error("failed to create graphics "
+                                     "synchronization objects for a frame!");
+        }
+
+        // create compute sync objects
+        if (vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, NULL,
+                              &this->computeFinishedSemaphores.at(i)) !=
+                VK_SUCCESS ||
+            vkCreateFence(this->logicalDevice, &fenceInfo, NULL,
+                          &this->computeInFlightFences.at(i)) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create compute synchronization "
+                                     "objects for a frame!");
         }
     }
 }
 
-void LowLevelRenderer::updateUniformBuffer(const uint32_t currentimage) {
-    // calculate time in seconds since rendering has started
-    static auto startTime = std::chrono::high_resolution_clock::now();
-
-    auto currentTime = std::chrono::high_resolution_clock::now();
-    const float time =
-        std::chrono::duration<float, std::chrono::seconds::period>(currentTime -
-                                                                   startTime)
-            .count();
-
+void LowLevelRenderer::updateUniformBuffer(const uint32_t currentImage) {
+    //    // calculate time in seconds since rendering has started
+    //    static auto startTime = std::chrono::high_resolution_clock::now();
+    //
+    //    auto currentTime = std::chrono::high_resolution_clock::now();
+    //    const float time =
+    //        std::chrono::duration<float,
+    //        std::chrono::seconds::period>(currentTime -
+    //                                                                   startTime)
+    //            .count();
+    //
     UniformBufferObject ubo = {
-        // rotate about the z-axis at 90 degrees per second
-        .model = glm::rotate(glm::mat4(1.f), time * glm::radians(90.f),
-                             glm::vec3(0.f, 0.f, 1.f)),
-
-        // camera above, looking down at 45 degree angle
-        .view = glm::lookAt(glm::vec3(2.f), glm::vec3(0.f),
-                            glm::vec3(0.f, 0.f, 1.f)),
-
-        // 45 degree vFOV
-        .proj = glm::perspective(glm::radians(45.f),
-                                 this->swapChainExtent.width /
-                                     static_cast<float>(swapChainExtent.height),
-                                 0.1f, 10.f),
+        .deltaTime = this->lastFrameTime * 2.f,
+        //        // rotate about the z-axis at 90 degrees per second
+        //        .model = glm::rotate(glm::mat4(1.f), time *
+        //        glm::radians(90.f),
+        //                             glm::vec3(0.f, 0.f, 1.f)),
+        //
+        //        // camera above, looking down at 45 degree angle
+        //        .view = glm::lookAt(glm::vec3(2.f), glm::vec3(0.f),
+        //                            glm::vec3(0.f, 0.f, 1.f)),
+        //
+        //        // 45 degree vFOV
+        //        .proj = glm::perspective(glm::radians(45.f),
+        //                                 this->swapChainExtent.width /
+        //                                     static_cast<float>(swapChainExtent.height),
+        //                                 0.1f, 10.f),
     };
-
-    // compensate for flipped y-coordinate from OpenGL -> Vulkan
-    ubo.proj[1][1] *= -1;
-
-    memcpy(this->uniformBuffersMapped.at(currentFrame), &ubo, sizeof(ubo));
+    //
+    //    // compensate for flipped y-coordinate from OpenGL -> Vulkan
+    //    ubo.proj[1][1] *= -1;
+    //
+    memcpy(this->uniformBuffersMapped.at(currentImage), &ubo, sizeof(ubo));
 }
 
 void LowLevelRenderer::drawFrame(void) {
+    /* == Compute Submission == */
+
+    vkWaitForFences(this->logicalDevice, 1,
+                    &this->computeInFlightFences.at(currentFrame), VK_TRUE,
+                    UINT64_MAX);
+
+    // update uniform buffer object(s)
+    this->updateUniformBuffer(currentFrame);
+
+    vkResetFences(this->logicalDevice, 1,
+                  &this->computeInFlightFences.at(currentFrame));
+
+    vkResetCommandBuffer(this->computeCommandBuffers.at(currentFrame), 0);
+    this->recordComputeCommandBuffer(
+        this->computeCommandBuffers.at(currentFrame));
+
+    // submit commands
+    const VkSubmitInfo computeSubmitInfo = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+
+        .waitSemaphoreCount = 0,
+
+        // which command buffers to submit for execution
+        .commandBufferCount = 1,
+        .pCommandBuffers = &this->computeCommandBuffers.at(currentFrame),
+
+        // which semaphores to signal once command buffers finish execution
+        .signalSemaphoreCount = 1,
+        .pSignalSemaphores = &this->computeFinishedSemaphores.at(currentFrame),
+    };
+
+    if (vkQueueSubmit(this->computeQueue, 1, &computeSubmitInfo,
+                      this->computeInFlightFences.at(currentFrame)) !=
+        VK_SUCCESS) {
+        throw std::runtime_error("failed to submit compute command buffer!");
+    }
+
+    /* == Graphics Submission == */
+
     /* -- Wait until previous frame has finished -- */
 
     // fourth param: wait for *all* fences in array (VK_FALSE => wait for *any*)
@@ -3109,6 +3227,7 @@ void LowLevelRenderer::drawFrame(void) {
     vkWaitForFences(this->logicalDevice, 1,
                     &this->inFlightFences.at(currentFrame), VK_TRUE,
                     UINT64_MAX);
+
     /* -- Acquire an image from the swap chain -- */
 
     uint32_t imageIndex = 0; // index into, e.g., this->swapChainImages
@@ -3151,10 +3270,7 @@ void LowLevelRenderer::drawFrame(void) {
     const VkSemaphore signalSemaphores[] = {
         this->renderFinishedSemaphores.at(currentFrame)};
 
-    // update uniform buffer objects
-    this->updateUniformBuffer(currentFrame);
-
-    const VkSubmitInfo submitInfo = {
+    const VkSubmitInfo graphicsSubmitInfo = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
 
         // specify which semaphores to wait on before execution begins and in
@@ -3174,7 +3290,7 @@ void LowLevelRenderer::drawFrame(void) {
 
     // fence will be signaled when the command buffers finish execution (i.e.,
     // when it's safe to re-use the buffers)
-    if (vkQueueSubmit(this->graphicsQueue, 1, &submitInfo,
+    if (vkQueueSubmit(this->graphicsQueue, 1, &graphicsSubmitInfo,
                       this->inFlightFences.at(currentFrame)) != VK_SUCCESS) {
         throw std::runtime_error("failed to submit draw command buffer!");
     }
