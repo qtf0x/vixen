@@ -80,3 +80,41 @@ struct hash<Vertex> {
     }
 };
 } // namespace std
+
+struct Particle {
+    glm::vec2 position;
+    glm::vec2 velocity;
+    glm::vec4 color;
+
+    static VkVertexInputBindingDescription getBindingDescription(void) {
+        return {
+            .binding = 0,
+            .stride = sizeof(Particle),
+
+            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+        };
+    }
+
+    static std::array<VkVertexInputAttributeDescription, 2>
+    getAttributeDescriptions(void) {
+        return {
+            VkVertexInputAttributeDescription{
+                .location = 0,
+                .binding = 0,
+
+                .format = VK_FORMAT_R32G32_SFLOAT,
+                .offset = offsetof(Particle, position),
+            },
+
+            // don't need velocity in vertex shader (only used by compute
+            // shader)
+
+            VkVertexInputAttributeDescription{
+                .location = 1,
+                .binding = 0,
+                .format = VK_FORMAT_R32G32B32A32_SFLOAT,
+                .offset = offsetof(Particle, color),
+            },
+        };
+    }
+};
