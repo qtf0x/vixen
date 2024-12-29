@@ -1,14 +1,14 @@
 #version 460
 
-layout(binding = 0) uniform ParameterUBO {
-    float deltaTime;
-} ubo;
-
 struct Particle {
     vec2 position;
     vec2 velocity;
     vec4 color;
 };
+
+layout(binding = 0) uniform ParameterUBO {
+    float deltaTime;
+} ubo;
 
 // last frame SSBO, to read particles from
 layout(std140, binding = 1) readonly buffer ParticleSSBOIn {
@@ -35,10 +35,12 @@ void main() {
     particlesOut[index].velocity = particleIn.velocity;
 
     // flip movement at window border
-    if (particlesOut[index].position.x <= -1.0 || particlesOut[index].position.x >= 1.0) {
+    if ((particlesOut[index].position.x <= -1.0) || (particlesOut[index].position.x >= 1.0)) {
+        particlesOut[index].position = particleIn.position;
         particlesOut[index].velocity.x = -particlesOut[index].velocity.x;
     }
-    if (particlesOut[index].position.y <= -1.0 || particlesOut[index].position.y >= 1.0) {
+    if ((particlesOut[index].position.y <= -1.0) || (particlesOut[index].position.y >= 1.0)) {
+        particlesOut[index].position = particleIn.position;
         particlesOut[index].velocity.y = -particlesOut[index].velocity.y;
     }
 }
