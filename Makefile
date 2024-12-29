@@ -1,5 +1,5 @@
-TARGET = VulkanTest
-SRC_FILES = piXle/main.cpp piXle/LowLevelRenderer.cpp
+TARGET = app
+SRC_FILES = vixen/main.cpp vixen/LowLevelRenderer.cpp
 OBJECTS = $(SRC_FILES:.cpp=.o)
 SHADER_DIR = assets/shaders/
 SHADER_OBJECTS = $(SHADER_DIR)vert.spv $(SHADER_DIR)frag.spv

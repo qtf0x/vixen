@@ -327,10 +327,10 @@ void LowLevelRenderer::createInstance(void) {
      * application/engine) */
     VkApplicationInfo appInfo{
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-        .pApplicationName = "Hello Triangle",
+        .pApplicationName = "Vulkan Tutorial",
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
         .pEngineName = "VixEn",
-        .engineVersion = VK_MAKE_VERSION(1, 0, 0),
+        .engineVersion = VK_MAKE_VERSION(0, 1, 0),
         .apiVersion = VK_API_VERSION_1_4,
     };
 
