@@ -1,7 +1,5 @@
 #include "LowLevelRenderer.hpp"
 
-#include "rng.hpp"
-
 #include <algorithm> // for clamp, max
 #include <array>
 #include <chrono>
@@ -49,31 +47,26 @@
 //                                              4, 5, 6, 6, 7, 4};
 
 struct UniformBufferObject {
-    float deltaTime = 1.f;
-    // alignas(16) glm::mat4 model;
-    // alignas(16) glm::mat4 view;
-    // alignas(16) glm::mat4 proj;
+    alignas(16) glm::mat4 model;
+    alignas(16) glm::mat4 view;
+    alignas(16) glm::mat4 proj;
 };
 
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
-                         COMPUTE_SHADER_FILE = "assets/shaders/comp.spv",
                          TEXTURE_IMAGE_FILE = "assets/textures/viking_room.png",
                          MODEL_OBJ_FILE = "assets/models/viking_room.obj";
 
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 static uint32_t currentFrame = 0;
 
-static constexpr uint32_t PARTICLE_COUNT = 2 << 15;
-
 // required validation layers and extensions that must be supported
 static const std::vector<const char*> validationLayers = {
     "VK_LAYER_KHRONOS_validation",
 };
 static const std::vector<const char*> deviceExtensions = {
-    VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-};
+    VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
 #ifdef NDEBUG
 #define ENABLE_VALIDATION_LAYERS 0
@@ -94,15 +87,13 @@ void LowLevelRenderer::initWindow(void) {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
-    this->window =
-        glfwCreateWindow(WIDTH, HEIGHT, "Hello, particles!", nullptr, nullptr);
+    this->window = glfwCreateWindow(WIDTH, HEIGHT, "Hello, antialiasing!",
+                                    nullptr, nullptr);
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
     glfwSetFramebufferSizeCallback(this->window,
                                    this->framebufferResizeCallback);
-
-    this->lastTime = glfwGetTime();
 }
 
 void LowLevelRenderer::initVulkan(void) {
@@ -114,27 +105,22 @@ void LowLevelRenderer::initVulkan(void) {
     this->createSwapChain();
     this->createImageViews();
     this->createRenderPass();
-    // this->createDescriptorSetLayout();
-    this->createComputeDescriptorSetLayout();
+    this->createDescriptorSetLayout();
     this->createGraphicsPipeline();
-    this->createComputePipeline();
-    this->createFramebuffers();
     this->createCommandPools();
-    // this->createColorResources();
-    // this->createDepthResources();
-    // this->createTextureImage();
-    // this->createTextureImageView();
-    // this->createTextureSampler();
-    // this->loadModel();
-    // this->createVertexBuffer();
-    // this->createIndexBuffer();
-    this->createShaderStorageBuffers();
+    this->createColorResources();
+    this->createDepthResources();
+    this->createFramebuffers();
+    this->createTextureImage();
+    this->createTextureImageView();
+    this->createTextureSampler();
+    this->loadModel();
+    this->createVertexBuffer();
+    this->createIndexBuffer();
     this->createUniformBuffers();
     this->createDescriptorPool();
-    // this->createDescriptorSets();
-    this->createComputeDescriptorSets();
+    this->createDescriptorSets();
     this->createCommandBuffers();
-    this->createComputeCommandBuffers();
     this->createSyncObjects();
 }
 
@@ -142,13 +128,7 @@ void LowLevelRenderer::mainLoop(void) {
     // keep the window open, until it shouldn't be
     while (!glfwWindowShouldClose(this->window)) {
         glfwPollEvents();
-        this->drawFrame();
-
-        // we want to animate the particle system using the last frame's time to
-        // get smooth, frame-rate independent animation
-        const auto currentTime = glfwGetTime();
-        this->lastFrameTime = (currentTime - this->lastTime) * 1000.0;
-        this->lastTime = currentTime;
+        drawFrame();
     }
 
     // wait for all operations to finish before shutting down
@@ -163,45 +143,29 @@ void LowLevelRenderer::cleanup(void) {
     // created during graphics pipeline creation
     vkDestroyPipelineLayout(this->logicalDevice, this->pipelineLayout, nullptr);
 
-    vkDestroyPipeline(this->logicalDevice, this->computePipeline, nullptr);
-    vkDestroyPipelineLayout(this->logicalDevice, this->computePipelineLayout,
-                            nullptr);
-
     // sets allocated from pool freed automatically w/ pool
     vkDestroyDescriptorPool(this->logicalDevice, this->descriptorPool, nullptr);
     // keep descriptor set layout around until program end, in case we want to
     // create new graphics pipelines
-    // vkDestroyDescriptorSetLayout(this->logicalDevice,
-    // this->descriptorSetLayout,
-    //                             nullptr);
-    vkDestroyDescriptorSetLayout(this->logicalDevice,
-                                 this->computeDescriptorSetLayout, nullptr);
+    vkDestroyDescriptorSetLayout(this->logicalDevice, this->descriptorSetLayout,
+                                 nullptr);
 
     vkDestroyRenderPass(this->logicalDevice, this->renderPass, nullptr);
 
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
-        vkDestroyBuffer(this->logicalDevice, this->shaderStorageBuffers.at(i),
-                        nullptr);
-        vkFreeMemory(this->logicalDevice,
-                     this->shaderStorageBuffersMemory.at(i), nullptr);
-
         vkDestroyFence(this->logicalDevice, this->inFlightFences.at(i),
-                       nullptr);
-        vkDestroyFence(this->logicalDevice, this->computeInFlightFences.at(i),
                        nullptr);
         vkDestroySemaphore(this->logicalDevice,
                            this->renderFinishedSemaphores.at(i), nullptr);
-        vkDestroySemaphore(this->logicalDevice,
-                           this->computeFinishedSemaphores.at(i), nullptr);
         vkDestroySemaphore(this->logicalDevice,
                            this->imageAvailableSemaphores.at(i), nullptr);
     }
 
     // texture resources
-    // vkDestroySampler(this->logicalDevice, this->textureSampler, nullptr);
-    // vkDestroyImageView(this->logicalDevice, this->textureImageView, nullptr);
-    // vkDestroyImage(this->logicalDevice, this->textureImage, nullptr);
-    // vkFreeMemory(this->logicalDevice, this->textureImageMemory, nullptr);
+    vkDestroySampler(this->logicalDevice, this->textureSampler, nullptr);
+    vkDestroyImageView(this->logicalDevice, this->textureImageView, nullptr);
+    vkDestroyImage(this->logicalDevice, this->textureImage, nullptr);
+    vkFreeMemory(this->logicalDevice, this->textureImageMemory, nullptr);
 
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
@@ -217,11 +181,11 @@ void LowLevelRenderer::cleanup(void) {
                      nullptr);
     }
 
-    // vkDestroyBuffer(this->logicalDevice, this->indexBuffer, nullptr);
-    // vkFreeMemory(this->logicalDevice, this->indexBufferMemory, nullptr);
+    vkDestroyBuffer(this->logicalDevice, this->indexBuffer, nullptr);
+    vkFreeMemory(this->logicalDevice, this->indexBufferMemory, nullptr);
 
-    // vkDestroyBuffer(this->logicalDevice, this->vertexBuffer, nullptr);
-    // vkFreeMemory(this->logicalDevice, this->vertexBufferMemory, nullptr);
+    vkDestroyBuffer(this->logicalDevice, this->vertexBuffer, nullptr);
+    vkFreeMemory(this->logicalDevice, this->vertexBufferMemory, nullptr);
 
     // logical device doesn't interact directly with instance; need to destroy
     // it separately note: queues are implicitly destroyed with device
@@ -327,10 +291,10 @@ void LowLevelRenderer::createInstance(void) {
      * application/engine) */
     VkApplicationInfo appInfo{
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-        .pApplicationName = "Vulkan Tutorial",
+        .pApplicationName = "Hello Triangle",
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
         .pEngineName = "VixEn",
-        .engineVersion = VK_MAKE_VERSION(0, 1, 0),
+        .engineVersion = VK_MAKE_VERSION(1, 0, 0),
         .apiVersion = VK_API_VERSION_1_4,
     };
 
@@ -627,9 +591,8 @@ LowLevelRenderer::findQueueFamilies(VkPhysicalDevice device) {
 
     for (uint32_t i = 0; i < queueFamilies.size(); ++i) {
         // check for drawing support
-        if ((queueFamilies.at(i).queueFlags & VK_QUEUE_GRAPHICS_BIT) &&
-            (queueFamilies.at(i).queueFlags & VK_QUEUE_COMPUTE_BIT)) {
-            indices.graphicsComputeFamily = i;
+        if (queueFamilies.at(i).queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+            indices.graphicsFamily = i;
         }
 
         // check for present support
@@ -709,10 +672,7 @@ void LowLevelRenderer::createLogicalDevice(void) {
     // only need to create one queue per unique family (they could be the same)
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
     std::unordered_set<uint32_t> uniqueQueueFamilies = {
-        indices.graphicsComputeFamily.value(),
-        indices.presentFamily.value(),
-        indices.transferFamily.value(),
-    };
+        indices.graphicsFamily.value(), indices.presentFamily.value()};
 
     // queue priority required even if there's only one queue
     float queuePriority = 1.f;
@@ -728,8 +688,8 @@ void LowLevelRenderer::createLogicalDevice(void) {
     }
 
     VkPhysicalDeviceFeatures deviceFeatures = {
-        //.sampleRateShading = VK_TRUE, // enable sample-rate shading
-        //.samplerAnisotropy = VK_TRUE, // enable anisotropic filtering
+        .sampleRateShading = VK_TRUE, // enable sample-rate shading
+        .samplerAnisotropy = VK_TRUE, // enable anisotropic filtering
     };
 
     VkDeviceCreateInfo createInfo = {
@@ -763,10 +723,8 @@ void LowLevelRenderer::createLogicalDevice(void) {
 
     // get handles to the queues created with the device
     // note: we can just use index 0 since we only have one queue per family
-    vkGetDeviceQueue(this->logicalDevice, indices.graphicsComputeFamily.value(),
-                     0, &this->graphicsQueue);
-    vkGetDeviceQueue(this->logicalDevice, indices.graphicsComputeFamily.value(),
-                     0, &this->computeQueue);
+    vkGetDeviceQueue(this->logicalDevice, indices.graphicsFamily.value(), 0,
+                     &this->graphicsQueue);
     vkGetDeviceQueue(this->logicalDevice, indices.presentFamily.value(), 0,
                      &this->presentQueue);
     vkGetDeviceQueue(this->logicalDevice, indices.transferFamily.value(), 0,
@@ -925,12 +883,10 @@ void LowLevelRenderer::createSwapChain(void) {
 
     // how to handle images used by multiple queues (graphics and presentation)
     const auto indices = this->findQueueFamilies(this->physicalDevice);
-    uint32_t queueFamilyIndices[] = {
-        indices.graphicsComputeFamily.value(),
-        indices.presentFamily.value(),
-    };
+    uint32_t queueFamilyIndices[] = {indices.graphicsFamily.value(),
+                                     indices.presentFamily.value()};
 
-    if (indices.graphicsComputeFamily != indices.presentFamily) {
+    if (indices.graphicsFamily != indices.presentFamily) {
         // queues are actually different, we'll settle for the performance loss
         // of using concurrent mode to share images
         createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
@@ -982,14 +938,14 @@ void LowLevelRenderer::cleanupSwapChain(void) {
     vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
 
     // destroy color resources
-    // vkDestroyImageView(this->logicalDevice, this->colorImageView, nullptr);
-    // vkDestroyImage(this->logicalDevice, this->colorImage, nullptr);
-    // vkFreeMemory(this->logicalDevice, this->colorImageMemory, nullptr);
+    vkDestroyImageView(this->logicalDevice, this->colorImageView, nullptr);
+    vkDestroyImage(this->logicalDevice, this->colorImage, nullptr);
+    vkFreeMemory(this->logicalDevice, this->colorImageMemory, nullptr);
 
     // destroy depth resources
-    // vkDestroyImageView(this->logicalDevice, this->depthImageView, nullptr);
-    // vkDestroyImage(this->logicalDevice, this->depthImage, nullptr);
-    // vkFreeMemory(this->logicalDevice, this->depthImageMemory, nullptr);
+    vkDestroyImageView(this->logicalDevice, this->depthImageView, nullptr);
+    vkDestroyImage(this->logicalDevice, this->depthImage, nullptr);
+    vkFreeMemory(this->logicalDevice, this->depthImageMemory, nullptr);
 }
 
 void LowLevelRenderer::recreateSwapChain(void) {
@@ -1010,9 +966,8 @@ void LowLevelRenderer::recreateSwapChain(void) {
 
     this->createSwapChain();
     this->createImageViews();
-    // this->createColorResources();
-    // this->createDepthResources(); // depth buffer should match color buffer
-    // res
+    this->createColorResources();
+    this->createDepthResources(); // depth buffer should match color buffer res
     this->createFramebuffers();
 }
 
@@ -1074,8 +1029,7 @@ void LowLevelRenderer::createRenderPass(void) {
         // a single color buffer attachment represented by one of the swap
         // chain images
         .format = this->swapChainImageFormat,
-        //.samples = this->msaaSamples,
-        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .samples = this->msaaSamples,
 
         // clear the framebuffer to black before rendering, store rendered
         // contents in the framebuffer after rendering (so we can put them on
@@ -1092,8 +1046,7 @@ void LowLevelRenderer::createRenderPass(void) {
         // to clear it)
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
         // multisampled images cannot be presented directly, will be resolved
-        //.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     };
 
     const VkAttachmentDescription depthAttachment = {
@@ -1135,10 +1088,10 @@ void LowLevelRenderer::createRenderPass(void) {
         .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
     };
 
-    std::array<VkAttachmentDescription, 1> attachments = {
+    std::array<VkAttachmentDescription, 3> attachments = {
         colorAttachment,
-        // depthAttachment,
-        // colorAttachmentResolve,
+        depthAttachment,
+        colorAttachmentResolve,
     };
 
     // each subpass can reference one or more of the framebuffer attachments
@@ -1167,10 +1120,10 @@ void LowLevelRenderer::createRenderPass(void) {
 
         .colorAttachmentCount = 1,
         .pColorAttachments = &colorAttachmentRef,
-        //.pResolveAttachments = &colorAttachmentResolveRef,
+        .pResolveAttachments = &colorAttachmentResolveRef,
 
         // can only reference a single depth+stencil attachment
-        //.pDepthStencilAttachment = &depthAttachmentRef,
+        .pDepthStencilAttachment = &depthAttachmentRef,
     };
 
     // dependency to control when (implicit) image layout transition at the
@@ -1185,13 +1138,13 @@ void LowLevelRenderer::createRenderPass(void) {
         // also wait to write to the depth attachment until the early fragment
         // tests (want to avoid a conflict between the write-clear load op and
         // the layout transition)
-        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-        /*| VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT*/,
-        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-        /*| VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT*/,
+        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
         .srcAccessMask = 0,
-        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
-        /*| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT*/,
+        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                         VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
     };
 
     // finally, create the actual render pass
@@ -1285,56 +1238,8 @@ void LowLevelRenderer::createDescriptorSetLayout(void) {
     };
 
     if (vkCreateDescriptorSetLayout(this->logicalDevice, &layoutInfo, nullptr,
-                                    &this->descriptorSetLayout) != VK_SUCCESS) {
+                                    &descriptorSetLayout) != VK_SUCCESS) {
         throw std::runtime_error("failed to create descriptor set layout!");
-    }
-}
-
-void LowLevelRenderer::createComputeDescriptorSetLayout(void) {
-    VkDescriptorSetLayoutBinding uboLayoutBinding = {
-        .binding = 0,
-        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        .descriptorCount = 1,
-        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
-        .pImmutableSamplers = nullptr, // optional
-    };
-
-    VkDescriptorSetLayoutBinding ssboLastFrameBinding = {
-        .binding = 1,
-        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        .descriptorCount = 1,
-        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
-        .pImmutableSamplers = nullptr,
-    };
-
-    VkDescriptorSetLayoutBinding ssboCurrentFrameBinding = {
-        .binding = 2,
-        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        .descriptorCount = 1,
-        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
-        .pImmutableSamplers = nullptr,
-    };
-
-    std::array<VkDescriptorSetLayoutBinding, 3> bindings = {
-        uboLayoutBinding,
-        ssboLastFrameBinding,
-        ssboCurrentFrameBinding,
-    };
-
-    // all bindings are combined into one layout
-    VkDescriptorSetLayoutCreateInfo layoutInfo = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-
-        // simply an array of the bindings
-        .bindingCount = static_cast<uint32_t>(bindings.size()),
-        .pBindings = bindings.data(),
-    };
-
-    if (vkCreateDescriptorSetLayout(this->logicalDevice, &layoutInfo, nullptr,
-                                    &this->computeDescriptorSetLayout) !=
-        VK_SUCCESS) {
-        throw std::runtime_error(
-            "failed to create compute descriptor set layout!");
     }
 }
 
@@ -1395,10 +1300,8 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
 
     // Vertex Input
     // describes the format of vertex data
-    // auto bindingDescription = Vertex::getBindingDescription();
-    // auto attributeDescriptions = Vertex::getAttributeDescriptions();
-    auto bindingDescription = Particle::getBindingDescription();
-    auto attributeDescriptions = Particle::getAttributeDescriptions();
+    auto bindingDescription = Vertex::getBindingDescription();
+    auto attributeDescriptions = Vertex::getAttributeDescriptions();
 
     VkPipelineVertexInputStateCreateInfo vertexInputInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -1421,8 +1324,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
 
         // every three vertices is a separate triangle
-        //.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-        .topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
 
         // would allow splitting _STRIP topologies w/ special index 0xFFFF, etc.
         .primitiveRestartEnable = VK_FALSE,
@@ -1497,10 +1399,9 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     VkPipelineMultisampleStateCreateInfo multisampling = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
 
-        //.rasterizationSamples = this->msaaSamples,
-        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-        //.sampleShadingEnable = VK_TRUE,
-        .sampleShadingEnable = VK_FALSE,
+        .rasterizationSamples = this->msaaSamples,
+        //.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+        .sampleShadingEnable = VK_TRUE,
         // min fraction for sample-rate shading (closer to 1 is smoother)
         .minSampleShading = .2f,
         .pSampleMask = nullptr,            // optional
@@ -1540,25 +1441,18 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     // this one contains the configuration per-framebuffer
     VkPipelineColorBlendAttachmentState colorBlendAttachment = {
         // pass fragment shader result through unmodified (overwrite)
-        //.blendEnable = VK_FALSE,
-        .blendEnable = VK_TRUE,
+        .blendEnable = VK_FALSE,
 
         // parameters for blend operation
         // (src factor * src color) <blend op> (dst factor * dst color)
-        //.srcColorBlendFactor = VK_BLEND_FACTOR_ONE,  // optional
-        //.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO, // optional
-        //.colorBlendOp = VK_BLEND_OP_ADD,             // optional
-        .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
-        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .colorBlendOp = VK_BLEND_OP_ADD,
+        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,  // optional
+        .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO, // optional
+        .colorBlendOp = VK_BLEND_OP_ADD,             // optional
 
         // parameters for alpha blend
-        //.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,  // optional
-        //.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, // optional
-        //.alphaBlendOp = VK_BLEND_OP_ADD,             // optional
-        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
-        .alphaBlendOp = VK_BLEND_OP_ADD,
+        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,  // optional
+        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, // optional
+        .alphaBlendOp = VK_BLEND_OP_ADD,             // optional
 
         // regardless of whether blending is turned on, the final color is AND'd
         // with this color mask channel as a final step
@@ -1598,7 +1492,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
         // these constants can be accessed from the color blend attachment via
         // certain values of the VkBlendFactor enum (e.g.,
         // VK_BLEND_FACTOR_CONSTANT_COLOR)
-        .blendConstants = {0.f, 0.f, 0.f, 0.f},
+        .blendConstants = {0.f},
         // designated initializers don't really work in C++ D:
         //.blendConstants[0] = 0.f, // R_c (optional)
         //.blendConstants[1] = 0.f, // G_c (optional)
@@ -1611,10 +1505,8 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     VkPipelineLayoutCreateInfo pipelineLayoutInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
 
-        //.setLayoutCount = 1,
-        .setLayoutCount = 0,
-        //.pSetLayouts = &this->descriptorSetLayout,
-        .pSetLayouts = VK_NULL_HANDLE,
+        .setLayoutCount = 1,
+        .pSetLayouts = &this->descriptorSetLayout,
 
         // no push constants for now
         .pushConstantRangeCount = 0,    // optional
@@ -1643,7 +1535,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
         .pViewportState = &viewportState,
         .pRasterizationState = &rasterizer,
         .pMultisampleState = &multisampling,
-        //.pDepthStencilState = &depthStencilTest,
+        .pDepthStencilState = &depthStencilTest,
         .pColorBlendState = &colorBlending,
         .pDynamicState = &dynamicState,
 
@@ -1670,64 +1562,15 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     vkDestroyShaderModule(this->logicalDevice, vertShaderModule, nullptr);
 }
 
-void LowLevelRenderer::createComputePipeline(void) {
-    /* -- Read Compute Shader, Create Module -- */
-
-    const auto compShaderCode = readFile(COMPUTE_SHADER_FILE);
-    std::cout << "Size of compute shader:\t" << compShaderCode.size() << "B\n";
-
-    const auto compShaderModule = this->createShaderModule(compShaderCode);
-
-    VkPipelineShaderStageCreateInfo computeShaderStageInfo = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-        .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-
-        .module = compShaderModule,
-        .pName = "main",
-    };
-
-    /* -- Create Compute Pipeline Layout -- */
-
-    VkPipelineLayoutCreateInfo pipelineLayoutInfo = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-
-        .setLayoutCount = 1,
-        .pSetLayouts = &this->computeDescriptorSetLayout,
-    };
-
-    if (vkCreatePipelineLayout(this->logicalDevice, &pipelineLayoutInfo,
-                               nullptr,
-                               &this->computePipelineLayout) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create compute pipeline layout!");
-    }
-
-    /* -- Create Compute Pipeline -- */
-
-    VkComputePipelineCreateInfo pipelineInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-
-        .stage = computeShaderStageInfo,
-        .layout = this->computePipelineLayout,
-    };
-
-    if (vkCreateComputePipelines(this->logicalDevice, VK_NULL_HANDLE, 1,
-                                 &pipelineInfo, nullptr,
-                                 &this->computePipeline) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create compute pipeline!");
-    }
-
-    vkDestroyShaderModule(this->logicalDevice, compShaderModule, nullptr);
-}
-
 void LowLevelRenderer::createFramebuffers(void) {
     // one framebuffer per image view
-    this->swapChainFramebuffers.resize(this->swapChainImageViews.size());
+    this->swapChainFramebuffers.resize(swapChainImageViews.size());
 
     for (std::size_t i = 0; i < this->swapChainImageViews.size(); ++i) {
         // same order as attachment descriptions in render pass!!
-        std::array<VkImageView, 1> attachments = {
-            // this->colorImageView,
-            // this->depthImageView,
+        std::array<VkImageView, 3> attachments = {
+            this->colorImageView,
+            this->depthImageView,
             this->swapChainImageViews.at(i),
         };
 
@@ -2112,7 +1955,7 @@ void LowLevelRenderer::createTextureImage(void) {
             VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_SHARING_MODE_CONCURRENT,
         {queueFamilyIndices.transferFamily.value(),
-         queueFamilyIndices.graphicsComputeFamily.value()},
+         queueFamilyIndices.graphicsFamily.value()},
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->textureImage,
         this->textureImageMemory);
 
@@ -2219,7 +2062,7 @@ void LowLevelRenderer::createCommandPools(void) {
 
         // this pool can only allocate command buffers that are submitted to the
         // graphics queue (drawing commands)
-        .queueFamilyIndex = queueFamilyIndices.graphicsComputeFamily.value(),
+        .queueFamilyIndex = queueFamilyIndices.graphicsFamily.value(),
     };
 
     if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
@@ -2279,15 +2122,14 @@ void LowLevelRenderer::createColorResources(void) {
         this->findQueueFamilies(this->physicalDevice);
 
     // same as weap chain images, but with multiple samples
-    this->createImage(this->swapChainExtent.width, this->swapChainExtent.height,
-                      1, this->msaaSamples, colorFormat,
-                      VK_IMAGE_TILING_OPTIMAL,
-                      VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT |
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-                      VK_SHARING_MODE_EXCLUSIVE,
-                      {queueFamilyIndices.graphicsComputeFamily.value()},
-                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->colorImage,
-                      this->colorImageMemory);
+    this->createImage(
+        this->swapChainExtent.width, this->swapChainExtent.height, 1,
+        this->msaaSamples, colorFormat, VK_IMAGE_TILING_OPTIMAL,
+        VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT |
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        VK_SHARING_MODE_EXCLUSIVE, {queueFamilyIndices.graphicsFamily.value()},
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->colorImage,
+        this->colorImageMemory);
     this->colorImageView = this->createImageView(this->colorImage, colorFormat,
                                                  VK_IMAGE_ASPECT_COLOR_BIT, 1);
 }
@@ -2305,7 +2147,7 @@ void LowLevelRenderer::createDepthResources(void) {
         this->swapChainExtent.width, this->swapChainExtent.height, 1,
         this->msaaSamples, depthFormat, VK_IMAGE_TILING_OPTIMAL,
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_SHARING_MODE_EXCLUSIVE,
-        {queueFamilyIndices.graphicsComputeFamily.value()},
+        {queueFamilyIndices.graphicsFamily.value()},
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->depthImage,
         this->depthImageMemory);
     this->depthImageView = this->createImageView(this->depthImage, depthFormat,
@@ -2383,7 +2225,7 @@ void LowLevelRenderer::createBuffer(
 
     /* -- Bind Memory to Buffer -- */
 
-    // buffer bound at offset 0 in allocated memory
+    // vertex buffer bound at offset 0 in allocated memory
     vkBindBufferMemory(this->logicalDevice, buffer, bufferMemory, 0);
 }
 
@@ -2572,7 +2414,7 @@ void LowLevelRenderer::createVertexBuffer(void) {
                            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                        VK_SHARING_MODE_CONCURRENT,
                        {queueFamilyIndices.transferFamily.value(),
-                        queueFamilyIndices.graphicsComputeFamily.value()},
+                        queueFamilyIndices.graphicsFamily.value()},
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->vertexBuffer,
                        this->vertexBufferMemory);
 
@@ -2617,81 +2459,11 @@ void LowLevelRenderer::createIndexBuffer(void) {
                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                        VK_SHARING_MODE_CONCURRENT,
                        {queueFamilyIndices.transferFamily.value(),
-                        queueFamilyIndices.graphicsComputeFamily.value()},
+                        queueFamilyIndices.graphicsFamily.value()},
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->indexBuffer,
                        this->indexBufferMemory);
 
     copyBuffer(stagingBuffer, this->indexBuffer, bufferSize);
-
-    /* -- Clean Up Staging Buffer -- */
-
-    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
-    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
-}
-
-void LowLevelRenderer::createShaderStorageBuffers(void) {
-    // allocate space for handles
-    this->shaderStorageBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-    this->shaderStorageBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
-
-    /* -- Initialize Particles -- */
-
-    // initial particle positions on a circle
-    std::vector<Particle> particles(PARTICLE_COUNT);
-    for (auto& particle : particles) {
-        float r = .25f * std::sqrt(rng::Random()),
-              theta = rng::Random() * 2.f * M_PIf;
-        float x = r * std::cos(theta) * HEIGHT / WIDTH, y = r * std::sin(theta);
-
-        particle.position = glm::vec2(x, y);
-        particle.velocity = glm::normalize(glm::vec2(x, y)) * 2.5e-4f;
-        particle.color =
-            glm::vec4(rng::Random(), rng::Random(), rng::Random(), 1.f);
-    }
-
-    /* -- Transfer to Host-Visible Staging Buffer -- */
-
-    const VkDeviceSize bufferSize = sizeof(Particle) * PARTICLE_COUNT;
-
-    const auto queueFamilyIndices =
-        this->findQueueFamilies(this->physicalDevice);
-
-    VkBuffer stagingBuffer = VK_NULL_HANDLE;
-    VkDeviceMemory stagingBufferMemory = VK_NULL_HANDLE;
-    this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                       VK_SHARING_MODE_EXCLUSIVE,
-                       {queueFamilyIndices.transferFamily.value()},
-                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                       stagingBuffer, stagingBufferMemory);
-
-    // map buffer, copy particles to GPU
-    void* data = nullptr;
-    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, bufferSize, 0,
-                &data);
-    memcpy(data, particles.data(), static_cast<std::size_t>(bufferSize));
-    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
-
-    /* -- Create Per-Frame SSBOs, Transfer From Staging Buffer -- */
-
-    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
-        // create device-local buffer that will be used as both a vertex buffer
-        // and SSBO
-        this->createBuffer(bufferSize,
-                           VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                               VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                           VK_SHARING_MODE_CONCURRENT,
-                           {queueFamilyIndices.transferFamily.value(),
-                            queueFamilyIndices.graphicsComputeFamily.value()},
-                           VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                           this->shaderStorageBuffers.at(i),
-                           this->shaderStorageBuffersMemory.at(i));
-
-        // copy data from staging buffer (host) to shader storage buffer (GPU)
-        this->copyBuffer(stagingBuffer, this->shaderStorageBuffers.at(i),
-                         bufferSize);
-    }
 
     /* -- Clean Up Staging Buffer -- */
 
@@ -2714,7 +2486,7 @@ void LowLevelRenderer::createUniformBuffers(void) {
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
         this->createBuffer(bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                            VK_SHARING_MODE_EXCLUSIVE,
-                           {queueFamilyIndices.graphicsComputeFamily.value()},
+                           {queueFamilyIndices.graphicsFamily.value()},
                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                            this->uniformBuffers.at(i),
@@ -2734,13 +2506,9 @@ void LowLevelRenderer::createDescriptorPool(void) {
             .descriptorCount = MAX_FRAMES_IN_FLIGHT,
         },
         VkDescriptorPoolSize{
-            .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            .descriptorCount = MAX_FRAMES_IN_FLIGHT * 2,
+            .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .descriptorCount = MAX_FRAMES_IN_FLIGHT,
         },
-        // VkDescriptorPoolSize{
-        //     .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        //     .descriptorCount = MAX_FRAMES_IN_FLIGHT,
-        // },
     };
 
     VkDescriptorPoolCreateInfo poolInfo = {
@@ -2846,109 +2614,6 @@ void LowLevelRenderer::createDescriptorSets(void) {
     }
 }
 
-void LowLevelRenderer::createComputeDescriptorSets(void) {
-    /* -- Define, Allocate Descriptor Sets -- */
-
-    // will need one descriptor set per frame in flight
-    std::vector<VkDescriptorSetLayout> layouts(
-        MAX_FRAMES_IN_FLIGHT, this->computeDescriptorSetLayout);
-
-    VkDescriptorSetAllocateInfo allocInfo = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-
-        .descriptorPool = this->descriptorPool,
-        .descriptorSetCount = MAX_FRAMES_IN_FLIGHT,
-        .pSetLayouts = layouts.data(),
-    };
-
-    // allocate, store handles
-    this->computeDescriptorSets.resize(MAX_FRAMES_IN_FLIGHT);
-    if (vkAllocateDescriptorSets(this->logicalDevice, &allocInfo,
-                                 this->computeDescriptorSets.data()) !=
-        VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate compute descriptor sets!");
-    }
-
-    /* -- Configure Descriptors -- */
-
-    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
-        // specifies buffer and region w/in it that contains descriptor data
-        VkDescriptorBufferInfo bufferInfo = {
-            .buffer = this->uniformBuffers.at(i),
-            .offset = 0,
-            .range = sizeof(UniformBufferObject),
-        };
-
-        VkDescriptorBufferInfo storageBufferLastFrameInfo = {
-            // wrap around to ssbo from last frame
-            .buffer = this->shaderStorageBuffers.at(
-                i > 0 ? i - 1 : MAX_FRAMES_IN_FLIGHT - 1),
-            .offset = 0,
-            .range = sizeof(Particle) * PARTICLE_COUNT,
-        };
-
-        VkDescriptorBufferInfo storageBufferCurrentFrameInfo = {
-            .buffer = this->shaderStorageBuffers.at(i),
-            .offset = 0,
-            .range = sizeof(Particle) * PARTICLE_COUNT,
-        };
-
-        // specifies configurations for descriptors
-        std::array<VkWriteDescriptorSet, 3> descriptorWrites = {
-            VkWriteDescriptorSet{
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-
-                .dstSet = this->computeDescriptorSets.at(i),
-                .dstBinding = 0,
-
-                .dstArrayElement = 0,
-
-                .descriptorCount = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-
-                .pImageInfo = nullptr,
-                .pBufferInfo = &bufferInfo,
-                .pTexelBufferView = nullptr,
-            },
-            VkWriteDescriptorSet{
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-
-                .dstSet = this->computeDescriptorSets.at(i),
-                .dstBinding = 1,
-
-                .dstArrayElement = 0,
-
-                .descriptorCount = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-
-                .pImageInfo = nullptr,
-                .pBufferInfo = &storageBufferLastFrameInfo,
-                .pTexelBufferView = nullptr,
-            },
-            VkWriteDescriptorSet{
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-
-                .dstSet = this->computeDescriptorSets.at(i),
-                .dstBinding = 2,
-
-                .dstArrayElement = 0,
-
-                .descriptorCount = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-
-                .pImageInfo = nullptr,
-                .pBufferInfo = &storageBufferCurrentFrameInfo,
-                .pTexelBufferView = nullptr,
-            },
-        };
-
-        // configure the descriptor
-        vkUpdateDescriptorSets(this->logicalDevice,
-                               static_cast<uint32_t>(descriptorWrites.size()),
-                               descriptorWrites.data(), 0, nullptr);
-    }
-}
-
 void LowLevelRenderer::createCommandBuffers(void) {
     this->commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
 
@@ -2964,25 +2629,6 @@ void LowLevelRenderer::createCommandBuffers(void) {
     if (vkAllocateCommandBuffers(this->logicalDevice, &allocInfo,
                                  this->commandBuffers.data()) != VK_SUCCESS) {
         throw std::runtime_error("failed to allocate command buffer!");
-    }
-}
-
-void LowLevelRenderer::createComputeCommandBuffers(void) {
-    this->computeCommandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-
-    VkCommandBufferAllocateInfo allocInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-
-        .commandPool = this->graphicsCommandPool,
-        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount =
-            static_cast<uint32_t>(this->computeCommandBuffers.size()),
-    };
-
-    if (vkAllocateCommandBuffers(this->logicalDevice, &allocInfo,
-                                 this->computeCommandBuffers.data()) !=
-        VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate compute command buffers!");
     }
 }
 
@@ -3008,16 +2654,16 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
 
     /* -- Start Render Pass -- */
 
-    std::array<VkClearValue, 1> clearValues = {
+    std::array<VkClearValue, 2> clearValues = {
         VkClearValue{
-            // black clear for color atachment
-            .color = {{0.f, 0.f, 0.f, 1.f}},
+            // grey clear for color atachment
+            .color = {{0.5f, 0.5f, 0.5f, 1.f}},
         },
-        // VkClearValue{
-        //    // furthest possible depth (at far view plane) clear depth
-        //    // attachment
-        //    .depthStencil = {1.f, 0},
-        //},
+        VkClearValue{
+            // furthest possible depth (at far view plane) clear depth
+            // attachment
+            .depthStencil = {1.f, 0},
+        },
     };
 
     VkRenderPassBeginInfo renderPassInfo = {
@@ -3072,28 +2718,25 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
 
     // bind vertex, index buffers
-    VkBuffer vertexBuffers[] = {
-        /*this->vertexBuffer,*/ this->shaderStorageBuffers.at(currentFrame),
-    };
+    VkBuffer vertexBuffers[] = {this->vertexBuffer};
     VkDeviceSize offsets[] = {0};
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
 
-    // vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0,
-    // VK_INDEX_TYPE_UINT32);
+    vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
 
     // bind descriptor set to descriptor in shader
-    // vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-    //                        this->pipelineLayout, 0, 1,
-    //                        &this->descriptorSets.at(currentFrame), 0,
-    //                        nullptr);
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            this->pipelineLayout, 0, 1,
+                            &this->descriptorSets.at(currentFrame), 0, nullptr);
 
     // issue the draw command
     // params: vertexCount, instanceCount, firstVertex, firstInstance
-    vkCmdDraw(commandBuffer, PARTICLE_COUNT, 1, 0, 0);
+    // vkCmdDraw(commandBuffer, static_cast<uint32_t>(vertices.size()), 1, 0,
+    // 0);
     // params: indexCount, instanceCount, firstIndex, vertexOffset,
     // firstInstance
-    // vkCmdDrawIndexed(commandBuffer, static_cast<uint32_t>(indices.size()), 1,
-    // 0, 0, 0);
+    vkCmdDrawIndexed(commandBuffer, static_cast<uint32_t>(indices.size()), 1, 0,
+                     0, 0);
 
     /* -- End Render Pass -- */
 
@@ -3107,47 +2750,10 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     }
 }
 
-void LowLevelRenderer::recordComputeCommandBuffer(
-    const VkCommandBuffer& commandBuffer) {
-    /* -- Begin Recording -- */
-
-    VkCommandBufferBeginInfo beginInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .pNext = NULL,
-        .flags = 0,
-        .pInheritanceInfo = NULL,
-    };
-
-    if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
-        throw std::runtime_error(
-            "failed to begin recording compute command buffer!");
-    }
-
-    /* -- Bind Pipeline and Descriptor Set, Record Dispatch -- */
-
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                      this->computePipeline);
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                            this->computePipelineLayout, 0, 1,
-                            &this->computeDescriptorSets.at(currentFrame), 0,
-                            NULL);
-
-    // each work group has 256 invocations, only in X-dimension
-    vkCmdDispatch(commandBuffer, PARTICLE_COUNT / 256, 1, 1);
-
-    /* -- Stop Recording -- */
-
-    if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
-        throw std::runtime_error("failed to record compute command buffer!");
-    }
-}
-
 void LowLevelRenderer::createSyncObjects(void) {
     this->imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
     this->renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-    this->computeFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
     this->inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
-    this->computeInFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
 
     VkSemaphoreCreateInfo semaphoreInfo = {
         // current version of the API only uses the sType field
@@ -3163,7 +2769,6 @@ void LowLevelRenderer::createSyncObjects(void) {
     };
 
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
-        // create graphics sync objects
         if (vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, nullptr,
                               &this->imageAvailableSemaphores.at(i)) !=
                 VK_SUCCESS ||
@@ -3172,99 +2777,44 @@ void LowLevelRenderer::createSyncObjects(void) {
                 VK_SUCCESS ||
             vkCreateFence(this->logicalDevice, &fenceInfo, nullptr,
                           &this->inFlightFences.at(i)) != VK_SUCCESS) {
-            throw std::runtime_error("failed to create graphics "
-                                     "synchronization objects for a frame!");
-        }
-
-        // create compute sync objects
-        if (vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, NULL,
-                              &this->computeFinishedSemaphores.at(i)) !=
-                VK_SUCCESS ||
-            vkCreateFence(this->logicalDevice, &fenceInfo, NULL,
-                          &this->computeInFlightFences.at(i)) != VK_SUCCESS) {
-            throw std::runtime_error("failed to create compute synchronization "
-                                     "objects for a frame!");
+            throw std::runtime_error("failed to create semaphores!");
         }
     }
 }
 
-void LowLevelRenderer::updateUniformBuffer(const uint32_t currentImage) {
-    //    // calculate time in seconds since rendering has started
-    //    static auto startTime = std::chrono::high_resolution_clock::now();
-    //
-    //    auto currentTime = std::chrono::high_resolution_clock::now();
-    //    const float time =
-    //        std::chrono::duration<float,
-    //        std::chrono::seconds::period>(currentTime -
-    //                                                                   startTime)
-    //            .count();
-    //
+void LowLevelRenderer::updateUniformBuffer(const uint32_t currentimage) {
+    // calculate time in seconds since rendering has started
+    static auto startTime = std::chrono::high_resolution_clock::now();
+
+    auto currentTime = std::chrono::high_resolution_clock::now();
+    const float time =
+        std::chrono::duration<float, std::chrono::seconds::period>(currentTime -
+                                                                   startTime)
+            .count();
+
     UniformBufferObject ubo = {
-        .deltaTime = this->lastFrameTime * 2.f,
-        //        // rotate about the z-axis at 90 degrees per second
-        //        .model = glm::rotate(glm::mat4(1.f), time *
-        //        glm::radians(90.f),
-        //                             glm::vec3(0.f, 0.f, 1.f)),
-        //
-        //        // camera above, looking down at 45 degree angle
-        //        .view = glm::lookAt(glm::vec3(2.f), glm::vec3(0.f),
-        //                            glm::vec3(0.f, 0.f, 1.f)),
-        //
-        //        // 45 degree vFOV
-        //        .proj = glm::perspective(glm::radians(45.f),
-        //                                 this->swapChainExtent.width /
-        //                                     static_cast<float>(swapChainExtent.height),
-        //                                 0.1f, 10.f),
+        // rotate about the z-axis at 90 degrees per second
+        .model = glm::rotate(glm::mat4(1.f), time * glm::radians(90.f),
+                             glm::vec3(0.f, 0.f, 1.f)),
+
+        // camera above, looking down at 45 degree angle
+        .view = glm::lookAt(glm::vec3(2.f), glm::vec3(0.f),
+                            glm::vec3(0.f, 0.f, 1.f)),
+
+        // 45 degree vFOV
+        .proj = glm::perspective(glm::radians(45.f),
+                                 this->swapChainExtent.width /
+                                     static_cast<float>(swapChainExtent.height),
+                                 0.1f, 10.f),
     };
-    //
-    //    // compensate for flipped y-coordinate from OpenGL -> Vulkan
-    //    ubo.proj[1][1] *= -1;
-    //
-    memcpy(this->uniformBuffersMapped.at(currentImage), &ubo, sizeof(ubo));
+
+    // compensate for flipped y-coordinate from OpenGL -> Vulkan
+    ubo.proj[1][1] *= -1;
+
+    memcpy(this->uniformBuffersMapped.at(currentFrame), &ubo, sizeof(ubo));
 }
 
 void LowLevelRenderer::drawFrame(void) {
-    /* == Compute Submission == */
-
-    // wait for compute command buffer of current frame to finish execution
-    // before compute submission
-    vkWaitForFences(this->logicalDevice, 1,
-                    &this->computeInFlightFences.at(currentFrame), VK_TRUE,
-                    UINT64_MAX);
-
-    // update uniform buffer object(s)
-    this->updateUniformBuffer(currentFrame);
-
-    vkResetFences(this->logicalDevice, 1,
-                  &this->computeInFlightFences.at(currentFrame));
-
-    vkResetCommandBuffer(this->computeCommandBuffers.at(currentFrame), 0);
-    this->recordComputeCommandBuffer(
-        this->computeCommandBuffers.at(currentFrame));
-
-    // submit commands
-    const VkSubmitInfo computeSubmitInfo = {
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-
-        .waitSemaphoreCount = 0,
-
-        // which command buffers to submit for execution
-        .commandBufferCount = 1,
-        .pCommandBuffers = &this->computeCommandBuffers.at(currentFrame),
-
-        // which semaphores to signal once command buffers finish execution
-        .signalSemaphoreCount = 1,
-        .pSignalSemaphores = &this->computeFinishedSemaphores.at(currentFrame),
-    };
-
-    if (vkQueueSubmit(this->computeQueue, 1, &computeSubmitInfo,
-                      this->computeInFlightFences.at(currentFrame)) !=
-        VK_SUCCESS) {
-        throw std::runtime_error("failed to submit compute command buffer!");
-    }
-
-    /* == Graphics Submission == */
-
     /* -- Wait until previous frame has finished -- */
 
     // fourth param: wait for *all* fences in array (VK_FALSE => wait for *any*)
@@ -3272,7 +2822,6 @@ void LowLevelRenderer::drawFrame(void) {
     vkWaitForFences(this->logicalDevice, 1,
                     &this->inFlightFences.at(currentFrame), VK_TRUE,
                     UINT64_MAX);
-
     /* -- Acquire an image from the swap chain -- */
 
     uint32_t imageIndex = 0; // index into, e.g., this->swapChainImages
@@ -3304,47 +2853,41 @@ void LowLevelRenderer::drawFrame(void) {
 
     // tell Vulkan to wait to write write colors to the image until it's
     // available (preceding stages could be executed while waiting)
-    //
-    // we also wait on compute work to finish so that we don't start fetching
-    // vertices while the compute buffer is still updating them
-    //
     // Note: These arrays have a direct correspondence. We could wait at
     // multiple different stages on different semaphores.
-    const std::array<VkSemaphore, 2> waitSemaphores = {
-        this->computeFinishedSemaphores.at(currentFrame),
-        this->imageAvailableSemaphores.at(currentFrame),
-    };
-    const std::array<VkPipelineStageFlags, 2> waitStages = {
-        VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+    const VkSemaphore waitSemaphores[] = {
+        this->imageAvailableSemaphores.at(currentFrame)};
+    const VkPipelineStageFlags waitStages[] = {
         /* note that we could also use VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT */
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-    };
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
 
-    const std::array<VkSemaphore, 1> signalSemaphores = {
-        this->renderFinishedSemaphores.at(currentFrame),
-    };
+    const VkSemaphore signalSemaphores[] = {
+        this->renderFinishedSemaphores.at(currentFrame)};
 
-    const VkSubmitInfo graphicsSubmitInfo = {
+    // update uniform buffer objects
+    this->updateUniformBuffer(currentFrame);
+
+    const VkSubmitInfo submitInfo = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
 
         // specify which semaphores to wait on before execution begins and in
         // which stage(s) of the pipeline to wait
-        .waitSemaphoreCount = static_cast<uint32_t>(waitSemaphores.size()),
-        .pWaitSemaphores = waitSemaphores.data(),
-        .pWaitDstStageMask = waitStages.data(),
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = waitSemaphores,
+        .pWaitDstStageMask = waitStages,
 
         // which command buffers to submit for execution
         .commandBufferCount = 1,
         .pCommandBuffers = &this->commandBuffers.at(currentFrame),
 
         // which semaphores to signal once command buffers finish execution
-        .signalSemaphoreCount = static_cast<uint32_t>(signalSemaphores.size()),
-        .pSignalSemaphores = signalSemaphores.data(),
+        .signalSemaphoreCount = 1,
+        .pSignalSemaphores = signalSemaphores,
     };
 
     // fence will be signaled when the command buffers finish execution (i.e.,
     // when it's safe to re-use the buffers)
-    if (vkQueueSubmit(this->graphicsQueue, 1, &graphicsSubmitInfo,
+    if (vkQueueSubmit(this->graphicsQueue, 1, &submitInfo,
                       this->inFlightFences.at(currentFrame)) != VK_SUCCESS) {
         throw std::runtime_error("failed to submit draw command buffer!");
     }
@@ -3358,7 +2901,7 @@ void LowLevelRenderer::drawFrame(void) {
 
         // wait for command buffers to finish executing
         .waitSemaphoreCount = 1,
-        .pWaitSemaphores = signalSemaphores.data(),
+        .pWaitSemaphores = signalSemaphores,
 
         // swap chains to present to, indices of image(s)
         .swapchainCount = 1,
