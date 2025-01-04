@@ -60,6 +60,7 @@ static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          TEXTURE_IMAGE_FILE = "assets/textures/skull.jpg",
                          MODEL_OBJ_FILE = "assets/models/skull.obj";
 
+// keeping below 2 avoid extra frames of latency
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 static uint32_t currentFrame = 0;
 
@@ -731,6 +732,7 @@ void LowLevelRenderer::createLogicalDevice(void) {
 
     VkPhysicalDeviceFeatures deviceFeatures = {
         .sampleRateShading = VK_TRUE, // enable sample-rate shading
+        .fillModeNonSolid = VK_TRUE,
         .samplerAnisotropy = VK_TRUE, // enable anisotropic filtering
     };
 
@@ -1394,7 +1396,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
 
         // fill polygon areas with fragments, as opposed to just edges or
         // vertices
-        .polygonMode = VK_POLYGON_MODE_FILL,
+        .polygonMode = VK_POLYGON_MODE_LINE,
 
         // which faces are fronts, which to cull
         .cullMode = VK_CULL_MODE_BACK_BIT,
