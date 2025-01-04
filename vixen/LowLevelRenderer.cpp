@@ -1,4 +1,6 @@
 #include "LowLevelRenderer.hpp"
+#include "ArcballCamera.hpp"
+#include "Utils.hpp"
 
 #include <algorithm> // for clamp, max
 #include <array>
@@ -55,8 +57,8 @@ struct UniformBufferObject {
 static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
-                         TEXTURE_IMAGE_FILE = "assets/textures/viking_room.png",
-                         MODEL_OBJ_FILE = "assets/models/viking_room.obj";
+                         TEXTURE_IMAGE_FILE = "assets/textures/skull.jpg",
+                         MODEL_OBJ_FILE = "assets/models/skull.obj";
 
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 static uint32_t currentFrame = 0;
@@ -77,6 +79,7 @@ static const std::vector<const char*> deviceExtensions = {
 void LowLevelRenderer::run(void) {
     this->initWindow();
     this->initVulkan();
+    this->initCamera();
     this->mainLoop();
     this->cleanup();
 }
@@ -94,6 +97,9 @@ void LowLevelRenderer::initWindow(void) {
     glfwSetWindowUserPointer(this->window, this);
     glfwSetFramebufferSizeCallback(this->window,
                                    this->framebufferResizeCallback);
+    glfwSetScrollCallback(this->window, this->mouseScrollCallback);
+    glfwSetMouseButtonCallback(this->window, this->mouseButtonCallback);
+    glfwSetCursorPosCallback(this->window, this->mouseMoveCallback);
 }
 
 void LowLevelRenderer::initVulkan(void) {
@@ -123,6 +129,8 @@ void LowLevelRenderer::initVulkan(void) {
     this->createCommandBuffers();
     this->createSyncObjects();
 }
+
+void LowLevelRenderer::initCamera() { this->camera = vxn::ArcballCam(); }
 
 void LowLevelRenderer::mainLoop(void) {
     // keep the window open, until it shouldn't be
@@ -230,6 +238,37 @@ void LowLevelRenderer::framebufferResizeCallback(GLFWwindow* window, int width,
     auto app =
         reinterpret_cast<LowLevelRenderer*>(glfwGetWindowUserPointer(window));
     app->framebufferResized = true;
+}
+
+void LowLevelRenderer::mouseScrollCallback(GLFWwindow* window, double xoffset,
+                                           double yoffset) {
+    auto app =
+        reinterpret_cast<LowLevelRenderer*>(glfwGetWindowUserPointer(window));
+    app->camera.zoom(yoffset * 0.2f);
+}
+
+void LowLevelRenderer::mouseButtonCallback(GLFWwindow* window, int button,
+                                           int action, int mods) {
+    auto app =
+        reinterpret_cast<LowLevelRenderer*>(glfwGetWindowUserPointer(window));
+
+    if (button == GLFW_MOUSE_BUTTON_LEFT) {
+        app->mouseLeftButtonState = action;
+    }
+}
+
+void LowLevelRenderer::mouseMoveCallback(GLFWwindow* window, double xpos,
+                                         double ypos) {
+    auto app =
+        reinterpret_cast<LowLevelRenderer*>(glfwGetWindowUserPointer(window));
+
+    if (app->mouseLeftButtonState == GLFW_PRESS) {
+        app->camera.rotate((xpos - app->cursorX) * 5e-3f,
+                           (ypos - app->cursorY) * 5e-3f);
+    }
+
+    app->cursorX = xpos;
+    app->cursorY = ypos;
 }
 
 void LowLevelRenderer::DestroyDebugUtilsMessengerEXT(
@@ -453,26 +492,26 @@ VKAPI_ATTR VkBool32 VKAPI_CALL LowLevelRenderer::debugCallback(
 
 void LowLevelRenderer::createSurface(void) {
     // Wayland-specific code!
-    VkWaylandSurfaceCreateInfoKHR createInfo = {
-        .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
-        .display = glfwGetWaylandDisplay(),
-        .surface = glfwGetWaylandWindow(this->window),
-    };
+    // VkWaylandSurfaceCreateInfoKHR createInfo = {
+    //    .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
+    //    .display = glfwGetWaylandDisplay(),
+    //    .surface = glfwGetWaylandWindow(this->window),
+    //};
 
     // create the actual surface object
     // note: technically this is a WSI extension function, but the standard
     // loader includes it so we don't have to explicitly load it
-    if (vkCreateWaylandSurfaceKHR(this->instance, &createInfo, nullptr,
-                                  &this->surface) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create window surface!");
-    }
+    // if (vkCreateWaylandSurfaceKHR(this->instance, &createInfo, nullptr,
+    //                              &this->surface) != VK_SUCCESS) {
+    //    throw std::runtime_error("failed to create window surface!");
+    //}
 
     // Platform-agnostic code! (GLFW will do the above, but with the subtle
     // differences for the current platform)
-    /* if (glfwCreateWindowSurface(this->instance, this->window, nullptr,
-     *                             &this->surface) != VK_SUCCESS) {
-     *   throw std::runtime_error("failed to create window surface!");
-     * } */
+    if (glfwCreateWindowSurface(this->instance, this->window, nullptr,
+                                &this->surface) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create window surface!");
+    }
 }
 
 VkSampleCountFlagBits LowLevelRenderer::getMaxUsableSampleCount(
@@ -672,7 +711,10 @@ void LowLevelRenderer::createLogicalDevice(void) {
     // only need to create one queue per unique family (they could be the same)
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
     std::unordered_set<uint32_t> uniqueQueueFamilies = {
-        indices.graphicsFamily.value(), indices.presentFamily.value()};
+        indices.graphicsFamily.value(),
+        indices.presentFamily.value(),
+        indices.transferFamily.value(),
+    };
 
     // queue priority required even if there's only one queue
     float queuePriority = 1.f;
@@ -786,11 +828,11 @@ VkPresentModeKHR LowLevelRenderer::chooseSwapPresentMode(
     // check if mailbox mode (triple buffering) is available to improve latency
     // Note: Having the framerate unlocked like this seems to fuck up my laptop.
     // Double buffering is much smoother.
-    // for (const auto& availablePresentMode : availablePresentModes) {
-    //    if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
-    //        return availablePresentMode;
-    //    }
-    //}
+    for (const auto& availablePresentMode : availablePresentModes) {
+        if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
+            return availablePresentMode;
+        }
+    }
 
     // the only present mode guaranteed to exist (vertical sync)
     return VK_PRESENT_MODE_FIFO_KHR;
@@ -1165,29 +1207,6 @@ void LowLevelRenderer::createRenderPass(void) {
     }
 }
 
-/**
- * Helper function to load binary data from SPIR-V files.
- */
-static std::vector<std::byte> readFile(const std::string& filename) {
-    // start at the end of the file, open as binary
-    std::ifstream file(filename, std::ios::ate | std::ios::binary);
-
-    if (!file.is_open()) {
-        throw std::runtime_error("failed to open file!");
-    }
-
-    // from the end, we can allocate a buffer first!
-    std::size_t fileSize = static_cast<std::size_t>(file.tellg());
-    std::vector<std::byte> buffer(fileSize);
-
-    // seek back to the beginning, read all bytes at once
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(buffer.data()), fileSize);
-
-    file.close();
-    return buffer;
-}
-
 VkShaderModule
 LowLevelRenderer::createShaderModule(const std::vector<std::byte>& code) {
     VkShaderModuleCreateInfo createInfo = {
@@ -1249,8 +1268,8 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     /* ---------------------------- */
 
     // load the bytecode of the two shaders
-    const auto vertShaderCode = readFile(VERTEX_SHADER_FILE),
-               fragShaderCode = readFile(FRAGMENT_SHADER_FILE);
+    const auto vertShaderCode = vxn::utils::slurp_bytes(VERTEX_SHADER_FILE),
+               fragShaderCode = vxn::utils::slurp_bytes(FRAGMENT_SHADER_FILE);
 
     std::cout << "\nSize of vertex shader:\t" << vertShaderCode.size() << "B\n"
               << "Size of fragment shader:\t" << fragShaderCode.size() << "B\n";
@@ -1709,7 +1728,7 @@ void LowLevelRenderer::createImage(
                 .depth = 1,
             },
 
-        // not using array textures, multisampling, or mip mapping for now
+        // not using array textures
         .mipLevels = mipLevels,
         .arrayLayers = 1,
         .samples = numSamples,
@@ -2121,7 +2140,7 @@ void LowLevelRenderer::createColorResources(void) {
     const auto queueFamilyIndices =
         this->findQueueFamilies(this->physicalDevice);
 
-    // same as weap chain images, but with multiple samples
+    // same as swap chain images, but with multiple samples
     this->createImage(
         this->swapChainExtent.width, this->swapChainExtent.height, 1,
         this->msaaSamples, colorFormat, VK_IMAGE_TILING_OPTIMAL,
@@ -2794,22 +2813,29 @@ void LowLevelRenderer::updateUniformBuffer(const uint32_t currentimage) {
 
     UniformBufferObject ubo = {
         // rotate about the z-axis at 90 degrees per second
-        .model = glm::rotate(glm::mat4(1.f), time * glm::radians(90.f),
-                             glm::vec3(0.f, 0.f, 1.f)),
+        //.model = glm::rotate(glm::mat4(1.f), time * glm::radians(90.f),
+        //                     glm::vec3(0.f, 0.f, 1.f)),
+        .model = glm::mat4(1.f),
 
         // camera above, looking down at 45 degree angle
-        .view = glm::lookAt(glm::vec3(2.f), glm::vec3(0.f),
-                            glm::vec3(0.f, 0.f, 1.f)),
+        //.view = glm::lookAt(glm::vec3(2.f), glm::vec3(0.f),
+        //                    glm::vec3(0.f, 0.f, 1.f)),
+        .view = this->camera.getViewMatrix(),
 
         // 45 degree vFOV
         .proj = glm::perspective(glm::radians(45.f),
                                  this->swapChainExtent.width /
                                      static_cast<float>(swapChainExtent.height),
-                                 0.1f, 10.f),
+                                 0.1f, 1000.f),
     };
 
+    // Vulkan clip space has inverted Y and half Z
+    const glm::mat4 clip(1.f, 0.f, 0.f, 0.f, 0.f, -1.f, 0.f, 0.f, 0.f, 0.f,
+                         0.5f, 0.f, 0.f, 0.f, 0.5f, 1.f);
+
     // compensate for flipped y-coordinate from OpenGL -> Vulkan
-    ubo.proj[1][1] *= -1;
+    // ubo.proj[1][1] *= -1;
+    ubo.proj = clip * ubo.proj;
 
     memcpy(this->uniformBuffersMapped.at(currentFrame), &ubo, sizeof(ubo));
 }

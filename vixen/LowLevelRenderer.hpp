@@ -3,15 +3,17 @@
 #define VK_USE_PLATFORM_WAYLAND_KHR
 #define GLFW_INCLUDE_VULKAN // GLFW will include vulkan.h itself
 #include <GLFW/glfw3.h>
-#define GLFW_EXPOSE_NATIVE_WAYLAND
-#include <GLFW/glfw3native.h>
+// #define GLFW_EXPOSE_NATIVE_WAYLAND
+// #include <GLFW/glfw3native.h>
 
+#include <memory>
 #include <optional>
 #include <vector>
 
 #include <cstdint> // for uint32_t
 #include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
 
+#include "ArcballCam.hpp"
 #include "Vertex.hpp"
 
 class LowLevelRenderer {
@@ -19,6 +21,10 @@ class LowLevelRenderer {
     void run(void);
 
   private:
+    vxn::ArcballCam camera;
+    int mouseLeftButtonState = 0;
+    double cursorX = 0.f, cursorY = 0.f;
+
     GLFWwindow* window = nullptr; // the actual window
     bool framebufferResized = false;
 
@@ -145,6 +151,8 @@ class LowLevelRenderer {
      */
     void initVulkan(void);
 
+    void initCamera(void);
+
     /**
      * Render frames until the window closes.
      */
@@ -162,10 +170,18 @@ class LowLevelRenderer {
     static void framebufferResizeCallback(GLFWwindow* window, int width,
                                           int height);
 
+    static void mouseScrollCallback(GLFWwindow* window, double xoffset,
+                                    double yoffset);
+
+    static void mouseButtonCallback(GLFWwindow* window, int button, int action,
+                                    int mods);
+
+    static void mouseMoveCallback(GLFWwindow* window, double xpos, double ypos);
+
     /**
-     * Wrapper to load and call vkCreateDebugUtilsMessengerEXT. Since it's an
-     * extension function, it does not get loaded automatically and thus we must
-     * look up its address manually.
+     * Wrapper to load and call vkCreateDebugUtilsMessengerEXT. Since it's
+     * an extension function, it does not get loaded automatically and thus
+     * we must look up its address manually.
      */
     static VkResult CreateDebugUtilsMessengerEXT(
         const VkInstance instance,
