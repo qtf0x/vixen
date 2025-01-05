@@ -6,21 +6,20 @@
 // #define GLFW_EXPOSE_NATIVE_WAYLAND
 // #include <GLFW/glfw3native.h>
 
-#include <memory>
-#include <optional>
-#include <vector>
-
-#include <cstdint> // for uint32_t
-#include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
-
 #include "ArcballCam.hpp"
 #include "Vertex.hpp"
+#include "vk_types.hpp"
 
-class LowLevelRenderer {
+class VulkanEngine {
   public:
+    VulkanEngine();
+    ~VulkanEngine();
+
     void run(void);
 
   private:
+    uint32_t currentFrame = 0;
+
     vxn::ArcballCam camera;
     int mouseLeftButtonState = 0;
     double cursorX = 0.f, cursorY = 0.f;

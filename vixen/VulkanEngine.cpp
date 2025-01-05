@@ -1,4 +1,4 @@
-#include "LowLevelRenderer.hpp"
+#include "VulkanEngine.hpp"
 #include "ArcballCamera.hpp"
 #include "Utils.hpp"
 
@@ -54,7 +54,7 @@ struct UniformBufferObject {
     alignas(16) glm::mat4 proj;
 };
 
-static constexpr uint32_t WIDTH = 800, HEIGHT = 600;
+static constexpr uint32_t WIDTH = 1280, HEIGHT = 720;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
                          TEXTURE_IMAGE_FILE = "assets/textures/skull.jpg",
@@ -62,7 +62,6 @@ static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
 
 // keeping below 2 avoid extra frames of latency
 static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
-static uint32_t currentFrame = 0;
 
 // required validation layers and extensions that must be supported
 static const std::vector<const char*> validationLayers = {
@@ -77,15 +76,17 @@ static const std::vector<const char*> deviceExtensions = {
 #define ENABLE_VALIDATION_LAYERS 1
 #endif
 
-void LowLevelRenderer::run(void) {
+VulkanEngine::VulkanEngine() {
     this->initWindow();
     this->initVulkan();
     this->initCamera();
-    this->mainLoop();
-    this->cleanup();
 }
 
-void LowLevelRenderer::initWindow(void) {
+VulkanEngine::~VulkanEngine() { this->cleanup(); }
+
+void VulkanEngine::run(void) { this->mainLoop(); }
+
+void VulkanEngine::initWindow(void) {
     glfwInit(); // initializes the library (big suprise)
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
@@ -103,7 +104,7 @@ void LowLevelRenderer::initWindow(void) {
     glfwSetCursorPosCallback(this->window, this->mouseMoveCallback);
 }
 
-void LowLevelRenderer::initVulkan(void) {
+void VulkanEngine::initVulkan(void) {
     this->createInstance();
     this->setupDebugMessenger();
     this->createSurface();
@@ -131,9 +132,9 @@ void LowLevelRenderer::initVulkan(void) {
     this->createSyncObjects();
 }
 
-void LowLevelRenderer::initCamera() { this->camera = vxn::ArcballCam(); }
+void VulkanEngine::initCamera() { this->camera = vxn::ArcballCam(); }
 
-void LowLevelRenderer::mainLoop(void) {
+void VulkanEngine::mainLoop(void) {
     // keep the window open, until it shouldn't be
     while (!glfwWindowShouldClose(this->window)) {
         glfwPollEvents();
@@ -144,7 +145,7 @@ void LowLevelRenderer::mainLoop(void) {
     vkDeviceWaitIdle(this->logicalDevice);
 }
 
-void LowLevelRenderer::cleanup(void) {
+void VulkanEngine::cleanup(void) {
     // free framebuffers, image views, depth buffer, and swap chain
     this->cleanupSwapChain();
 
@@ -217,7 +218,7 @@ void LowLevelRenderer::cleanup(void) {
     glfwTerminate();
 }
 
-VkResult LowLevelRenderer::CreateDebugUtilsMessengerEXT(
+VkResult VulkanEngine::CreateDebugUtilsMessengerEXT(
     const VkInstance instance,
     const VkDebugUtilsMessengerCreateInfoEXT* pCreateInfo,
     const VkAllocationCallbacks* pAllocator,
@@ -234,34 +235,34 @@ VkResult LowLevelRenderer::CreateDebugUtilsMessengerEXT(
     }
 }
 
-void LowLevelRenderer::framebufferResizeCallback(GLFWwindow* window, int width,
-                                                 int height) {
+void VulkanEngine::framebufferResizeCallback(GLFWwindow* window, int width,
+                                             int height) {
     auto app =
-        reinterpret_cast<LowLevelRenderer*>(glfwGetWindowUserPointer(window));
+        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
     app->framebufferResized = true;
 }
 
-void LowLevelRenderer::mouseScrollCallback(GLFWwindow* window, double xoffset,
-                                           double yoffset) {
+void VulkanEngine::mouseScrollCallback(GLFWwindow* window, double xoffset,
+                                       double yoffset) {
     auto app =
-        reinterpret_cast<LowLevelRenderer*>(glfwGetWindowUserPointer(window));
+        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
     app->camera.zoom(yoffset * 0.2f);
 }
 
-void LowLevelRenderer::mouseButtonCallback(GLFWwindow* window, int button,
-                                           int action, int mods) {
+void VulkanEngine::mouseButtonCallback(GLFWwindow* window, int button,
+                                       int action, int mods) {
     auto app =
-        reinterpret_cast<LowLevelRenderer*>(glfwGetWindowUserPointer(window));
+        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
 
     if (button == GLFW_MOUSE_BUTTON_LEFT) {
         app->mouseLeftButtonState = action;
     }
 }
 
-void LowLevelRenderer::mouseMoveCallback(GLFWwindow* window, double xpos,
-                                         double ypos) {
+void VulkanEngine::mouseMoveCallback(GLFWwindow* window, double xpos,
+                                     double ypos) {
     auto app =
-        reinterpret_cast<LowLevelRenderer*>(glfwGetWindowUserPointer(window));
+        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
 
     if (app->mouseLeftButtonState == GLFW_PRESS) {
         app->camera.rotate((xpos - app->cursorX) * 5e-3f,
@@ -272,7 +273,7 @@ void LowLevelRenderer::mouseMoveCallback(GLFWwindow* window, double xpos,
     app->cursorY = ypos;
 }
 
-void LowLevelRenderer::DestroyDebugUtilsMessengerEXT(
+void VulkanEngine::DestroyDebugUtilsMessengerEXT(
     const VkInstance instance, const VkDebugUtilsMessengerEXT& debugMessenger,
     const VkAllocationCallbacks* pAllocator) {
     auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
@@ -283,7 +284,7 @@ void LowLevelRenderer::DestroyDebugUtilsMessengerEXT(
     }
 }
 
-void LowLevelRenderer::populateDebugMessengerCreateInfo(
+void VulkanEngine::populateDebugMessengerCreateInfo(
     VkDebugUtilsMessengerCreateInfoEXT& createInfo) {
     createInfo = {
         .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
@@ -303,7 +304,7 @@ void LowLevelRenderer::populateDebugMessengerCreateInfo(
     };
 }
 
-void LowLevelRenderer::setupDebugMessenger(void) {
+void VulkanEngine::setupDebugMessenger(void) {
 #if !ENABLE_VALIDATION_LAYERS
     return;
 #endif
@@ -318,7 +319,7 @@ void LowLevelRenderer::setupDebugMessenger(void) {
     }
 }
 
-void LowLevelRenderer::createInstance(void) {
+void VulkanEngine::createInstance(void) {
 #if ENABLE_VALIDATION_LAYERS
     if (!this->checkValidationLayerSupport()) {
         throw std::runtime_error(
@@ -385,7 +386,7 @@ void LowLevelRenderer::createInstance(void) {
     }
 }
 
-std::vector<const char*> LowLevelRenderer::getRequiredExtensions(void) {
+std::vector<const char*> VulkanEngine::getRequiredExtensions(void) {
     uint32_t glfwExtensionCount = 0;
     const char** glfwExtensions =
         glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
@@ -402,7 +403,7 @@ std::vector<const char*> LowLevelRenderer::getRequiredExtensions(void) {
     return extensions;
 }
 
-bool LowLevelRenderer::checkExtensionSupport(
+bool VulkanEngine::checkExtensionSupport(
     const std::vector<const char*>& requested) {
     uint32_t availableExtensionCnt = 0;
     /* leave last parameter empty to get just the count so we can allocate a
@@ -443,7 +444,7 @@ bool LowLevelRenderer::checkExtensionSupport(
     return true;
 }
 
-bool LowLevelRenderer::checkValidationLayerSupport(void) {
+bool VulkanEngine::checkValidationLayerSupport(void) {
     // determine which layers are available
     uint32_t layerCnt = 0;
     vkEnumerateInstanceLayerProperties(&layerCnt, nullptr);
@@ -479,7 +480,7 @@ bool LowLevelRenderer::checkValidationLayerSupport(void) {
     return true;
 }
 
-VKAPI_ATTR VkBool32 VKAPI_CALL LowLevelRenderer::debugCallback(
+VKAPI_ATTR VkBool32 VKAPI_CALL VulkanEngine::debugCallback(
     VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
     VkDebugUtilsMessageTypeFlagsEXT messageType,
     const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
@@ -491,7 +492,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL LowLevelRenderer::debugCallback(
     return VK_FALSE;
 }
 
-void LowLevelRenderer::createSurface(void) {
+void VulkanEngine::createSurface(void) {
     // Wayland-specific code!
     // VkWaylandSurfaceCreateInfoKHR createInfo = {
     //    .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
@@ -515,8 +516,8 @@ void LowLevelRenderer::createSurface(void) {
     }
 }
 
-VkSampleCountFlagBits LowLevelRenderer::getMaxUsableSampleCount(
-    const VkPhysicalDeviceProperties& props) {
+VkSampleCountFlagBits
+VulkanEngine::getMaxUsableSampleCount(const VkPhysicalDeviceProperties& props) {
     // selected sample count must be supported by both color and frame buffers
     VkSampleCountFlags counts = props.limits.framebufferColorSampleCounts &
                                 props.limits.framebufferDepthSampleCounts;
@@ -544,7 +545,7 @@ VkSampleCountFlagBits LowLevelRenderer::getMaxUsableSampleCount(
     return VK_SAMPLE_COUNT_1_BIT;
 }
 
-void LowLevelRenderer::pickPhysicalDevice(void) {
+void VulkanEngine::pickPhysicalDevice(void) {
     // determine if there are any devices with Vulkan support
     uint32_t deviceCnt = 0;
     vkEnumeratePhysicalDevices(this->instance, &deviceCnt, nullptr);
@@ -585,7 +586,7 @@ void LowLevelRenderer::pickPhysicalDevice(void) {
               << '\n';
 }
 
-bool LowLevelRenderer::isDeviceSuitable(const VkPhysicalDevice& device) {
+bool VulkanEngine::isDeviceSuitable(const VkPhysicalDevice& device) {
     // query for basic properties
     // (e.g., name, type, supported Vulkan version)
     /* VkPhysicalDeviceProperties deviceProperties;
@@ -616,8 +617,8 @@ bool LowLevelRenderer::isDeviceSuitable(const VkPhysicalDevice& device) {
            deviceFeatures.samplerAnisotropy;
 }
 
-struct LowLevelRenderer::QueueFamilyIndices
-LowLevelRenderer::findQueueFamilies(VkPhysicalDevice device) {
+struct VulkanEngine::QueueFamilyIndices
+VulkanEngine::findQueueFamilies(VkPhysicalDevice device) {
     // assign index to queue familes that could be found
     struct QueueFamilyIndices indices;
 
@@ -658,7 +659,7 @@ LowLevelRenderer::findQueueFamilies(VkPhysicalDevice device) {
     return indices;
 }
 
-bool LowLevelRenderer::checkDeviceExtensionSupport(VkPhysicalDevice device) {
+bool VulkanEngine::checkDeviceExtensionSupport(VkPhysicalDevice device) {
     // query for available extensions
     uint32_t extensionCnt = 0;
     vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCnt,
@@ -704,7 +705,7 @@ bool LowLevelRenderer::checkDeviceExtensionSupport(VkPhysicalDevice device) {
     return true;
 }
 
-void LowLevelRenderer::createLogicalDevice(void) {
+void VulkanEngine::createLogicalDevice(void) {
     // TODO: This seems kinda stupid, no? Why not store the indices struct as a
     // class memeber?
     const auto indices = this->findQueueFamilies(this->physicalDevice);
@@ -775,8 +776,8 @@ void LowLevelRenderer::createLogicalDevice(void) {
                      &this->transferQueue);
 }
 
-struct LowLevelRenderer::SwapChainSupportDetails
-LowLevelRenderer::querySwapChainSupport(VkPhysicalDevice device) {
+struct VulkanEngine::SwapChainSupportDetails
+VulkanEngine::querySwapChainSupport(VkPhysicalDevice device) {
     struct SwapChainSupportDetails details;
 
     // query surface capabilities
@@ -809,7 +810,7 @@ LowLevelRenderer::querySwapChainSupport(VkPhysicalDevice device) {
     return details;
 }
 
-VkSurfaceFormatKHR LowLevelRenderer::chooseSwapSurfaceFormat(
+VkSurfaceFormatKHR VulkanEngine::chooseSwapSurfaceFormat(
     const std::vector<VkSurfaceFormatKHR>& availableFormats) {
     // format specifies color channels and types, colorSpace indicates whether
     // SRGB is supported or not
@@ -825,7 +826,7 @@ VkSurfaceFormatKHR LowLevelRenderer::chooseSwapSurfaceFormat(
     return availableFormats.at(0);
 }
 
-VkPresentModeKHR LowLevelRenderer::chooseSwapPresentMode(
+VkPresentModeKHR VulkanEngine::chooseSwapPresentMode(
     const std::vector<VkPresentModeKHR>& availablePresentModes) {
     // check if mailbox mode (triple buffering) is available to improve latency
     // Note: Having the framerate unlocked like this seems to fuck up my laptop.
@@ -840,8 +841,8 @@ VkPresentModeKHR LowLevelRenderer::chooseSwapPresentMode(
     return VK_PRESENT_MODE_FIFO_KHR;
 }
 
-VkExtent2D LowLevelRenderer::chooseSwapExtent(
-    const VkSurfaceCapabilitiesKHR& capabilities) {
+VkExtent2D
+VulkanEngine::chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities) {
     if (capabilities.currentExtent.width ==
             std::numeric_limits<uint32_t>::max() &&
         capabilities.currentExtent.height ==
@@ -868,7 +869,7 @@ VkExtent2D LowLevelRenderer::chooseSwapExtent(
     return capabilities.currentExtent;
 }
 
-void LowLevelRenderer::createSwapChain(void) {
+void VulkanEngine::createSwapChain(void) {
     // query all the information we need to make decisions about configuration
     const auto swapChainSupport = querySwapChainSupport(this->physicalDevice);
 
@@ -966,7 +967,7 @@ void LowLevelRenderer::createSwapChain(void) {
     this->swapChainExtent = extent;
 }
 
-void LowLevelRenderer::cleanupSwapChain(void) {
+void VulkanEngine::cleanupSwapChain(void) {
     // framebuffers need to be destroyed before the image views and render pass
     // that they are based on
     for (auto& framebuffer : this->swapChainFramebuffers) {
@@ -992,7 +993,7 @@ void LowLevelRenderer::cleanupSwapChain(void) {
     vkFreeMemory(this->logicalDevice, this->depthImageMemory, nullptr);
 }
 
-void LowLevelRenderer::recreateSwapChain(void) {
+void VulkanEngine::recreateSwapChain(void) {
     int width = 0, height = 0;
     // glfwGetFramebufferSize(this->window, &width, &height);
 
@@ -1015,10 +1016,10 @@ void LowLevelRenderer::recreateSwapChain(void) {
     this->createFramebuffers();
 }
 
-VkImageView
-LowLevelRenderer::createImageView(const VkImage& image, const VkFormat& format,
-                                  const VkImageAspectFlags& aspectFlags,
-                                  const uint32_t mipLevels) {
+VkImageView VulkanEngine::createImageView(const VkImage& image,
+                                          const VkFormat& format,
+                                          const VkImageAspectFlags& aspectFlags,
+                                          const uint32_t mipLevels) {
     VkImageViewCreateInfo createInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = image,
@@ -1058,7 +1059,7 @@ LowLevelRenderer::createImageView(const VkImage& image, const VkFormat& format,
     return imageView;
 }
 
-void LowLevelRenderer::createImageViews(void) {
+void VulkanEngine::createImageViews(void) {
     this->swapChainImageViews.resize(this->swapChainImages.size());
 
     for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
@@ -1068,7 +1069,7 @@ void LowLevelRenderer::createImageViews(void) {
     }
 }
 
-void LowLevelRenderer::createRenderPass(void) {
+void VulkanEngine::createRenderPass(void) {
     const VkAttachmentDescription colorAttachment = {
         // a single color buffer attachment represented by one of the swap
         // chain images
@@ -1210,7 +1211,7 @@ void LowLevelRenderer::createRenderPass(void) {
 }
 
 VkShaderModule
-LowLevelRenderer::createShaderModule(const std::vector<std::byte>& code) {
+VulkanEngine::createShaderModule(const std::vector<std::byte>& code) {
     VkShaderModuleCreateInfo createInfo = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
 
@@ -1228,7 +1229,7 @@ LowLevelRenderer::createShaderModule(const std::vector<std::byte>& code) {
     return shaderModule;
 }
 
-void LowLevelRenderer::createDescriptorSetLayout(void) {
+void VulkanEngine::createDescriptorSetLayout(void) {
     VkDescriptorSetLayoutBinding uboLayoutBinding = {
         .binding = 0,
         .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
@@ -1264,7 +1265,7 @@ void LowLevelRenderer::createDescriptorSetLayout(void) {
     }
 }
 
-void LowLevelRenderer::createGraphicsPipeline(void) {
+void VulkanEngine::createGraphicsPipeline(void) {
     /* ---------------------------- */
     /* Programmable Pipeline Stages */
     /* ---------------------------- */
@@ -1583,7 +1584,7 @@ void LowLevelRenderer::createGraphicsPipeline(void) {
     vkDestroyShaderModule(this->logicalDevice, vertShaderModule, nullptr);
 }
 
-void LowLevelRenderer::createFramebuffers(void) {
+void VulkanEngine::createFramebuffers(void) {
     // one framebuffer per image view
     this->swapChainFramebuffers.resize(swapChainImageViews.size());
 
@@ -1620,11 +1621,11 @@ void LowLevelRenderer::createFramebuffers(void) {
     }
 }
 
-void LowLevelRenderer::transitionImageLayout(const VkImage& image,
-                                             const VkFormat& format,
-                                             const VkImageLayout& oldLayout,
-                                             const VkImageLayout& newLayout,
-                                             const uint32_t mipLevels) {
+void VulkanEngine::transitionImageLayout(const VkImage& image,
+                                         const VkFormat& format,
+                                         const VkImageLayout& oldLayout,
+                                         const VkImageLayout& newLayout,
+                                         const uint32_t mipLevels) {
     auto commandBuffer =
         this->beginSingleTimeCommands(this->graphicsCommandPool);
 
@@ -1661,7 +1662,7 @@ void LowLevelRenderer::transitionImageLayout(const VkImage& image,
     if (newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
         barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
 
-        if (LowLevelRenderer::hasStencilComponent(format)) {
+        if (VulkanEngine::hasStencilComponent(format)) {
             barrier.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
         }
     } else {
@@ -1708,14 +1709,16 @@ void LowLevelRenderer::transitionImageLayout(const VkImage& image,
                                 this->graphicsQueue);
 }
 
-void LowLevelRenderer::createImage(
-    const uint32_t width, const uint32_t height, const uint32_t mipLevels,
-    const VkSampleCountFlagBits& numSamples, const VkFormat& format,
-    const VkImageTiling& tiling, const VkImageUsageFlags usage,
-    const VkSharingMode& sharingMode,
-    const std::vector<uint32_t> queueFamilyIndices,
-    const VkMemoryPropertyFlags properties, VkImage& image,
-    VkDeviceMemory& imageMemory) {
+void VulkanEngine::createImage(const uint32_t width, const uint32_t height,
+                               const uint32_t mipLevels,
+                               const VkSampleCountFlagBits& numSamples,
+                               const VkFormat& format,
+                               const VkImageTiling& tiling,
+                               const VkImageUsageFlags usage,
+                               const VkSharingMode& sharingMode,
+                               const std::vector<uint32_t> queueFamilyIndices,
+                               const VkMemoryPropertyFlags properties,
+                               VkImage& image, VkDeviceMemory& imageMemory) {
     VkImageCreateInfo imageInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .flags = 0, // optional
@@ -1776,11 +1779,11 @@ void LowLevelRenderer::createImage(
     vkBindImageMemory(this->logicalDevice, image, imageMemory, 0);
 }
 
-void LowLevelRenderer::generateMipmaps(const VkImage& image,
-                                       const VkFormat& imageFormat,
-                                       const int32_t texWidth,
-                                       const int32_t texHeight,
-                                       const uint32_t mipLevels) {
+void VulkanEngine::generateMipmaps(const VkImage& image,
+                                   const VkFormat& imageFormat,
+                                   const int32_t texWidth,
+                                   const int32_t texHeight,
+                                   const uint32_t mipLevels) {
     // check if image format supports linear blitting
     VkFormatProperties formatProperties;
     vkGetPhysicalDeviceFormatProperties(this->physicalDevice, imageFormat,
@@ -1923,7 +1926,7 @@ void LowLevelRenderer::generateMipmaps(const VkImage& image,
                                 this->graphicsQueue);
 }
 
-void LowLevelRenderer::createTextureImage(void) {
+void VulkanEngine::createTextureImage(void) {
     /* -- Load Image Into an Array of Pixels -- */
 
     int texWidth = 0, texHeight = 0, texChannels = 0;
@@ -2013,13 +2016,13 @@ void LowLevelRenderer::createTextureImage(void) {
     vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
 }
 
-void LowLevelRenderer::createTextureImageView(void) {
+void VulkanEngine::createTextureImageView(void) {
     this->textureImageView = this->createImageView(
         this->textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT,
         this->textureMipLevels);
 }
 
-void LowLevelRenderer::createTextureSampler(void) {
+void VulkanEngine::createTextureSampler(void) {
     // need to know device capabilities
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(this->physicalDevice, &properties);
@@ -2071,7 +2074,7 @@ void LowLevelRenderer::createTextureSampler(void) {
     }
 }
 
-void LowLevelRenderer::createCommandPools(void) {
+void VulkanEngine::createCommandPools(void) {
     const auto queueFamilyIndices =
         this->findQueueFamilies(this->physicalDevice);
 
@@ -2102,9 +2105,9 @@ void LowLevelRenderer::createCommandPools(void) {
 }
 
 VkFormat
-LowLevelRenderer::findSupportedFormat(const std::vector<VkFormat>& candidates,
-                                      const VkImageTiling& tiling,
-                                      const VkFormatFeatureFlags& features) {
+VulkanEngine::findSupportedFormat(const std::vector<VkFormat>& candidates,
+                                  const VkImageTiling& tiling,
+                                  const VkFormatFeatureFlags& features) {
     for (const auto& format : candidates) {
         VkFormatProperties props;
         vkGetPhysicalDeviceFormatProperties(this->physicalDevice, format,
@@ -2122,7 +2125,7 @@ LowLevelRenderer::findSupportedFormat(const std::vector<VkFormat>& candidates,
     throw std::runtime_error("failed to find supported format!");
 }
 
-VkFormat LowLevelRenderer::findDepthFormat(void) {
+VkFormat VulkanEngine::findDepthFormat(void) {
     // format must have a depth component, use optimal tiling, and support being
     // used as a depth attachment
     return this->findSupportedFormat(
@@ -2132,12 +2135,12 @@ VkFormat LowLevelRenderer::findDepthFormat(void) {
         VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
 }
 
-bool LowLevelRenderer::hasStencilComponent(const VkFormat& format) {
+bool VulkanEngine::hasStencilComponent(const VkFormat& format) {
     return format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
            format == VK_FORMAT_D24_UNORM_S8_UINT;
 }
 
-void LowLevelRenderer::createColorResources(void) {
+void VulkanEngine::createColorResources(void) {
     const auto colorFormat = this->swapChainImageFormat;
     const auto queueFamilyIndices =
         this->findQueueFamilies(this->physicalDevice);
@@ -2155,7 +2158,7 @@ void LowLevelRenderer::createColorResources(void) {
                                                  VK_IMAGE_ASPECT_COLOR_BIT, 1);
 }
 
-void LowLevelRenderer::createDepthResources(void) {
+void VulkanEngine::createDepthResources(void) {
     // find a suitable format for the depth image
     const auto depthFormat = this->findDepthFormat();
 
@@ -2180,9 +2183,8 @@ void LowLevelRenderer::createDepthResources(void) {
         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1);
 }
 
-uint32_t
-LowLevelRenderer::findMemoryType(const uint32_t typeFilter,
-                                 const VkMemoryPropertyFlags& properties) {
+uint32_t VulkanEngine::findMemoryType(const uint32_t typeFilter,
+                                      const VkMemoryPropertyFlags& properties) {
     // query available types of memory
     VkPhysicalDeviceMemoryProperties memProperties;
     vkGetPhysicalDeviceMemoryProperties(this->physicalDevice, &memProperties);
@@ -2199,12 +2201,13 @@ LowLevelRenderer::findMemoryType(const uint32_t typeFilter,
     throw std::runtime_error("failed to find suitable memory type!");
 }
 
-void LowLevelRenderer::createBuffer(
-    const VkDeviceSize& size, const VkBufferUsageFlags& usage,
-    const VkSharingMode& sharingMode,
-    const std::vector<uint32_t> queueFamilyIndices,
-    const VkMemoryPropertyFlags& properties, VkBuffer& buffer,
-    VkDeviceMemory& bufferMemory) {
+void VulkanEngine::createBuffer(const VkDeviceSize& size,
+                                const VkBufferUsageFlags& usage,
+                                const VkSharingMode& sharingMode,
+                                const std::vector<uint32_t> queueFamilyIndices,
+                                const VkMemoryPropertyFlags& properties,
+                                VkBuffer& buffer,
+                                VkDeviceMemory& bufferMemory) {
     /* -- Create Buffer Object -- */
 
     VkBufferCreateInfo bufferInfo = {
@@ -2251,7 +2254,7 @@ void LowLevelRenderer::createBuffer(
 }
 
 VkCommandBuffer
-LowLevelRenderer::beginSingleTimeCommands(const VkCommandPool& commandPool) {
+VulkanEngine::beginSingleTimeCommands(const VkCommandPool& commandPool) {
     /* -- Allocate Temporary Command Buffer -- */
 
     VkCommandBufferAllocateInfo allocInfo = {
@@ -2278,9 +2281,9 @@ LowLevelRenderer::beginSingleTimeCommands(const VkCommandPool& commandPool) {
     return commandBuffer;
 }
 
-void LowLevelRenderer::endSingleTimeCommands(
-    const VkCommandBuffer& commandBuffer, const VkCommandPool& commandPool,
-    const VkQueue& commandQueue) {
+void VulkanEngine::endSingleTimeCommands(const VkCommandBuffer& commandBuffer,
+                                         const VkCommandPool& commandPool,
+                                         const VkQueue& commandQueue) {
     vkEndCommandBuffer(commandBuffer);
 
     /* -- Execute the Command Buffer -- */
@@ -2297,9 +2300,9 @@ void LowLevelRenderer::endSingleTimeCommands(
     vkFreeCommandBuffers(this->logicalDevice, commandPool, 1, &commandBuffer);
 }
 
-void LowLevelRenderer::copyBuffer(const VkBuffer& srcBuffer,
-                                  const VkBuffer& dstBuffer,
-                                  const VkDeviceSize& size) {
+void VulkanEngine::copyBuffer(const VkBuffer& srcBuffer,
+                              const VkBuffer& dstBuffer,
+                              const VkDeviceSize& size) {
     auto commandBuffer =
         this->beginSingleTimeCommands(this->transferCommandPool);
 
@@ -2315,10 +2318,9 @@ void LowLevelRenderer::copyBuffer(const VkBuffer& srcBuffer,
                                 this->transferQueue);
 }
 
-void LowLevelRenderer::copyBufferToImage(const VkBuffer& buffer,
-                                         const VkImage& image,
-                                         const uint32_t width,
-                                         const uint32_t height) {
+void VulkanEngine::copyBufferToImage(const VkBuffer& buffer,
+                                     const VkImage& image, const uint32_t width,
+                                     const uint32_t height) {
     auto commandBuffer =
         this->beginSingleTimeCommands(this->transferCommandPool);
 
@@ -2349,7 +2351,7 @@ void LowLevelRenderer::copyBufferToImage(const VkBuffer& buffer,
                                 this->transferQueue);
 }
 
-void LowLevelRenderer::loadModel(void) {
+void VulkanEngine::loadModel(void) {
     /* -- Load Data From File -- */
 
     tinyobj::attrib_t attrib;
@@ -2402,7 +2404,7 @@ void LowLevelRenderer::loadModel(void) {
     }
 }
 
-void LowLevelRenderer::createVertexBuffer(void) {
+void VulkanEngine::createVertexBuffer(void) {
     VkDeviceSize bufferSize = sizeof(vertices.at(0)) * vertices.size();
 
     /* -- Use Host-Visible Buffer for Staging -- */
@@ -2447,7 +2449,7 @@ void LowLevelRenderer::createVertexBuffer(void) {
     vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
 }
 
-void LowLevelRenderer::createIndexBuffer(void) {
+void VulkanEngine::createIndexBuffer(void) {
     VkDeviceSize bufferSize = sizeof(indices.at(0)) * indices.size();
 
     /* -- Use Host-Visible Buffer for Staging -- */
@@ -2492,7 +2494,7 @@ void LowLevelRenderer::createIndexBuffer(void) {
     vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
 }
 
-void LowLevelRenderer::createUniformBuffers(void) {
+void VulkanEngine::createUniformBuffers(void) {
     VkDeviceSize bufferSize = sizeof(UniformBufferObject);
 
     // one buffer per frame in flight
@@ -2519,7 +2521,7 @@ void LowLevelRenderer::createUniformBuffers(void) {
     }
 }
 
-void LowLevelRenderer::createDescriptorPool(void) {
+void VulkanEngine::createDescriptorPool(void) {
     // which descriptor types will sets have, and how many of them?
     std::array<VkDescriptorPoolSize, 2> poolSizes = {
         VkDescriptorPoolSize{
@@ -2549,7 +2551,7 @@ void LowLevelRenderer::createDescriptorPool(void) {
     }
 }
 
-void LowLevelRenderer::createDescriptorSets(void) {
+void VulkanEngine::createDescriptorSets(void) {
     /* -- Define, Allocate Descriptor Sets -- */
 
     // will need one descriptor set per frame in flight
@@ -2635,7 +2637,7 @@ void LowLevelRenderer::createDescriptorSets(void) {
     }
 }
 
-void LowLevelRenderer::createCommandBuffers(void) {
+void VulkanEngine::createCommandBuffers(void) {
     this->commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
 
     VkCommandBufferAllocateInfo allocInfo = {
@@ -2653,8 +2655,8 @@ void LowLevelRenderer::createCommandBuffers(void) {
     }
 }
 
-void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
-                                           const uint32_t imageIndex) {
+void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
+                                       const uint32_t imageIndex) {
     /* -- Begin Recording -- */
 
     VkCommandBufferBeginInfo beginInfo = {
@@ -2771,7 +2773,7 @@ void LowLevelRenderer::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     }
 }
 
-void LowLevelRenderer::createSyncObjects(void) {
+void VulkanEngine::createSyncObjects(void) {
     this->imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
     this->renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
     this->inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
@@ -2803,7 +2805,7 @@ void LowLevelRenderer::createSyncObjects(void) {
     }
 }
 
-void LowLevelRenderer::updateUniformBuffer(const uint32_t currentimage) {
+void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
     // calculate time in seconds since rendering has started
     static auto startTime = std::chrono::high_resolution_clock::now();
 
@@ -2842,7 +2844,7 @@ void LowLevelRenderer::updateUniformBuffer(const uint32_t currentimage) {
     memcpy(this->uniformBuffersMapped.at(currentFrame), &ubo, sizeof(ubo));
 }
 
-void LowLevelRenderer::drawFrame(void) {
+void VulkanEngine::drawFrame(void) {
     /* -- Wait until previous frame has finished -- */
 
     // fourth param: wait for *all* fences in array (VK_FALSE => wait for *any*)
