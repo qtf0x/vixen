@@ -1,6 +1,7 @@
 #include "VulkanEngine.hpp"
 #include "ArcballCamera.hpp"
 #include "Utils.hpp"
+#include "vk_initializers.hpp"
 
 #include <algorithm> // for clamp, max
 #include <array>
@@ -2165,20 +2166,25 @@ void VulkanEngine::createTextureSampler(void) {
 }
 
 void VulkanEngine::createCommandPools(void) {
-    VkCommandPoolCreateInfo poolInfo{};
-    poolInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+    // VkCommandPoolCreateInfo poolInfo{};
+    // poolInfo = {
+    //     .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
 
-        // allow command buffers to be rerecorded individually
-        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+    //    // allow command buffers to be rerecorded individually
+    //    .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
 
-        // this pool can only allocate command buffers that are submitted to the
-        // graphics queue (drawing commands)
-        .queueFamilyIndex = this->queueFamilies.graphicsFamily.value(),
-    };
+    //    // this pool can only allocate command buffers that are submitted to
+    //    the
+    //    // graphics queue (drawing commands)
+    //    .queueFamilyIndex = this->queueFamilies.graphicsFamily.value(),
+    //};
+
+    const auto graphicsPoolInfo = vxn::vkutils::command_pool_create_info(
+        this->queueFamilies.graphicsFamily.value(),
+        VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT);
 
     // one global graphics pool
-    if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
+    if (vkCreateCommandPool(this->logicalDevice, &graphicsPoolInfo, nullptr,
                             &this->graphicsCommandPool) != VK_SUCCESS) {
         throw std::runtime_error("failed to create graphics command pool!");
     }
@@ -2187,17 +2193,21 @@ void VulkanEngine::createCommandPools(void) {
     // allocated from a single pool cannot be used concurrently on different
     // threads
     for (auto& pool : this->frameCommandPools) {
-        if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
+        if (vkCreateCommandPool(this->logicalDevice, &graphicsPoolInfo, nullptr,
                                 &pool) != VK_SUCCESS) {
             throw std::runtime_error("failed to create graphics command pool!");
         }
     }
 
     // also create pool for transfer commands
-    poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    poolInfo.queueFamilyIndex = this->queueFamilies.transferFamily.value();
+    // poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    // poolInfo.queueFamilyIndex = this->queueFamilies.transferFamily.value();
 
-    if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
+    const auto transferPoolInfo = vxn::vkutils::command_pool_create_info(
+        this->queueFamilies.transferFamily.value(),
+        VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
+
+    if (vkCreateCommandPool(this->logicalDevice, &transferPoolInfo, nullptr,
                             &this->transferCommandPool) != VK_SUCCESS) {
         throw std::runtime_error("failed to create transfer command pool!");
     }
@@ -2353,26 +2363,32 @@ VkCommandBuffer
 VulkanEngine::beginSingleTimeCommands(const VkCommandPool& commandPool) {
     /* -- Allocate Temporary Command Buffer -- */
 
-    VkCommandBufferAllocateInfo allocInfo{};
-    allocInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = commandPool,
-        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount = 1,
-    };
+    // VkCommandBufferAllocateInfo allocInfo{};
+    // allocInfo = {
+    //     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+    //     .commandPool = commandPool,
+    //     .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+    //     .commandBufferCount = 1,
+    // };
+
+    const auto allocInfo =
+        vxn::vkutils::command_buffer_allocate_info(commandPool);
 
     VkCommandBuffer commandBuffer;
     vkAllocateCommandBuffers(this->logicalDevice, &allocInfo, &commandBuffer);
 
     /* -- Begin Recording -- */
 
-    VkCommandBufferBeginInfo beginInfo{};
-    beginInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+    // VkCommandBufferBeginInfo beginInfo{};
+    // beginInfo = {
+    //     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
 
-        // only going to use this command buffer once
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-    };
+    //    // only going to use this command buffer once
+    //    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    //};
+
+    const auto beginInfo = vxn::vkutils::command_buffer_begin_info(
+        VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 
     vkBeginCommandBuffer(commandBuffer, &beginInfo);
 
@@ -2737,14 +2753,17 @@ void VulkanEngine::createCommandBuffers(void) {
     // this->commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
 
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
-        VkCommandBufferAllocateInfo allocInfo{};
-        allocInfo = {
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        // VkCommandBufferAllocateInfo allocInfo{};
+        // allocInfo = {
+        //     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
 
-            .commandPool = this->frameCommandPools.at(i),
-            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            .commandBufferCount = 1,
-        };
+        //    .commandPool = this->frameCommandPools.at(i),
+        //    .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        //    .commandBufferCount = 1,
+        //};
+
+        const auto allocInfo = vxn::vkutils::command_buffer_allocate_info(
+            this->frameCommandPools.at(i));
 
         if (vkAllocateCommandBuffers(this->logicalDevice, &allocInfo,
                                      &this->commandBuffers.at(i)) !=
@@ -2758,17 +2777,20 @@ void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
                                        const uint32_t imageIndex) {
     /* -- Begin Recording -- */
 
-    VkCommandBufferBeginInfo beginInfo{};
-    beginInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+    // VkCommandBufferBeginInfo beginInfo{};
+    // beginInfo = {
+    //     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
 
-        // can control when the command buffer can be re-recorded/re-submitted
-        .flags = 0, // optional
+    //    // can control when the command buffer can be re-recorded/re-submitted
+    //    .flags = 0, // optional
 
-        // which state to inherit from calling primary command buffer
-        // (only relevant for secondary command buffers)
-        .pInheritanceInfo = nullptr, // optional
-    };
+    //    // which state to inherit from calling primary command buffer
+    //    // (only relevant for secondary command buffers)
+    //    .pInheritanceInfo = nullptr, // optional
+    //};
+
+    const auto beginInfo = vxn::vkutils::command_buffer_begin_info(
+        VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 
     // put the command buffer in the recording state
     if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
@@ -2881,20 +2903,26 @@ void VulkanEngine::createSyncObjects(void) {
     // this->renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
     // this->inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
 
-    VkSemaphoreCreateInfo semaphoreInfo{};
-    semaphoreInfo = {
-        // current version of the API only uses the sType field
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-    };
+    // VkSemaphoreCreateInfo semaphoreInfo{};
+    // semaphoreInfo = {
+    //     // current version of the API only uses the sType field
+    //     .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+    // };
 
-    VkFenceCreateInfo fenceInfo{};
-    fenceInfo = {
-        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+    const auto semaphoreInfo = vxn::vkutils::semaphore_create_info();
 
-        // start in signaled state so that the first frame doesn't wait
-        // indefinitely
-        .flags = VK_FENCE_CREATE_SIGNALED_BIT,
-    };
+    // VkFenceCreateInfo fenceInfo{};
+    // fenceInfo = {
+    //     .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+
+    //    // start in signaled state so that the first frame doesn't wait
+    //    // indefinitely
+    //    .flags = VK_FENCE_CREATE_SIGNALED_BIT,
+    //};
+
+    // start in signaled state so that the first frame doesn't wait indefinitely
+    const auto fenceInfo =
+        vxn::vkutils::fence_create_info(VK_FENCE_CREATE_SIGNALED_BIT);
 
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
         if (vkCreateSemaphore(this->logicalDevice, &semaphoreInfo, nullptr,
@@ -2957,12 +2985,13 @@ void VulkanEngine::drawFrame(void) {
     // fifth param: timeout
     vkWaitForFences(this->logicalDevice, 1,
                     &this->inFlightFences.at(this->currentFrame), VK_TRUE,
-                    UINT64_MAX);
+                    std::numeric_limits<uint64_t>::max());
     /* -- Acquire an image from the swap chain -- */
 
     uint32_t imageIndex = 0; // index into, e.g., this->swapChainImages
     VkResult res = vkAcquireNextImageKHR(
-        this->logicalDevice, this->swapChain, UINT64_MAX,
+        this->logicalDevice, this->swapChain,
+        std::numeric_limits<uint64_t>::max(),
         this->imageAvailableSemaphores.at(this->currentFrame), VK_NULL_HANDLE,
         &imageIndex);
 
@@ -2981,9 +3010,10 @@ void VulkanEngine::drawFrame(void) {
 
     /* -- Record a command buffer which draws the scene onto that image -- */
 
-    vkResetCommandBuffer(this->commandBuffers.at(this->currentFrame), 0);
-    this->recordCommandBuffer(this->commandBuffers.at(this->currentFrame),
-                              imageIndex);
+    const auto cmdBuf = this->commandBuffers.at(this->currentFrame);
+
+    vkResetCommandBuffer(cmdBuf, 0);
+    this->recordCommandBuffer(cmdBuf, imageIndex);
 
     /* -- Submit the recorded command buffer -- */
 
@@ -3015,7 +3045,7 @@ void VulkanEngine::drawFrame(void) {
 
         // which command buffers to submit for execution
         .commandBufferCount = 1,
-        .pCommandBuffers = &this->commandBuffers.at(this->currentFrame),
+        .pCommandBuffers = &cmdBuf,
 
         // which semaphores to signal once command buffers finish execution
         .signalSemaphoreCount = 1,

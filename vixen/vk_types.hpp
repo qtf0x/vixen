@@ -37,9 +37,7 @@
         }                                                                      \
     } while (0)
 
-namespace vxn {
-
-namespace vkutils {
+namespace vxn::vkutils {
 
 /**
  * Holds data structures that are duplicated per frame in flight.
@@ -99,6 +97,4 @@ struct SwapChainSupportDetails {
     std::vector<VkPresentModeKHR> presentModes;
 };
 
-} // namespace vkutils
-
-} // namespace vxn
+} // namespace vxn::vkutils
