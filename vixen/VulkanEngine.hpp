@@ -18,6 +18,7 @@ class VulkanEngine {
     void run(void);
 
   private:
+    static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
     uint32_t currentFrame = 0;
 
     vxn::ArcballCam camera;
@@ -52,10 +53,30 @@ class VulkanEngine {
 
     VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
     VkCommandPool transferCommandPool = VK_NULL_HANDLE;
-    std::vector<VkCommandBuffer> commandBuffers;
 
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-    std::vector<VkDescriptorSet> descriptorSets;
+
+    /* -- Per-Frame Data -- */
+
+    std::array<VkBuffer, MAX_FRAMES_IN_FLIGHT> uniformBuffers;
+    std::array<VkDeviceMemory, MAX_FRAMES_IN_FLIGHT> uniformBuffersMemory;
+    std::array<void*, MAX_FRAMES_IN_FLIGHT> uniformBuffersMapped;
+
+    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> descriptorSets;
+
+    std::array<VkCommandPool, MAX_FRAMES_IN_FLIGHT> frameCommandPools;
+    std::array<VkCommandBuffer, MAX_FRAMES_IN_FLIGHT> commandBuffers;
+
+    // image acquired from swapchain, ready for rendering
+    std::array<VkSemaphore, MAX_FRAMES_IN_FLIGHT> imageAvailableSemaphores;
+
+    // rendering has finished, presentation can happen
+    std::array<VkSemaphore, MAX_FRAMES_IN_FLIGHT> renderFinishedSemaphores;
+
+    // need to block host to ensure we only render one frame at a time
+    std::array<VkFence, MAX_FRAMES_IN_FLIGHT> inFlightFences;
+
+    /* -------------------- */
 
     uint32_t textureMipLevels = 0;
     VkImage textureImage = VK_NULL_HANDLE;
@@ -68,10 +89,6 @@ class VulkanEngine {
     VkBuffer indexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory indexBufferMemory = VK_NULL_HANDLE;
 
-    std::vector<VkBuffer> uniformBuffers;
-    std::vector<VkDeviceMemory> uniformBuffersMemory;
-    std::vector<void*> uniformBuffersMapped;
-
     VkImage depthImage = VK_NULL_HANDLE;
     VkDeviceMemory depthImageMemory = VK_NULL_HANDLE;
     VkImageView depthImageView = VK_NULL_HANDLE;
@@ -80,26 +97,32 @@ class VulkanEngine {
     VkDeviceMemory colorImageMemory = VK_NULL_HANDLE;
     VkImageView colorImageView = VK_NULL_HANDLE;
 
-    /* -- Sychronization Primitives -- */
-
-    // image acquired from swapchain, ready for rendering
-    // VkSemaphore imageAvailableSemaphore;
-    std::vector<VkSemaphore> imageAvailableSemaphores;
-
-    // rendering has finished, presentation can happen
-    // VkSemaphore renderFinishedSemaphore;
-    std::vector<VkSemaphore> renderFinishedSemaphores;
-
-    // need to block host to ensure we only render one frame at a time
-    // VkFence inFlightFence;
-    std::vector<VkFence> inFlightFences;
-
     /* -- Assets and Data -- */
 
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
 
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    /**
+     * Holds data structures that are duplicated per frame in flight.
+     */
+    // struct FrameData {
+    //     VkBuffer uniformBuffer = VK_NULL_HANDLE;
+    //     VkDeviceMemory uniformBufferMemory = VK_NULL_HANDLE;
+    //     void* uniformBufferMapped = nullptr;
+
+    //    VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+
+    //    VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
+    //    VkCommandBuffer graphicsCommandBuffer = VK_NULL_HANDLE;
+
+    //    VkSemaphore imageAvailableSemaphore = VK_NULL_HANDLE;
+    //    VkSemaphore renderFinishedSemaphore = VK_NULL_HANDLE;
+    //    VkFence inFlightFence = VK_NULL_HANDLE;
+    //};
+
+    // std::array<FrameData, MAX_FRAMES_IN_FLIGHT> frames;
 
     /**
      * Stores indices for each of the available queue families, if any.
@@ -508,6 +531,11 @@ class VulkanEngine {
      * Create AoS index buffer.
      */
     void createIndexBuffer(void);
+
+    /**
+     * Initializes all the objects that are duplicated per frame in flight.
+     */
+    void createPerFrameObjects();
 
     /**
      * Creates one uniform buffer per frame in flight.

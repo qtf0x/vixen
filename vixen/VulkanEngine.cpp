@@ -61,14 +61,25 @@ static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          MODEL_OBJ_FILE = "assets/models/skull.obj";
 
 // keeping below 2 avoid extra frames of latency
-static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
+// static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 
 // required validation layers and extensions that must be supported
 static const std::vector<const char*> validationLayers = {
     "VK_LAYER_KHRONOS_validation",
+    //"VK_LAYER_RENDERDOC_Capture",
 };
 static const std::vector<const char*> deviceExtensions = {
-    VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    // version 1.0
+    VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+
+    // version 1.2
+    "VK_KHR_buffer_device_address",
+    "VK_EXT_descriptor_indexing",
+
+    // version 1.3
+    "VK_KHR_dynamic_rendering",
+    "VK_KHR_synchronization2",
+};
 
 #ifdef NDEBUG
 #define ENABLE_VALIDATION_LAYERS 0
@@ -179,9 +190,12 @@ void VulkanEngine::cleanup(void) {
 
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
-    vkDestroyCommandPool(this->logicalDevice, this->graphicsCommandPool,
-                         nullptr);
     vkDestroyCommandPool(this->logicalDevice, this->transferCommandPool,
+                         nullptr);
+    for (auto& pool : this->frameCommandPools) {
+        vkDestroyCommandPool(this->logicalDevice, pool, nullptr);
+    }
+    vkDestroyCommandPool(this->logicalDevice, this->graphicsCommandPool,
                          nullptr);
 
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -597,6 +611,8 @@ bool VulkanEngine::isDeviceSuitable(const VkPhysicalDevice& device) {
     VkPhysicalDeviceFeatures deviceFeatures;
     vkGetPhysicalDeviceFeatures(device, &deviceFeatures);
 
+    // TODO query for all requested features using vkGetPhysicalDeviceFeatures2
+
     // there are other things we can query
     // (e.g., device memory, queue families)
     const auto indices = this->findQueueFamilies(device);
@@ -737,8 +753,31 @@ void VulkanEngine::createLogicalDevice(void) {
         .samplerAnisotropy = VK_TRUE, // enable anisotropic filtering
     };
 
+    VkPhysicalDeviceVulkan12Features version12Features = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+
+        // features for bindless textures and buffers
+        .descriptorIndexing = VK_TRUE,
+        .bufferDeviceAddress = VK_TRUE,
+    };
+
+    VkPhysicalDeviceVulkan13Features version13Features = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+        .pNext = &version12Features,
+
+        .synchronization2 = VK_TRUE, // for better synchro
+        .dynamicRendering = VK_TRUE, // get rid of render passes/framebuffers!
+    };
+
+    VkPhysicalDeviceFeatures2 deviceFeatures2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+        .pNext = &version13Features,
+        .features = deviceFeatures,
+    };
+
     VkDeviceCreateInfo createInfo = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .pNext = &deviceFeatures2,
 
         // queues
         .queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size()),
@@ -757,7 +796,7 @@ void VulkanEngine::createLogicalDevice(void) {
         .ppEnabledExtensionNames = deviceExtensions.data(),
 
         // features
-        .pEnabledFeatures = &deviceFeatures,
+        .pEnabledFeatures = nullptr,
     };
 
     // finally, ask the driver to create the logical device
@@ -2089,9 +2128,20 @@ void VulkanEngine::createCommandPools(void) {
         .queueFamilyIndex = queueFamilyIndices.graphicsFamily.value(),
     };
 
+    // one global graphics pool
     if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
                             &this->graphicsCommandPool) != VK_SUCCESS) {
         throw std::runtime_error("failed to create graphics command pool!");
+    }
+
+    // separate graphics pool per frame in flight, since command buffers
+    // allocated from a single pool cannot be used concurrently on different
+    // threads
+    for (auto& pool : this->frameCommandPools) {
+        if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
+                                &pool) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create graphics command pool!");
+        }
     }
 
     // also create pool for transfer commands
@@ -2498,9 +2548,9 @@ void VulkanEngine::createUniformBuffers(void) {
     VkDeviceSize bufferSize = sizeof(UniformBufferObject);
 
     // one buffer per frame in flight
-    this->uniformBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-    this->uniformBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
-    this->uniformBuffersMapped.resize(MAX_FRAMES_IN_FLIGHT);
+    // this->uniformBuffers.resize(MAX_FRAMES_IN_FLIGHT);
+    // this->uniformBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
+    // this->uniformBuffersMapped.resize(MAX_FRAMES_IN_FLIGHT);
 
     const auto queueFamilyIndices =
         this->findQueueFamilies(this->physicalDevice);
@@ -2567,7 +2617,7 @@ void VulkanEngine::createDescriptorSets(void) {
     };
 
     // allocate, store handles
-    this->descriptorSets.resize(MAX_FRAMES_IN_FLIGHT);
+    // this->descriptorSets.resize(MAX_FRAMES_IN_FLIGHT);
     if (vkAllocateDescriptorSets(this->logicalDevice, &allocInfo,
                                  this->descriptorSets.data()) != VK_SUCCESS) {
         throw std::runtime_error("failed to allocate descriptor sets!");
@@ -2638,20 +2688,22 @@ void VulkanEngine::createDescriptorSets(void) {
 }
 
 void VulkanEngine::createCommandBuffers(void) {
-    this->commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
+    // this->commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
 
-    VkCommandBufferAllocateInfo allocInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        VkCommandBufferAllocateInfo allocInfo = {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
 
-        .commandPool = this->graphicsCommandPool,
-        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount =
-            static_cast<uint32_t>(this->commandBuffers.size()),
-    };
+            .commandPool = this->frameCommandPools.at(i),
+            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = 1,
+        };
 
-    if (vkAllocateCommandBuffers(this->logicalDevice, &allocInfo,
-                                 this->commandBuffers.data()) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate command buffer!");
+        if (vkAllocateCommandBuffers(this->logicalDevice, &allocInfo,
+                                     &this->commandBuffers.at(i)) !=
+            VK_SUCCESS) {
+            throw std::runtime_error("failed to allocate command buffer!");
+        }
     }
 }
 
@@ -2748,9 +2800,9 @@ void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
 
     // bind descriptor set to descriptor in shader
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            this->pipelineLayout, 0, 1,
-                            &this->descriptorSets.at(currentFrame), 0, nullptr);
+    vkCmdBindDescriptorSets(
+        commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this->pipelineLayout, 0,
+        1, &this->descriptorSets.at(this->currentFrame), 0, nullptr);
 
     // issue the draw command
     // params: vertexCount, instanceCount, firstVertex, firstInstance
@@ -2774,9 +2826,9 @@ void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
 }
 
 void VulkanEngine::createSyncObjects(void) {
-    this->imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-    this->renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-    this->inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
+    // this->imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
+    // this->renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
+    // this->inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
 
     VkSemaphoreCreateInfo semaphoreInfo = {
         // current version of the API only uses the sType field
@@ -2841,7 +2893,8 @@ void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
     // ubo.proj[1][1] *= -1;
     ubo.proj = clip * ubo.proj;
 
-    memcpy(this->uniformBuffersMapped.at(currentFrame), &ubo, sizeof(ubo));
+    memcpy(this->uniformBuffersMapped.at(this->currentFrame), &ubo,
+           sizeof(ubo));
 }
 
 void VulkanEngine::drawFrame(void) {
@@ -2850,15 +2903,15 @@ void VulkanEngine::drawFrame(void) {
     // fourth param: wait for *all* fences in array (VK_FALSE => wait for *any*)
     // fifth param: timeout
     vkWaitForFences(this->logicalDevice, 1,
-                    &this->inFlightFences.at(currentFrame), VK_TRUE,
+                    &this->inFlightFences.at(this->currentFrame), VK_TRUE,
                     UINT64_MAX);
     /* -- Acquire an image from the swap chain -- */
 
     uint32_t imageIndex = 0; // index into, e.g., this->swapChainImages
-    VkResult res =
-        vkAcquireNextImageKHR(this->logicalDevice, this->swapChain, UINT64_MAX,
-                              this->imageAvailableSemaphores.at(currentFrame),
-                              VK_NULL_HANDLE, &imageIndex);
+    VkResult res = vkAcquireNextImageKHR(
+        this->logicalDevice, this->swapChain, UINT64_MAX,
+        this->imageAvailableSemaphores.at(this->currentFrame), VK_NULL_HANDLE,
+        &imageIndex);
 
     // check if swap chain still compatible with surface
     if (res == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -2871,12 +2924,12 @@ void VulkanEngine::drawFrame(void) {
 
     // only reset the fence if we are submitting work
     vkResetFences(this->logicalDevice, 1,
-                  &this->inFlightFences.at(currentFrame));
+                  &this->inFlightFences.at(this->currentFrame));
 
     /* -- Record a command buffer which draws the scene onto that image -- */
 
-    vkResetCommandBuffer(this->commandBuffers.at(currentFrame), 0);
-    this->recordCommandBuffer(this->commandBuffers.at(currentFrame),
+    vkResetCommandBuffer(this->commandBuffers.at(this->currentFrame), 0);
+    this->recordCommandBuffer(this->commandBuffers.at(this->currentFrame),
                               imageIndex);
 
     /* -- Submit the recorded command buffer -- */
@@ -2886,16 +2939,16 @@ void VulkanEngine::drawFrame(void) {
     // Note: These arrays have a direct correspondence. We could wait at
     // multiple different stages on different semaphores.
     const VkSemaphore waitSemaphores[] = {
-        this->imageAvailableSemaphores.at(currentFrame)};
+        this->imageAvailableSemaphores.at(this->currentFrame)};
     const VkPipelineStageFlags waitStages[] = {
         /* note that we could also use VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT */
         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
 
     const VkSemaphore signalSemaphores[] = {
-        this->renderFinishedSemaphores.at(currentFrame)};
+        this->renderFinishedSemaphores.at(this->currentFrame)};
 
     // update uniform buffer objects
-    this->updateUniformBuffer(currentFrame);
+    this->updateUniformBuffer(this->currentFrame);
 
     const VkSubmitInfo submitInfo = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
@@ -2908,7 +2961,7 @@ void VulkanEngine::drawFrame(void) {
 
         // which command buffers to submit for execution
         .commandBufferCount = 1,
-        .pCommandBuffers = &this->commandBuffers.at(currentFrame),
+        .pCommandBuffers = &this->commandBuffers.at(this->currentFrame),
 
         // which semaphores to signal once command buffers finish execution
         .signalSemaphoreCount = 1,
@@ -2918,7 +2971,8 @@ void VulkanEngine::drawFrame(void) {
     // fence will be signaled when the command buffers finish execution (i.e.,
     // when it's safe to re-use the buffers)
     if (vkQueueSubmit(this->graphicsQueue, 1, &submitInfo,
-                      this->inFlightFences.at(currentFrame)) != VK_SUCCESS) {
+                      this->inFlightFences.at(this->currentFrame)) !=
+        VK_SUCCESS) {
         throw std::runtime_error("failed to submit draw command buffer!");
     }
 
@@ -2955,5 +3009,5 @@ void VulkanEngine::drawFrame(void) {
     }
 
     // advance to the next frame
-    ++currentFrame %= MAX_FRAMES_IN_FLIGHT;
+    ++this->currentFrame %= MAX_FRAMES_IN_FLIGHT;
 }
