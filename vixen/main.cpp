@@ -10,10 +10,10 @@
 
 #include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
 
-#include "LowLevelRenderer.hpp"
+#include "VulkanEngine.hpp"
 
 int main(void) {
-    LowLevelRenderer app;
+    VulkanEngine app;
 
     try {
         app.run();

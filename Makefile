@@ -1,5 +1,5 @@
 TARGET = app
-SRC_FILES = vixen/main.cpp vixen/LowLevelRenderer.cpp vixen/Utils.cpp vixen/ArcballCam.cpp
+SRC_FILES = vixen/main.cpp vixen/VulkanEngine.cpp vixen/Utils.cpp vixen/ArcballCam.cpp
 OBJECTS = $(SRC_FILES:.cpp=.o)
 SHADER_DIR = assets/shaders/
 SHADER_OBJECTS = $(SHADER_DIR)vert.spv $(SHADER_DIR)frag.spv
