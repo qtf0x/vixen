@@ -594,6 +594,9 @@ void VulkanEngine::pickPhysicalDevice(void) {
         throw std::runtime_error("failed to find a suitable GPU!");
     }
 
+    // store queue family indices
+    this->queueFamilies = this->findQueueFamilies(this->physicalDevice);
+
     VkPhysicalDeviceProperties devProps;
     vkGetPhysicalDeviceProperties(this->physicalDevice, &devProps);
     std::cout << "\nChose physical device " << std::quoted(devProps.deviceName)
@@ -633,10 +636,10 @@ bool VulkanEngine::isDeviceSuitable(const VkPhysicalDevice& device) {
            deviceFeatures.samplerAnisotropy;
 }
 
-struct VulkanEngine::QueueFamilyIndices
+vxn::vkutils::QueueFamilyIndices
 VulkanEngine::findQueueFamilies(VkPhysicalDevice device) {
     // assign index to queue familes that could be found
-    struct QueueFamilyIndices indices;
+    vxn::vkutils::QueueFamilyIndices indices;
 
     // query for available queue families
     uint32_t queueFamilyCnt = 0;
@@ -722,16 +725,12 @@ bool VulkanEngine::checkDeviceExtensionSupport(VkPhysicalDevice device) {
 }
 
 void VulkanEngine::createLogicalDevice(void) {
-    // TODO: This seems kinda stupid, no? Why not store the indices struct as a
-    // class memeber?
-    const auto indices = this->findQueueFamilies(this->physicalDevice);
-
     // only need to create one queue per unique family (they could be the same)
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
     std::unordered_set<uint32_t> uniqueQueueFamilies = {
-        indices.graphicsFamily.value(),
-        indices.presentFamily.value(),
-        indices.transferFamily.value(),
+        this->queueFamilies.graphicsFamily.value(),
+        this->queueFamilies.presentFamily.value(),
+        this->queueFamilies.transferFamily.value(),
     };
 
     // queue priority required even if there's only one queue
@@ -807,17 +806,20 @@ void VulkanEngine::createLogicalDevice(void) {
 
     // get handles to the queues created with the device
     // note: we can just use index 0 since we only have one queue per family
-    vkGetDeviceQueue(this->logicalDevice, indices.graphicsFamily.value(), 0,
+    vkGetDeviceQueue(this->logicalDevice,
+                     this->queueFamilies.graphicsFamily.value(), 0,
                      &this->graphicsQueue);
-    vkGetDeviceQueue(this->logicalDevice, indices.presentFamily.value(), 0,
+    vkGetDeviceQueue(this->logicalDevice,
+                     this->queueFamilies.presentFamily.value(), 0,
                      &this->presentQueue);
-    vkGetDeviceQueue(this->logicalDevice, indices.transferFamily.value(), 0,
+    vkGetDeviceQueue(this->logicalDevice,
+                     this->queueFamilies.transferFamily.value(), 0,
                      &this->transferQueue);
 }
 
-struct VulkanEngine::SwapChainSupportDetails
+vxn::vkutils::SwapChainSupportDetails
 VulkanEngine::querySwapChainSupport(VkPhysicalDevice device) {
-    struct SwapChainSupportDetails details;
+    vxn::vkutils::SwapChainSupportDetails details;
 
     // query surface capabilities
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, this->surface,
@@ -966,11 +968,11 @@ void VulkanEngine::createSwapChain(void) {
     };
 
     // how to handle images used by multiple queues (graphics and presentation)
-    const auto indices = this->findQueueFamilies(this->physicalDevice);
-    uint32_t queueFamilyIndices[] = {indices.graphicsFamily.value(),
-                                     indices.presentFamily.value()};
+    uint32_t queueFamilyIndices[] = {this->queueFamilies.graphicsFamily.value(),
+                                     this->queueFamilies.presentFamily.value()};
 
-    if (indices.graphicsFamily != indices.presentFamily) {
+    if (this->queueFamilies.graphicsFamily !=
+        this->queueFamilies.presentFamily) {
         // queues are actually different, we'll settle for the performance loss
         // of using concurrent mode to share images
         createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
@@ -1990,12 +1992,9 @@ void VulkanEngine::createTextureImage(void) {
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingBufferMemory;
 
-    const auto queueFamilyIndices =
-        this->findQueueFamilies(this->physicalDevice);
-
     this->createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                        VK_SHARING_MODE_EXCLUSIVE,
-                       {queueFamilyIndices.transferFamily.value()},
+                       {this->queueFamilies.transferFamily.value()},
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                        stagingBuffer, stagingBufferMemory);
@@ -2017,8 +2016,8 @@ void VulkanEngine::createTextureImage(void) {
         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
             VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_SHARING_MODE_CONCURRENT,
-        {queueFamilyIndices.transferFamily.value(),
-         queueFamilyIndices.graphicsFamily.value()},
+        {this->queueFamilies.transferFamily.value(),
+         this->queueFamilies.graphicsFamily.value()},
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->textureImage,
         this->textureImageMemory);
 
@@ -2114,9 +2113,6 @@ void VulkanEngine::createTextureSampler(void) {
 }
 
 void VulkanEngine::createCommandPools(void) {
-    const auto queueFamilyIndices =
-        this->findQueueFamilies(this->physicalDevice);
-
     VkCommandPoolCreateInfo poolInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
 
@@ -2125,7 +2121,7 @@ void VulkanEngine::createCommandPools(void) {
 
         // this pool can only allocate command buffers that are submitted to the
         // graphics queue (drawing commands)
-        .queueFamilyIndex = queueFamilyIndices.graphicsFamily.value(),
+        .queueFamilyIndex = this->queueFamilies.graphicsFamily.value(),
     };
 
     // one global graphics pool
@@ -2146,7 +2142,7 @@ void VulkanEngine::createCommandPools(void) {
 
     // also create pool for transfer commands
     poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    poolInfo.queueFamilyIndex = queueFamilyIndices.transferFamily.value();
+    poolInfo.queueFamilyIndex = this->queueFamilies.transferFamily.value();
 
     if (vkCreateCommandPool(this->logicalDevice, &poolInfo, nullptr,
                             &this->transferCommandPool) != VK_SUCCESS) {
@@ -2192,8 +2188,6 @@ bool VulkanEngine::hasStencilComponent(const VkFormat& format) {
 
 void VulkanEngine::createColorResources(void) {
     const auto colorFormat = this->swapChainImageFormat;
-    const auto queueFamilyIndices =
-        this->findQueueFamilies(this->physicalDevice);
 
     // same as swap chain images, but with multiple samples
     this->createImage(
@@ -2201,7 +2195,7 @@ void VulkanEngine::createColorResources(void) {
         this->msaaSamples, colorFormat, VK_IMAGE_TILING_OPTIMAL,
         VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT |
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-        VK_SHARING_MODE_EXCLUSIVE, {queueFamilyIndices.graphicsFamily.value()},
+        VK_SHARING_MODE_EXCLUSIVE, {this->queueFamilies.graphicsFamily.value()},
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->colorImage,
         this->colorImageMemory);
     this->colorImageView = this->createImageView(this->colorImage, colorFormat,
@@ -2212,16 +2206,13 @@ void VulkanEngine::createDepthResources(void) {
     // find a suitable format for the depth image
     const auto depthFormat = this->findDepthFormat();
 
-    const auto queueFamilyIndices =
-        this->findQueueFamilies(this->physicalDevice);
-
     // same resolution as the color attachment, usage that allows use as a depth
     // attachment, optimal tiling, and device-local memory
     this->createImage(
         this->swapChainExtent.width, this->swapChainExtent.height, 1,
         this->msaaSamples, depthFormat, VK_IMAGE_TILING_OPTIMAL,
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_SHARING_MODE_EXCLUSIVE,
-        {queueFamilyIndices.graphicsFamily.value()},
+        {this->queueFamilies.graphicsFamily.value()},
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->depthImage,
         this->depthImageMemory);
     this->depthImageView = this->createImageView(this->depthImage, depthFormat,
@@ -2459,14 +2450,11 @@ void VulkanEngine::createVertexBuffer(void) {
 
     /* -- Use Host-Visible Buffer for Staging -- */
 
-    const auto queueFamilyIndices =
-        this->findQueueFamilies(this->physicalDevice);
-
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingBufferMemory;
     this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                        VK_SHARING_MODE_EXCLUSIVE,
-                       {queueFamilyIndices.transferFamily.value()},
+                       {this->queueFamilies.transferFamily.value()},
                        // w/o coherent memory, would need to flush after write
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
@@ -2486,8 +2474,8 @@ void VulkanEngine::createVertexBuffer(void) {
                        VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                        VK_SHARING_MODE_CONCURRENT,
-                       {queueFamilyIndices.transferFamily.value(),
-                        queueFamilyIndices.graphicsFamily.value()},
+                       {this->queueFamilies.transferFamily.value(),
+                        this->queueFamilies.graphicsFamily.value()},
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->vertexBuffer,
                        this->vertexBufferMemory);
 
@@ -2504,14 +2492,11 @@ void VulkanEngine::createIndexBuffer(void) {
 
     /* -- Use Host-Visible Buffer for Staging -- */
 
-    const auto queueFamilyIndices =
-        this->findQueueFamilies(this->physicalDevice);
-
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingBufferMemory;
     this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                        VK_SHARING_MODE_EXCLUSIVE,
-                       {queueFamilyIndices.transferFamily.value()},
+                       {this->queueFamilies.transferFamily.value()},
                        // w/o coherent memory, would need to flush after write
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
@@ -2531,8 +2516,8 @@ void VulkanEngine::createIndexBuffer(void) {
                        VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                        VK_SHARING_MODE_CONCURRENT,
-                       {queueFamilyIndices.transferFamily.value(),
-                        queueFamilyIndices.graphicsFamily.value()},
+                       {this->queueFamilies.transferFamily.value(),
+                        this->queueFamilies.graphicsFamily.value()},
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->indexBuffer,
                        this->indexBufferMemory);
 
@@ -2552,14 +2537,11 @@ void VulkanEngine::createUniformBuffers(void) {
     // this->uniformBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
     // this->uniformBuffersMapped.resize(MAX_FRAMES_IN_FLIGHT);
 
-    const auto queueFamilyIndices =
-        this->findQueueFamilies(this->physicalDevice);
-
     // create, map buffer memory
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
         this->createBuffer(bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                            VK_SHARING_MODE_EXCLUSIVE,
-                           {queueFamilyIndices.graphicsFamily.value()},
+                           {this->queueFamilies.graphicsFamily.value()},
                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                            this->uniformBuffers.at(i),
