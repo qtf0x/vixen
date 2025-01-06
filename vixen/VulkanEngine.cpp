@@ -508,7 +508,8 @@ VKAPI_ATTR VkBool32 VKAPI_CALL VulkanEngine::debugCallback(
 
 void VulkanEngine::createSurface(void) {
     // Wayland-specific code!
-    // VkWaylandSurfaceCreateInfoKHR createInfo = {
+    // VkWaylandSurfaceCreateInfoKHR createInfo{};
+    // createInfo = {
     //    .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
     //    .display = glfwGetWaylandDisplay(),
     //    .surface = glfwGetWaylandWindow(this->window),
@@ -746,13 +747,15 @@ void VulkanEngine::createLogicalDevice(void) {
         });
     }
 
-    VkPhysicalDeviceFeatures deviceFeatures = {
+    VkPhysicalDeviceFeatures deviceFeatures{};
+    deviceFeatures = {
         .sampleRateShading = VK_TRUE, // enable sample-rate shading
         .fillModeNonSolid = VK_TRUE,
         .samplerAnisotropy = VK_TRUE, // enable anisotropic filtering
     };
 
-    VkPhysicalDeviceVulkan12Features version12Features = {
+    VkPhysicalDeviceVulkan12Features version12Features{};
+    version12Features = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
 
         // features for bindless textures and buffers
@@ -760,7 +763,8 @@ void VulkanEngine::createLogicalDevice(void) {
         .bufferDeviceAddress = VK_TRUE,
     };
 
-    VkPhysicalDeviceVulkan13Features version13Features = {
+    VkPhysicalDeviceVulkan13Features version13Features{};
+    version13Features = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
         .pNext = &version12Features,
 
@@ -768,13 +772,15 @@ void VulkanEngine::createLogicalDevice(void) {
         .dynamicRendering = VK_TRUE, // get rid of render passes/framebuffers!
     };
 
-    VkPhysicalDeviceFeatures2 deviceFeatures2 = {
+    VkPhysicalDeviceFeatures2 deviceFeatures2{};
+    deviceFeatures2 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
         .pNext = &version13Features,
         .features = deviceFeatures,
     };
 
-    VkDeviceCreateInfo createInfo = {
+    VkDeviceCreateInfo createInfo{};
+    createInfo = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .pNext = &deviceFeatures2,
 
@@ -931,7 +937,8 @@ void VulkanEngine::createSwapChain(void) {
         imageCnt = swapChainSupport.capabilities.maxImageCount;
     }
 
-    VkSwapchainCreateInfoKHR createInfo = {
+    VkSwapchainCreateInfoKHR createInfo{};
+    createInfo = {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
 
         // which surface should images be rendered to?
@@ -1061,7 +1068,8 @@ VkImageView VulkanEngine::createImageView(const VkImage& image,
                                           const VkFormat& format,
                                           const VkImageAspectFlags& aspectFlags,
                                           const uint32_t mipLevels) {
-    VkImageViewCreateInfo createInfo = {
+    VkImageViewCreateInfo createInfo{};
+    createInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = image,
 
@@ -1111,7 +1119,8 @@ void VulkanEngine::createImageViews(void) {
 }
 
 void VulkanEngine::createRenderPass(void) {
-    const VkAttachmentDescription colorAttachment = {
+    VkAttachmentDescription colorAttachment{};
+    colorAttachment = {
         // a single color buffer attachment represented by one of the swap
         // chain images
         .format = this->swapChainImageFormat,
@@ -1135,7 +1144,8 @@ void VulkanEngine::createRenderPass(void) {
         .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     };
 
-    const VkAttachmentDescription depthAttachment = {
+    VkAttachmentDescription depthAttachment{};
+    depthAttachment = {
         // depth buffer attachment
         .format = this->findDepthFormat(),
         .samples = this->msaaSamples,
@@ -1155,7 +1165,8 @@ void VulkanEngine::createRenderPass(void) {
         .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
     };
 
-    const VkAttachmentDescription colorAttachmentResolve = {
+    VkAttachmentDescription colorAttachmentResolve{};
+    colorAttachmentResolve = {
         // multisampled color attachment will be resolved to a regular image
         // with 1 sample per pixel
         .format = this->swapChainImageFormat,
@@ -1182,7 +1193,8 @@ void VulkanEngine::createRenderPass(void) {
 
     // each subpass can reference one or more of the framebuffer attachments
     // associated with a render pass
-    const VkAttachmentReference colorAttachmentRef = {
+    VkAttachmentReference colorAttachmentRef{};
+    colorAttachmentRef = {
         .attachment = 0,
 
         // Vulkan will automatically transition the attachment to whatever
@@ -1190,17 +1202,20 @@ void VulkanEngine::createRenderPass(void) {
         .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     };
 
-    const VkAttachmentReference depthAttachmentRef = {
+    VkAttachmentReference depthAttachmentRef{};
+    depthAttachmentRef = {
         .attachment = 1,
         .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
     };
 
-    const VkAttachmentReference colorAttachmentResolveRef = {
+    VkAttachmentReference colorAttachmentResolveRef{};
+    colorAttachmentResolveRef = {
         .attachment = 2,
         .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     };
 
-    const VkSubpassDescription subpass = {
+    VkSubpassDescription subpass{};
+    subpass = {
         // could also be a compute or raytracing pass, etc.
         .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
 
@@ -1214,7 +1229,8 @@ void VulkanEngine::createRenderPass(void) {
 
     // dependency to control when (implicit) image layout transition at the
     // start of the render pass occurs
-    VkSubpassDependency dependency = {
+    VkSubpassDependency dependency{};
+    dependency = {
         // refers to implicit subpass before/after the render pass
         .srcSubpass = VK_SUBPASS_EXTERNAL,
         .dstSubpass = 0,
@@ -1234,7 +1250,8 @@ void VulkanEngine::createRenderPass(void) {
     };
 
     // finally, create the actual render pass
-    VkRenderPassCreateInfo renderPassInfo = {
+    VkRenderPassCreateInfo renderPassInfo{};
+    renderPassInfo = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
 
         .attachmentCount = static_cast<uint32_t>(attachments.size()),
@@ -1253,7 +1270,8 @@ void VulkanEngine::createRenderPass(void) {
 
 VkShaderModule
 VulkanEngine::createShaderModule(const std::vector<std::byte>& code) {
-    VkShaderModuleCreateInfo createInfo = {
+    VkShaderModuleCreateInfo createInfo{};
+    createInfo = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
 
         // size specified in bytes, buffer viewed as uint32_t*
@@ -1271,7 +1289,8 @@ VulkanEngine::createShaderModule(const std::vector<std::byte>& code) {
 }
 
 void VulkanEngine::createDescriptorSetLayout(void) {
-    VkDescriptorSetLayoutBinding uboLayoutBinding = {
+    VkDescriptorSetLayoutBinding uboLayoutBinding{};
+    uboLayoutBinding = {
         .binding = 0,
         .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
         // shader could access an array of UBOs
@@ -1280,7 +1299,8 @@ void VulkanEngine::createDescriptorSetLayout(void) {
         .pImmutableSamplers = nullptr, // optional
     };
 
-    VkDescriptorSetLayoutBinding samplerLayoutBinding = {
+    VkDescriptorSetLayoutBinding samplerLayoutBinding{};
+    samplerLayoutBinding = {
         .binding = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         .descriptorCount = 1,
@@ -1292,7 +1312,8 @@ void VulkanEngine::createDescriptorSetLayout(void) {
         uboLayoutBinding, samplerLayoutBinding};
 
     // all bindings are combined into one layout
-    VkDescriptorSetLayoutCreateInfo layoutInfo = {
+    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 
         // simply an array of the bindings
@@ -1326,20 +1347,30 @@ void VulkanEngine::createGraphicsPipeline(void) {
     VkPipelineShaderStageCreateInfo shaderStages[] = {
         VkPipelineShaderStageCreateInfo{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .pNext = VK_NULL_HANDLE,
+            .flags = 0,
+
             .stage = VK_SHADER_STAGE_VERTEX_BIT,
 
             // shader module and entry point
             .module = vertShaderModule,
             .pName = "main",
+
+            .pSpecializationInfo = VK_NULL_HANDLE,
         },
 
         VkPipelineShaderStageCreateInfo{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .pNext = VK_NULL_HANDLE,
+            .flags = 0,
+
             .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
 
             // shader module and entry point
             .module = fragShaderModule,
             .pName = "main",
+
+            .pSpecializationInfo = VK_NULL_HANDLE,
         },
     };
 
@@ -1355,7 +1386,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
         VK_DYNAMIC_STATE_SCISSOR,
     };
 
-    VkPipelineDynamicStateCreateInfo dynamicState = {
+    VkPipelineDynamicStateCreateInfo dynamicState{};
+    dynamicState = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
         .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
         .pDynamicStates = dynamicStates.data(),
@@ -1366,7 +1398,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
     auto bindingDescription = Vertex::getBindingDescription();
     auto attributeDescriptions = Vertex::getAttributeDescriptions();
 
-    VkPipelineVertexInputStateCreateInfo vertexInputInfo = {
+    VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
+    vertexInputInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 
         // Bindings: spacing between data and whether the data is per-vertex or
@@ -1383,7 +1416,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
 
     // Input Assembly
     // describes what kind of geometry will be drawn
-    VkPipelineInputAssemblyStateCreateInfo inputAssembly = {
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
 
         // every three vertices is a separate triangle
@@ -1395,7 +1429,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
 
     // Viewports and Scissors
     // describes the region of the framebuffer output will be rendered to
-    /* VkViewport viewport = {
+    /* VkViewport viewport{};
+ viewport = {
         // viewport is usually just the entire framebuffer
         .x = 0.f,
         .y = 0.f,
@@ -1406,12 +1441,14 @@ void VulkanEngine::createGraphicsPipeline(void) {
         .maxDepth = 1.f,
     };
 
-    VkRect2D scissor = {
+    VkRect2D scissor{};
+ scissor = {
         .offset = {0, 0},
         .extent = this->swapChainExtent,
     }; */
 
-    VkPipelineViewportStateCreateInfo viewportState = {
+    VkPipelineViewportStateCreateInfo viewportState{};
+    viewportState = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
         // w/ dynamic state, we ~only~ need to set counts, actual setup would
         // occur at drawing time
@@ -1426,7 +1463,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
     // Rasterizer
     // creates fragments and performs depth testing, face culling, and the
     // scissor test
-    VkPipelineRasterizationStateCreateInfo rasterizer = {
+    VkPipelineRasterizationStateCreateInfo rasterizer{};
+    rasterizer = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
 
         // would clamp fragments to near/far clip plane instead of discarding
@@ -1459,7 +1497,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
     // combines fragment shader results (colors) of multiple triangles that
     // rasterize to the same pixel
     // Note: Requires enabling a GPU feature
-    VkPipelineMultisampleStateCreateInfo multisampling = {
+    VkPipelineMultisampleStateCreateInfo multisampling{};
+    multisampling = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
 
         .rasterizationSamples = this->msaaSamples,
@@ -1474,7 +1513,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
 
     // Depth and Stencil Testing
     // if using a depth and/or stencil buffer, need to configure it here
-    VkPipelineDepthStencilStateCreateInfo depthStencilTest = {
+    VkPipelineDepthStencilStateCreateInfo depthStencilTest{};
+    depthStencilTest = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
 
         // compare fragments to contents of depth buffer
@@ -1502,7 +1542,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
     // color already in the framebuffer (fragments map to the same pixel)
 
     // this one contains the configuration per-framebuffer
-    VkPipelineColorBlendAttachmentState colorBlendAttachment = {
+    VkPipelineColorBlendAttachmentState colorBlendAttachment{};
+    colorBlendAttachment = {
         // pass fragment shader result through unmodified (overwrite)
         .blendEnable = VK_FALSE,
 
@@ -1524,7 +1565,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
     };
 
     // for alpha blending
-    /* VkPipelineColorBlendAttachmentState colorBlendAttachment = {
+    /* VkPipelineColorBlendAttachmentState colorBlendAttachment{};
+ colorBlendAttachment = {
         // perform blending operation described above
         .blendEnable = VK_TRUE,
 
@@ -1541,7 +1583,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
     }; */
 
     // this one reference the entire AoS for all the framebuffers
-    VkPipelineColorBlendStateCreateInfo colorBlending = {
+    VkPipelineColorBlendStateCreateInfo colorBlending{};
+    colorBlending = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
 
         // combine old + new color using bitwise op
@@ -1565,7 +1608,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
 
     // Pipeline Layout
     // describes uniforms, push constants that will be passed to shaders
-    VkPipelineLayoutCreateInfo pipelineLayoutInfo = {
+    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+    pipelineLayoutInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
 
         .setLayoutCount = 1,
@@ -1585,7 +1629,8 @@ void VulkanEngine::createGraphicsPipeline(void) {
     /* The Full Pipeline */
     /* ----------------- */
 
-    VkGraphicsPipelineCreateInfo pipelineInfo = {
+    VkGraphicsPipelineCreateInfo pipelineInfo{};
+    pipelineInfo = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
 
         // programmable stages
@@ -1637,7 +1682,8 @@ void VulkanEngine::createFramebuffers(void) {
             this->swapChainImageViews.at(i),
         };
 
-        VkFramebufferCreateInfo framebufferInfo = {
+        VkFramebufferCreateInfo framebufferInfo{};
+        framebufferInfo = {
             .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
 
             // which render pass is this framebuffer compatible with (same
@@ -1672,7 +1718,8 @@ void VulkanEngine::transitionImageLayout(const VkImage& image,
 
     /* -- Set Up Image Memory Barrier -- */
 
-    VkImageMemoryBarrier barrier = {
+    VkImageMemoryBarrier barrier{};
+    barrier = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
 
         .srcAccessMask = VK_ACCESS_NONE, // see below
@@ -1760,7 +1807,8 @@ void VulkanEngine::createImage(const uint32_t width, const uint32_t height,
                                const std::vector<uint32_t> queueFamilyIndices,
                                const VkMemoryPropertyFlags properties,
                                VkImage& image, VkDeviceMemory& imageMemory) {
-    VkImageCreateInfo imageInfo = {
+    VkImageCreateInfo imageInfo{};
+    imageInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .flags = 0, // optional
 
@@ -1803,7 +1851,8 @@ void VulkanEngine::createImage(const uint32_t width, const uint32_t height,
     VkMemoryRequirements memRequirements;
     vkGetImageMemoryRequirements(this->logicalDevice, image, &memRequirements);
 
-    VkMemoryAllocateInfo allocInfo = {
+    VkMemoryAllocateInfo allocInfo{};
+    allocInfo = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
 
         .allocationSize = memRequirements.size,
@@ -1840,7 +1889,8 @@ void VulkanEngine::generateMipmaps(const VkImage& image,
 
     // we'll reuse this barrier (and most of its initial values) for each
     // transition
-    VkImageMemoryBarrier barrier = {
+    VkImageMemoryBarrier barrier{};
+    barrier = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
         .pNext = nullptr,
 
@@ -1892,7 +1942,8 @@ void VulkanEngine::generateMipmaps(const VkImage& image,
 
         /* --  Blit From Previous Level to Current -- */
 
-        VkImageBlit blit = {
+        VkImageBlit blit{};
+        blit = {
             .srcSubresource =
                 {
                     .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -2066,7 +2117,8 @@ void VulkanEngine::createTextureSampler(void) {
     vkGetPhysicalDeviceProperties(this->physicalDevice, &properties);
 
     // specifies all filters and transformations to apply
-    VkSamplerCreateInfo samplerInfo = {
+    VkSamplerCreateInfo samplerInfo{};
+    samplerInfo = {
         .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
 
         // filters for over- and undersampling
@@ -2113,7 +2165,8 @@ void VulkanEngine::createTextureSampler(void) {
 }
 
 void VulkanEngine::createCommandPools(void) {
-    VkCommandPoolCreateInfo poolInfo = {
+    VkCommandPoolCreateInfo poolInfo{};
+    poolInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
 
         // allow command buffers to be rerecorded individually
@@ -2251,7 +2304,8 @@ void VulkanEngine::createBuffer(const VkDeviceSize& size,
                                 VkDeviceMemory& bufferMemory) {
     /* -- Create Buffer Object -- */
 
-    VkBufferCreateInfo bufferInfo = {
+    VkBufferCreateInfo bufferInfo{};
+    bufferInfo = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
 
         .size = size,
@@ -2276,7 +2330,8 @@ void VulkanEngine::createBuffer(const VkDeviceSize& size,
     vkGetBufferMemoryRequirements(this->logicalDevice, buffer,
                                   &memRequirements);
 
-    VkMemoryAllocateInfo allocInfo = {
+    VkMemoryAllocateInfo allocInfo{};
+    allocInfo = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = memRequirements.size,
         .memoryTypeIndex =
@@ -2298,7 +2353,8 @@ VkCommandBuffer
 VulkanEngine::beginSingleTimeCommands(const VkCommandPool& commandPool) {
     /* -- Allocate Temporary Command Buffer -- */
 
-    VkCommandBufferAllocateInfo allocInfo = {
+    VkCommandBufferAllocateInfo allocInfo{};
+    allocInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
         .commandPool = commandPool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
@@ -2310,7 +2366,8 @@ VulkanEngine::beginSingleTimeCommands(const VkCommandPool& commandPool) {
 
     /* -- Begin Recording -- */
 
-    VkCommandBufferBeginInfo beginInfo = {
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
 
         // only going to use this command buffer once
@@ -2329,7 +2386,8 @@ void VulkanEngine::endSingleTimeCommands(const VkCommandBuffer& commandBuffer,
 
     /* -- Execute the Command Buffer -- */
 
-    VkSubmitInfo submitInfo = {
+    VkSubmitInfo submitInfo{};
+    submitInfo = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .commandBufferCount = 1,
         .pCommandBuffers = &commandBuffer,
@@ -2347,7 +2405,8 @@ void VulkanEngine::copyBuffer(const VkBuffer& srcBuffer,
     auto commandBuffer =
         this->beginSingleTimeCommands(this->transferCommandPool);
 
-    VkBufferCopy copyRegion = {
+    VkBufferCopy copyRegion{};
+    copyRegion = {
         .srcOffset = 0, // optional
         .dstOffset = 0, // optional
         .size = size,
@@ -2366,7 +2425,8 @@ void VulkanEngine::copyBufferToImage(const VkBuffer& buffer,
         this->beginSingleTimeCommands(this->transferCommandPool);
 
     // defines which part of the buffer is copied to which part of the image
-    VkBufferImageCopy region = {
+    VkBufferImageCopy region{};
+    region = {
         .bufferOffset = 0,
 
         // for tightly packed pixels, specify 0 for both
@@ -2566,7 +2626,8 @@ void VulkanEngine::createDescriptorPool(void) {
         },
     };
 
-    VkDescriptorPoolCreateInfo poolInfo = {
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
 
         // max number of descriptor sets that may be allocated
@@ -2590,7 +2651,8 @@ void VulkanEngine::createDescriptorSets(void) {
     std::vector<VkDescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT,
                                                this->descriptorSetLayout);
 
-    VkDescriptorSetAllocateInfo allocInfo = {
+    VkDescriptorSetAllocateInfo allocInfo{};
+    allocInfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
 
         .descriptorPool = this->descriptorPool,
@@ -2609,7 +2671,8 @@ void VulkanEngine::createDescriptorSets(void) {
 
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
         // specifies buffer and region w/in it that contains descriptor data
-        VkDescriptorBufferInfo bufferInfo = {
+        VkDescriptorBufferInfo bufferInfo{};
+        bufferInfo = {
             .buffer = this->uniformBuffers.at(i),
             .offset = 0,
             .range = sizeof(UniformBufferObject),
@@ -2619,7 +2682,8 @@ void VulkanEngine::createDescriptorSets(void) {
 
         // create combined image sampler by binding a sampler to an actual image
         // view
-        VkDescriptorImageInfo imageInfo = {
+        VkDescriptorImageInfo imageInfo{};
+        imageInfo = {
             .sampler = this->textureSampler,
             .imageView = this->textureImageView,
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -2673,7 +2737,8 @@ void VulkanEngine::createCommandBuffers(void) {
     // this->commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
 
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
-        VkCommandBufferAllocateInfo allocInfo = {
+        VkCommandBufferAllocateInfo allocInfo{};
+        allocInfo = {
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
 
             .commandPool = this->frameCommandPools.at(i),
@@ -2693,7 +2758,8 @@ void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
                                        const uint32_t imageIndex) {
     /* -- Begin Recording -- */
 
-    VkCommandBufferBeginInfo beginInfo = {
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
 
         // can control when the command buffer can be re-recorded/re-submitted
@@ -2723,7 +2789,8 @@ void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
         },
     };
 
-    VkRenderPassBeginInfo renderPassInfo = {
+    VkRenderPassBeginInfo renderPassInfo{};
+    renderPassInfo = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
 
         // render pass and attachments to bind
@@ -2756,7 +2823,8 @@ void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     // setup now at draw time
 
     // describes the region of the framebuffer output will be rendered to
-    VkViewport viewport = {
+    VkViewport viewport{};
+    viewport = {
         // viewport is usually just the entire framebuffer
         .x = 0.f,
         .y = 0.f,
@@ -2768,7 +2836,8 @@ void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     };
     vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
 
-    VkRect2D scissor = {
+    VkRect2D scissor{};
+    scissor = {
         .offset = {0, 0},
         .extent = this->swapChainExtent,
     };
@@ -2812,12 +2881,14 @@ void VulkanEngine::createSyncObjects(void) {
     // this->renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
     // this->inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
 
-    VkSemaphoreCreateInfo semaphoreInfo = {
+    VkSemaphoreCreateInfo semaphoreInfo{};
+    semaphoreInfo = {
         // current version of the API only uses the sType field
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
     };
 
-    VkFenceCreateInfo fenceInfo = {
+    VkFenceCreateInfo fenceInfo{};
+    fenceInfo = {
         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
 
         // start in signaled state so that the first frame doesn't wait
@@ -2932,7 +3003,8 @@ void VulkanEngine::drawFrame(void) {
     // update uniform buffer objects
     this->updateUniformBuffer(this->currentFrame);
 
-    const VkSubmitInfo submitInfo = {
+    VkSubmitInfo submitInfo{};
+    submitInfo = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
 
         // specify which semaphores to wait on before execution begins and in
@@ -2962,7 +3034,8 @@ void VulkanEngine::drawFrame(void) {
 
     VkSwapchainKHR swapChains[] = {this->swapChain};
 
-    VkPresentInfoKHR presentInfo = {
+    VkPresentInfoKHR presentInfo{};
+    presentInfo = {
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
 
         // wait for command buffers to finish executing
