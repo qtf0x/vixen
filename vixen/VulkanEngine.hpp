@@ -506,6 +506,8 @@ class VulkanEngine {
     void recordCommandBuffer(const VkCommandBuffer& commandBuffer,
                              const uint32_t imageIndex);
 
+    void recordDynamicCommandBuffer(const VkCommandBuffer commandBuffer);
+
     /**
      * Create synchronization primitives (semaphores).
      */

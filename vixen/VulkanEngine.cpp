@@ -1,6 +1,7 @@
 #include "VulkanEngine.hpp"
 #include "ArcballCamera.hpp"
 #include "Utils.hpp"
+#include "vk_images.hpp"
 #include "vk_initializers.hpp"
 
 #include <algorithm> // for clamp, max
@@ -1890,16 +1891,11 @@ void VulkanEngine::generateMipmaps(const VkImage& image,
 
     // we'll reuse this barrier (and most of its initial values) for each
     // transition
-    VkImageMemoryBarrier barrier{};
+    VkImageMemoryBarrier2 barrier{};
     barrier = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .pNext = nullptr,
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
 
-        .srcAccessMask = VK_ACCESS_NONE, // varies
-        .dstAccessMask = VK_ACCESS_NONE, // varies
-
-        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, // varies
-        .newLayout = VK_IMAGE_LAYOUT_UNDEFINED, // varies
+        // stage and access masks vary by mip level (see below)
 
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -1909,12 +1905,20 @@ void VulkanEngine::generateMipmaps(const VkImage& image,
             {
                 .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
 
-                .baseMipLevel = 0, // varies
+                // base mip level varies in loop below
                 .levelCount = 1,
 
                 .baseArrayLayer = 0,
-                .layerCount = 1,
+                .layerCount = VK_REMAINING_ARRAY_LAYERS,
             },
+    };
+
+    VkDependencyInfo depInfo{};
+    depInfo = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+
+        .imageMemoryBarrierCount = 1,
+        .pImageMemoryBarriers = &barrier,
     };
 
     /* -- Begin Recording -- */
@@ -1931,15 +1935,18 @@ void VulkanEngine::generateMipmaps(const VkImage& image,
 
         // wait for transfer writes to finish (either from initial
         // buffer-to-image copy or from previous blit command)
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+
         barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+
         barrier.subresourceRange.baseMipLevel = i - 1;
 
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
-                             nullptr, 1, &barrier);
+        vkCmdPipelineBarrier2(commandBuffer, &depInfo);
 
         /* --  Blit From Previous Level to Current -- */
 
@@ -1983,15 +1990,18 @@ void VulkanEngine::generateMipmaps(const VkImage& image,
         /* -- Transition Previous Level to Shader Source -- */
 
         // wait on transfer reads
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+
         barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
         barrier.subresourceRange.baseMipLevel = i - 1;
 
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
-                             nullptr, 0, nullptr, 1, &barrier);
+        vkCmdPipelineBarrier2(commandBuffer, &depInfo);
 
         // halve the next mip level size
         // Note: For non-square images, once the smaller dimension reaches 1, it
@@ -2003,15 +2013,18 @@ void VulkanEngine::generateMipmaps(const VkImage& image,
     /* -- Transition Very Last Level to Shader Source -- */
 
     // wait on transfer writes
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+
     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
     barrier.subresourceRange.baseMipLevel = mipLevels - 1;
 
-    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
-                         0, nullptr, 1, &barrier);
+    vkCmdPipelineBarrier2(commandBuffer, &depInfo);
 
     /* -- Stop Recording -- */
 
@@ -2076,9 +2089,21 @@ void VulkanEngine::createTextureImage(void) {
     /* -- Copy Staging Buffer to Texture Image -- */
 
     // transition to layout optimal for copying pixels to
-    this->transitionImageLayout(
-        this->textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, this->textureMipLevels);
+    // this->transitionImageLayout(
+    //    this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
+    //    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    //    this->textureMipLevels);
+
+    auto commandBuffer =
+        this->beginSingleTimeCommands(this->graphicsCommandPool);
+
+    vxn::vkutils::transition_image_layout(
+        commandBuffer, this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
+        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        this->textureMipLevels);
+
+    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
+                                this->graphicsQueue);
 
     // perform the copy
     this->copyBufferToImage(stagingBuffer, this->textureImage,
@@ -2181,7 +2206,7 @@ void VulkanEngine::createCommandPools(void) {
 
     const auto graphicsPoolInfo = vxn::vkutils::command_pool_create_info(
         this->queueFamilies.graphicsFamily.value(),
-        VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT);
+        VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
 
     // one global graphics pool
     if (vkCreateCommandPool(this->logicalDevice, &graphicsPoolInfo, nullptr,
@@ -2189,11 +2214,16 @@ void VulkanEngine::createCommandPools(void) {
         throw std::runtime_error("failed to create graphics command pool!");
     }
 
+    const auto framePoolInfo = vxn::vkutils::command_pool_create_info(
+        this->queueFamilies.graphicsFamily.value(),
+        VK_COMMAND_POOL_CREATE_TRANSIENT_BIT |
+            VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT);
+
     // separate graphics pool per frame in flight, since command buffers
     // allocated from a single pool cannot be used concurrently on different
     // threads
     for (auto& pool : this->frameCommandPools) {
-        if (vkCreateCommandPool(this->logicalDevice, &graphicsPoolInfo, nullptr,
+        if (vkCreateCommandPool(this->logicalDevice, &framePoolInfo, nullptr,
                                 &pool) != VK_SUCCESS) {
             throw std::runtime_error("failed to create graphics command pool!");
         }
@@ -2282,9 +2312,19 @@ void VulkanEngine::createDepthResources(void) {
                                                  VK_IMAGE_ASPECT_DEPTH_BIT, 1);
 
     // not really necessary, as we handle this in the render pass on loads
-    this->transitionImageLayout(
-        this->depthImage, depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1);
+    // this->transitionImageLayout(
+    //    this->depthImage, depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,
+    //    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1);
+
+    const auto commandBuffer =
+        this->beginSingleTimeCommands(this->graphicsCommandPool);
+
+    vxn::vkutils::transition_image_layout(
+        commandBuffer, this->depthImage, depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+
+    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
+                                this->graphicsQueue);
 }
 
 uint32_t VulkanEngine::findMemoryType(const uint32_t typeFilter,
@@ -2898,6 +2938,124 @@ void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     }
 }
 
+void VulkanEngine::recordDynamicCommandBuffer(
+    const VkCommandBuffer commandBuffer) {
+    ///* -- Begin Recording -- */
+
+    // const auto beginInfo = vxn::vkutils::command_buffer_begin_info(
+    //     VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+
+    //// put the command buffer in the recording state
+    // if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
+    //     throw std::runtime_error("failed to begin recording command
+    //     buffer!");
+    // }
+
+    ///* -- Start Render Pass -- */
+
+    // std::array<VkClearValue, 2> clearValues = {
+    //     VkClearValue{
+    //         // grey clear for color atachment
+    //         .color = {{0.5f, 0.5f, 0.5f, 1.f}},
+    //     },
+    //     VkClearValue{
+    //         // furthest possible depth (at far view plane) clear depth
+    //         // attachment
+    //         .depthStencil = {1.f, 0},
+    //     },
+    // };
+
+    // VkRenderPassBeginInfo renderPassInfo{};
+    // renderPassInfo = {
+    //     .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+
+    //    // render pass and attachments to bind
+    //    .renderPass = this->renderPass,
+    //    .framebuffer = this->swapChainFramebuffers.at(imageIndex),
+
+    //    // define render area (where shader loads/stores will take place)
+    //    // pixels outside this region will have undefined values
+    //    .renderArea =
+    //        {
+    //            .offset = {0, 0},
+    //            .extent = this->swapChainExtent,
+    //        },
+
+    //    // clear vals used for VK_ATTACHMENT_LOAD_OP_CLEAR
+    //    .clearValueCount = static_cast<uint32_t>(clearValues.size()),
+    //    .pClearValues = clearValues.data(),
+    //};
+
+    // vkCmdBeginRenderPass(commandBuffer, &renderPassInfo,
+    //                      VK_SUBPASS_CONTENTS_INLINE);
+
+    ///* -- Begin Drawing -- */
+
+    //// bind the graphics pipeline
+    // vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+    //                   this->graphicsPipeline);
+
+    //// we're using dynamic state for viewport and scissor, so those need
+    // to be
+    //     // setup now at draw time
+
+    //    // describes the region of the framebuffer output will be rendered to
+    //    VkViewport viewport{};
+    // viewport = {
+    //    // viewport is usually just the entire framebuffer
+    //    .x = 0.f,
+    //    .y = 0.f,
+    //    .width = static_cast<float>(this->swapChainExtent.width),
+    //    .height = static_cast<float>(this->swapChainExtent.height),
+
+    //    .minDepth = 0.f,
+    //    .maxDepth = 1.f,
+    //};
+    // vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+
+    // VkRect2D scissor{};
+    // scissor = {
+    //     .offset = {0, 0},
+    //     .extent = this->swapChainExtent,
+    // };
+    // vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+
+    //// bind vertex, index buffers
+    // VkBuffer vertexBuffers[] = {this->vertexBuffer};
+    // VkDeviceSize offsets[] = {0};
+    // vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
+
+    // vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0,
+    // VK_INDEX_TYPE_UINT32);
+
+    //// bind descriptor set to descriptor in shader
+    // vkCmdBindDescriptorSets(
+    //     commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this->pipelineLayout,
+    //     0, 1, &this->descriptorSets.at(this->currentFrame), 0, nullptr);
+
+    //// issue the draw command
+    //// params: vertexCount, instanceCount, firstVertex, firstInstance
+    //// vkCmdDraw(commandBuffer, static_cast<uint32_t>(vertices.size()), 1,
+    // 0,
+    //     // 0);
+    //     // params: indexCount, instanceCount, firstIndex, vertexOffset,
+    //     // firstInstance
+    //     vkCmdDrawIndexed(commandBuffer,
+    //     static_cast<uint32_t>(indices.size()),
+    //                      1, 0, 0, 0);
+
+    ///* -- End Render Pass -- */
+
+    // vkCmdEndRenderPass(commandBuffer);
+
+    ///* -- End Recording -- */
+
+    //// draw commands don't return anything, have to check for errors at
+    // end if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
+    //     throw std::runtime_error("failed to record command buffers!");
+    // }
+}
+
 void VulkanEngine::createSyncObjects(void) {
     // this->imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
     // this->renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
@@ -3014,6 +3172,7 @@ void VulkanEngine::drawFrame(void) {
 
     vkResetCommandBuffer(cmdBuf, 0);
     this->recordCommandBuffer(cmdBuf, imageIndex);
+    // this->recordDynamicCommandBuffer(cmdBuf);
 
     /* -- Submit the recorded command buffer -- */
 
