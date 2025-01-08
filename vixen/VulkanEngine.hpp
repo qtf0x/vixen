@@ -6,21 +6,24 @@
 // #define GLFW_EXPOSE_NATIVE_WAYLAND
 // #include <GLFW/glfw3native.h>
 
-#include <memory>
-#include <optional>
-#include <vector>
-
-#include <cstdint> // for uint32_t
-#include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
-
 #include "ArcballCam.hpp"
 #include "Vertex.hpp"
+#include "vk_types.hpp"
 
-class LowLevelRenderer {
+class VulkanEngine {
   public:
+    VulkanEngine();
+    ~VulkanEngine();
+
     void run(void);
 
+    uint32_t get_current_frame() const;
+
   private:
+    static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
+    // uint32_t currentFrame = 0;
+    uint32_t frameCounter = 0;
+
     vxn::ArcballCam camera;
     int mouseLeftButtonState = 0;
     double cursorX = 0.f, cursorY = 0.f;
@@ -32,6 +35,7 @@ class LowLevelRenderer {
         VK_NULL_HANDLE; // contains all state for interaction with driver
     VkDebugUtilsMessengerEXT debugMessenger = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    vxn::vkutils::QueueFamilyIndices queueFamilies{};
     VkDevice logicalDevice = VK_NULL_HANDLE;
     VkQueue graphicsQueue = VK_NULL_HANDLE;
     VkQueue presentQueue = VK_NULL_HANDLE;
@@ -53,10 +57,30 @@ class LowLevelRenderer {
 
     VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
     VkCommandPool transferCommandPool = VK_NULL_HANDLE;
-    std::vector<VkCommandBuffer> commandBuffers;
 
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-    std::vector<VkDescriptorSet> descriptorSets;
+
+    /* -- Per-Frame Data -- */
+
+    std::array<VkBuffer, MAX_FRAMES_IN_FLIGHT> uniformBuffers;
+    std::array<VkDeviceMemory, MAX_FRAMES_IN_FLIGHT> uniformBuffersMemory;
+    std::array<void*, MAX_FRAMES_IN_FLIGHT> uniformBuffersMapped;
+
+    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> descriptorSets;
+
+    std::array<VkCommandPool, MAX_FRAMES_IN_FLIGHT> frameCommandPools;
+    std::array<VkCommandBuffer, MAX_FRAMES_IN_FLIGHT> commandBuffers;
+
+    // image acquired from swapchain, ready for rendering
+    std::array<VkSemaphore, MAX_FRAMES_IN_FLIGHT> imageAvailableSemaphores;
+
+    // rendering has finished, presentation can happen
+    std::array<VkSemaphore, MAX_FRAMES_IN_FLIGHT> renderFinishedSemaphores;
+
+    // need to block host to ensure we only render one frame at a time
+    std::array<VkFence, MAX_FRAMES_IN_FLIGHT> inFlightFences;
+
+    /* -------------------- */
 
     uint32_t textureMipLevels = 0;
     VkImage textureImage = VK_NULL_HANDLE;
@@ -69,10 +93,6 @@ class LowLevelRenderer {
     VkBuffer indexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory indexBufferMemory = VK_NULL_HANDLE;
 
-    std::vector<VkBuffer> uniformBuffers;
-    std::vector<VkDeviceMemory> uniformBuffersMemory;
-    std::vector<void*> uniformBuffersMapped;
-
     VkImage depthImage = VK_NULL_HANDLE;
     VkDeviceMemory depthImageMemory = VK_NULL_HANDLE;
     VkImageView depthImageView = VK_NULL_HANDLE;
@@ -81,64 +101,12 @@ class LowLevelRenderer {
     VkDeviceMemory colorImageMemory = VK_NULL_HANDLE;
     VkImageView colorImageView = VK_NULL_HANDLE;
 
-    /* -- Sychronization Primitives -- */
-
-    // image acquired from swapchain, ready for rendering
-    // VkSemaphore imageAvailableSemaphore;
-    std::vector<VkSemaphore> imageAvailableSemaphores;
-
-    // rendering has finished, presentation can happen
-    // VkSemaphore renderFinishedSemaphore;
-    std::vector<VkSemaphore> renderFinishedSemaphores;
-
-    // need to block host to ensure we only render one frame at a time
-    // VkFence inFlightFence;
-    std::vector<VkFence> inFlightFences;
-
     /* -- Assets and Data -- */
 
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
 
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
-
-    /**
-     * Stores indices for each of the available queue families, if any.
-     */
-    struct QueueFamilyIndices {
-        // 0 is obviously a valid queue family index, no guarantees on upper
-        // bound
-        // => just use optional
-        std::optional<uint32_t> graphicsFamily;
-        // it's possible the familes that support drawing and presentation are
-        // different
-        std::optional<uint32_t> presentFamily;
-        std::optional<uint32_t> transferFamily;
-
-        /**
-         * It's likely these will be the same, but we'll treat them as if they
-         * could be different.
-         */
-        bool isComplete(void) const {
-            return this->graphicsFamily.has_value() &&
-                   this->presentFamily.has_value() &&
-                   this->transferFamily.has_value();
-        }
-    };
-
-    /**
-     * Stores information about surface properties for purposes of determining
-     * swap chain support.
-     */
-    struct SwapChainSupportDetails {
-        // basic surface capabilities (min/max number of images in swap chian,
-        // min/max width and height of images)
-        VkSurfaceCapabilitiesKHR capabilities;
-        // surface formats (pixel format, color space)
-        std::vector<VkSurfaceFormatKHR> formats;
-        // available presentation modes
-        std::vector<VkPresentModeKHR> presentModes;
-    };
 
   private:
     /**
@@ -269,7 +237,7 @@ class LowLevelRenderer {
     /**
      * Check which queue families are supported by the device.
      */
-    struct QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
+    vxn::vkutils::QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
 
     /**
      * Determines whether the requested device extensions are supported by the
@@ -285,7 +253,7 @@ class LowLevelRenderer {
     /**
      * Determines surface support properties.
      */
-    struct SwapChainSupportDetails
+    vxn::vkutils::SwapChainSupportDetails
     querySwapChainSupport(VkPhysicalDevice device);
 
     /**
@@ -511,6 +479,11 @@ class LowLevelRenderer {
     void createIndexBuffer(void);
 
     /**
+     * Initializes all the objects that are duplicated per frame in flight.
+     */
+    void createPerFrameObjects();
+
+    /**
      * Creates one uniform buffer per frame in flight.
      */
     void createUniformBuffers(void);
@@ -535,6 +508,9 @@ class LowLevelRenderer {
      */
     void recordCommandBuffer(const VkCommandBuffer& commandBuffer,
                              const uint32_t imageIndex);
+
+    void recordDynamicCommandBuffer(const VkCommandBuffer commandBuffer,
+                                    const uint32_t iamgeIndex);
 
     /**
      * Create synchronization primitives (semaphores).
