@@ -10,6 +10,10 @@
 #include "Vertex.hpp"
 #include "vk_types.hpp"
 
+#include <functional>
+#include <stack>
+#include <string>
+
 class VulkanEngine {
   public:
     VulkanEngine();
@@ -20,6 +24,9 @@ class VulkanEngine {
     uint32_t get_current_frame() const;
 
   private:
+    std::stack<std::function<void()>> deletors;
+    std::stack<std::function<void()>> swapchainDeletors;
+
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
     // uint32_t currentFrame = 0;
     uint32_t frameCounter = 0;
@@ -109,6 +116,9 @@ class VulkanEngine {
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
 
   private:
+    void register_deletor(std::function<void()> deletor,
+                          std::stack<std::function<void()>>& deletorStack);
+
     /**
      * Initialize GLFW and create a window.
      */
@@ -127,13 +137,14 @@ class VulkanEngine {
     void mainLoop(void);
 
     /**
-     * Deallocate any resources used, in reverse order of creation, preferablly.
+     * Deallocate any resources used, in reverse order of creation,
+     * preferablly.
      */
     void cleanup(void);
 
     /**
-     * GLFW callback for window resizes. Has to be static, b/c GLFW doesn't know
-     * about this class.
+     * GLFW callback for window resizes. Has to be static, b/c GLFW doesn't
+     * know about this class.
      */
     static void framebufferResizeCallback(GLFWwindow* window, int width,
                                           int height);
@@ -158,9 +169,9 @@ class VulkanEngine {
         VkDebugUtilsMessengerEXT* pDebugMessenger);
 
     /**
-     * Wrapper to load and call vkDestroyDebugUtilsMessengerEXT. Since it's an
-     * extension function, it does not get loaded automatically and thus we must
-     * look up its address manually.
+     * Wrapper to load and call vkDestroyDebugUtilsMessengerEXT. Since it's
+     * an extension function, it does not get loaded automatically and thus
+     * we must look up its address manually.
      */
     static void DestroyDebugUtilsMessengerEXT(
         const VkInstance instance,
@@ -184,8 +195,8 @@ class VulkanEngine {
     void createInstance(void);
 
     /**
-     * Get a list of extensions required by the application and its subsystems
-     * (i.e., GLFW).
+     * Get a list of extensions required by the application and its
+     * subsystems (i.e., GLFW).
      */
     std::vector<const char*> getRequiredExtensions(void);
 
@@ -196,8 +207,8 @@ class VulkanEngine {
     bool checkExtensionSupport(const std::vector<const char*>& requested);
 
     /**
-     * Determines whether the requested validation layers are supported by the
-     * driver.
+     * Determines whether the requested validation layers are supported by
+     * the driver.
      */
     bool checkValidationLayerSupport(void);
 
@@ -229,8 +240,8 @@ class VulkanEngine {
     void pickPhysicalDevice(void);
 
     /**
-     * Determine if a given physical device is suitable for the operations we
-     * want to perform.
+     * Determine if a given physical device is suitable for the operations
+     * we want to perform.
      */
     bool isDeviceSuitable(const VkPhysicalDevice& device);
 
@@ -240,8 +251,8 @@ class VulkanEngine {
     vxn::vkutils::QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
 
     /**
-     * Determines whether the requested device extensions are supported by the
-     * driver.
+     * Determines whether the requested device extensions are supported by
+     * the driver.
      */
     bool checkDeviceExtensionSupport(VkPhysicalDevice device);
 
@@ -263,8 +274,8 @@ class VulkanEngine {
         const std::vector<VkSurfaceFormatKHR>& availableFormats);
 
     /**
-     * Choose best presentation mode (conditions for "swapping" images to the
-     * screen) from those available.
+     * Choose best presentation mode (conditions for "swapping" images to
+     * the screen) from those available.
      */
     VkPresentModeKHR chooseSwapPresentMode(
         const std::vector<VkPresentModeKHR>& availablePresentModes);
@@ -288,9 +299,9 @@ class VulkanEngine {
     void cleanupSwapChain(void);
 
     /**
-     * Recreate the swap chain and objects that depend on it. Should be called
-     * when the window surface changes such that the swap chain is no longer
-     * compatible with it (e.g., on window resize).
+     * Recreate the swap chain and objects that depend on it. Should be
+     * called when the window surface changes such that the swap chain is no
+     * longer compatible with it (e.g., on window resize).
      */
     void recreateSwapChain(void);
 
@@ -302,22 +313,22 @@ class VulkanEngine {
                                 const uint32_t mipLevels);
 
     /**
-     * Create a basic image view for every image in the swap chian so that we
-     * can use them as color targets.
+     * Create a basic image view for every image in the swap chian so that
+     * we can use them as color targets.
      */
     void createImageViews(void);
 
     /**
      * Create a render pass object. This details the framebuffer attachments
-     * that will be used while rendering, including the number of color/depth
-     * buffers there are, how many samples to use for each, and how their
-     * contents should be handled.
+     * that will be used while rendering, including the number of
+     * color/depth buffers there are, how many samples to use for each, and
+     * how their contents should be handled.
      */
     void createRenderPass(void);
 
     /**
-     * Helper function to build a shader module using bytecode read from SPIR-V
-     * shader.
+     * Helper function to build a shader module using bytecode read from
+     * SPIR-V shader.
      */
     VkShaderModule createShaderModule(const std::vector<std::byte>& code);
 
@@ -333,9 +344,9 @@ class VulkanEngine {
     void createGraphicsPipeline(void);
 
     /**
-     * Create a framebuffer for every image in the swap chain, so that we can
-     * choose the appropriate one at draw time depending on which image is
-     * returned.
+     * Create a framebuffer for every image in the swap chain, so that we
+     * can choose the appropriate one at draw time depending on which image
+     * is returned.
      */
     void createFramebuffers(void);
 
@@ -389,16 +400,16 @@ class VulkanEngine {
     void createCommandPools(void);
 
     /**
-     * Takes a list of candidate formats in order from most desirable to least
-     * desirable and checks which is the first one that is supported.
+     * Takes a list of candidate formats in order from most desirable to
+     * least desirable and checks which is the first one that is supported.
      */
     VkFormat findSupportedFormat(const std::vector<VkFormat>& candidates,
                                  const VkImageTiling& tiling,
                                  const VkFormatFeatureFlags& features);
 
     /**
-     * Select an image format with a depth component that supports usage as a
-     * depth attachment.
+     * Select an image format with a depth component that supports usage as
+     * a depth attachment.
      */
     VkFormat findDepthFormat(void);
 
@@ -420,8 +431,8 @@ class VulkanEngine {
     void createDepthResources(void);
 
     /**
-     * Determine the type of memory to use based on GPU properties, application
-     * requirements.
+     * Determine the type of memory to use based on GPU properties,
+     * application requirements.
      */
     uint32_t findMemoryType(const uint32_t typeFilter,
                             const VkMemoryPropertyFlags& properties);
@@ -437,14 +448,14 @@ class VulkanEngine {
 
     /**
      * Allocate a temporary command buffer from the specified pool, begin
-     * command recording. This command buffer should only be submitted once, by
-     * calling endSingleTimeCommands.
+     * command recording. This command buffer should only be submitted once,
+     * by calling endSingleTimeCommands.
      */
     VkCommandBuffer beginSingleTimeCommands(const VkCommandPool& commandPool);
 
     /**
-     * End recording for temporary command buffer and submit to the specified
-     * pool. Frees the command buffer; do not try to use it after.
+     * End recording for temporary command buffer and submit to the
+     * specified pool. Frees the command buffer; do not try to use it after.
      */
     void endSingleTimeCommands(const VkCommandBuffer& commandBuffer,
                                const VkCommandPool& commandPool,
@@ -463,8 +474,8 @@ class VulkanEngine {
                            const uint32_t width, const uint32_t height);
 
     /**
-     * Use TinyObjLoader to populate the vertices and indices arrays with vertex
-     * data from the mesh file.
+     * Use TinyObjLoader to populate the vertices and indices arrays with
+     * vertex data from the mesh file.
      */
     void loadModel(void);
 

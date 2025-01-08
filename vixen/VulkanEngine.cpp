@@ -7,7 +7,9 @@
 #include <algorithm> // for clamp, max
 #include <array>
 #include <chrono>
-#include <fstream> // for ifstream
+#include <format>
+#include <fstream>    // for ifstream
+#include <functional> // for bind
 #include <iomanip>
 #include <iostream> // for cerr
 #include <limits>   // for numeric_limits
@@ -103,6 +105,12 @@ uint32_t VulkanEngine::get_current_frame() const {
     return this->frameCounter % VulkanEngine::MAX_FRAMES_IN_FLIGHT;
 }
 
+void VulkanEngine::register_deletor(
+    std::function<void()> deletor,
+    std::stack<std::function<void()>>& deletorStack) {
+    deletorStack.push(deletor);
+}
+
 void VulkanEngine::initWindow(void) {
     glfwInit(); // initializes the library (big suprise)
 
@@ -111,6 +119,9 @@ void VulkanEngine::initWindow(void) {
 
     this->window = glfwCreateWindow(WIDTH, HEIGHT, "Hello, antialiasing!",
                                     nullptr, nullptr);
+
+    // this->register_deletor(std::bind(glfwDestroyWindow, this->window),
+    //                        this->deletors);
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
@@ -337,6 +348,11 @@ void VulkanEngine::setupDebugMessenger(void) {
         VK_SUCCESS) {
         throw std::runtime_error("failed to set up debug messenger!");
     }
+
+    // this->register_deletor(std::bind(this->DestroyDebugUtilsMessengerEXT,
+    //                                  this->instance, this->debugMessenger,
+    //                                  VK_NULL_HANDLE),
+    //                        this->deletors);
 }
 
 void VulkanEngine::createInstance(void) {
@@ -398,12 +414,17 @@ void VulkanEngine::createInstance(void) {
     };
 
     // finally, create the instance
-    const VkResult result = vkCreateInstance(
-        &createInfo, /* allocater callback */ nullptr, &this->instance);
-
-    if (result != VK_SUCCESS) {
-        throw std::runtime_error("failed to create instance!");
+    if (vkCreateInstance(&createInfo, /* allocater callback */ nullptr,
+                         &this->instance) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create instance!");
     }
+
+    // vxn::vkutils::create_object<VkInstance>(&createInfo, VK_NULL_HANDLE,
+    // &this->instance);
+
+    // this->register_deletor(
+    //     std::bind(vkDestroyInstance, this->instance, nullptr),
+    //     this->deletors);
 }
 
 std::vector<const char*> VulkanEngine::getRequiredExtensions(void) {
@@ -535,6 +556,10 @@ void VulkanEngine::createSurface(void) {
                                 &this->surface) != VK_SUCCESS) {
         throw std::runtime_error("failed to create window surface!");
     }
+
+    // this->register_deletor(std::bind(vkDestroySurfaceKHR, this->instance,
+    //                                  this->surface, VK_NULL_HANDLE),
+    //                        this->deletors);
 }
 
 VkSampleCountFlagBits
@@ -816,6 +841,10 @@ void VulkanEngine::createLogicalDevice(void) {
         throw std::runtime_error("failed to create logical device!");
     }
 
+    // this->register_deletor(
+    //     std::bind(vkDestroyDevice, this->logicalDevice, VK_NULL_HANDLE),
+    //     this->deletors);
+
     // get handles to the queues created with the device
     // note: we can just use index 0 since we only have one queue per family
     vkGetDeviceQueue(this->logicalDevice,
@@ -1008,6 +1037,9 @@ void VulkanEngine::createSwapChain(void) {
         throw std::runtime_error("failed to create swap chain!");
     }
 
+    // this->register_deletor([this] { this->cleanupSwapChain(); },
+    //                        this->swapchainDeletors);
+
     // retrieve swap chain image handles created by the driver
     // note: we only specified min number of images, driver could make more
     vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
@@ -1122,6 +1154,11 @@ void VulkanEngine::createImageViews(void) {
         this->swapChainImageViews.at(i) = this->createImageView(
             this->swapChainImages.at(i), this->swapChainImageFormat,
             VK_IMAGE_ASPECT_COLOR_BIT, 1);
+
+        // this->register_deletor(
+        //     std::bind(vkDestroyImageView, this->logicalDevice,
+        //               this->swapChainImageViews.at(i), VK_NULL_HANDLE),
+        //     this->swapchainDeletors);
     }
 }
 
@@ -1273,6 +1310,11 @@ void VulkanEngine::createRenderPass(void) {
                            &this->renderPass) != VK_SUCCESS) {
         throw std::runtime_error("failed to create render pass!");
     }
+
+    // this->register_deletor(std::bind(vkDestroyRenderPass,
+    // this->logicalDevice,
+    //                                  this->renderPass, VK_NULL_HANDLE),
+    //                        this->deletors);
 }
 
 VkShaderModule
@@ -1332,6 +1374,12 @@ void VulkanEngine::createDescriptorSetLayout(void) {
                                     &descriptorSetLayout) != VK_SUCCESS) {
         throw std::runtime_error("failed to create descriptor set layout!");
     }
+
+    // this->register_deletor(std::bind(vkDestroyDescriptorSetLayout,
+    //                                  this->logicalDevice,
+    //                                  this->descriptorSetLayout,
+    //                                  VK_NULL_HANDLE),
+    //                        this->deletors);
 }
 
 void VulkanEngine::createGraphicsPipeline(void) {
@@ -1632,6 +1680,11 @@ void VulkanEngine::createGraphicsPipeline(void) {
         throw std::runtime_error("failed to create pipeline layout!");
     }
 
+    // this->register_deletor(std::bind(vkDestroyPipelineLayout,
+    //                                  this->logicalDevice,
+    //                                  this->pipelineLayout, VK_NULL_HANDLE),
+    //                        this->deletors);
+
     /* ----------------- */
     /* The Full Pipeline */
     /* ----------------- */
@@ -1671,6 +1724,10 @@ void VulkanEngine::createGraphicsPipeline(void) {
                                   &this->graphicsPipeline) != VK_SUCCESS) {
         throw std::runtime_error("failed to create graphics pipeline!");
     }
+
+    // this->register_deletor(std::bind(vkDestroyPipeline, this->logicalDevice,
+    //                                  this->graphicsPipeline, VK_NULL_HANDLE),
+    //                        this->deletors);
 
     // we're allowed to delete the shader modules once the pipeline is created
     vkDestroyShaderModule(this->logicalDevice, fragShaderModule, nullptr);
@@ -2994,8 +3051,10 @@ void VulkanEngine::recordDynamicCommandBuffer(
         .layerCount = VK_REMAINING_ARRAY_LAYERS,
     };
 
-    vkCmdClearColorImage(commandBuffer, this->swapChainImages.at(imageIndex),
-                         VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1, &clearRange);
+    auto func = (PFN_vkCmdClearColorImage)vkGetDeviceProcAddr(
+        this->logicalDevice, "vkCmdClearColorImage");
+    func(commandBuffer, this->swapChainImages.at(imageIndex),
+         VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1, &clearRange);
 
     /* -- Transition Image Layout for Presentation -- */
 
