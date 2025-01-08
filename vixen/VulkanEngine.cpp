@@ -99,6 +99,10 @@ VulkanEngine::~VulkanEngine() { this->cleanup(); }
 
 void VulkanEngine::run(void) { this->mainLoop(); }
 
+uint32_t VulkanEngine::get_current_frame() const {
+    return this->frameCounter % VulkanEngine::MAX_FRAMES_IN_FLIGHT;
+}
+
 void VulkanEngine::initWindow(void) {
     glfwInit(); // initializes the library (big suprise)
 
@@ -880,11 +884,11 @@ VkPresentModeKHR VulkanEngine::chooseSwapPresentMode(
     // check if mailbox mode (triple buffering) is available to improve latency
     // Note: Having the framerate unlocked like this seems to fuck up my laptop.
     // Double buffering is much smoother.
-    for (const auto& availablePresentMode : availablePresentModes) {
-        if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
-            return availablePresentMode;
-        }
-    }
+    //for (const auto& availablePresentMode : availablePresentModes) {
+    //    if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
+    //        return availablePresentMode;
+    //    }
+    //}
 
     // the only present mode guaranteed to exist (vertical sync)
     return VK_PRESENT_MODE_FIFO_KHR;
@@ -952,7 +956,8 @@ void VulkanEngine::createSwapChain(void) {
         .imageColorSpace = surfaceFormat.colorSpace,
         .imageExtent = extent,
         .imageArrayLayers = 1, // only relevant for stereoscopic 3D (lmao)
-        .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                      VK_IMAGE_USAGE_TRANSFER_DST_BIT,
 
         // transforms (rotations, flips, etc.) can be applied to entire image
         // we'll just leave them alone, though
@@ -2915,7 +2920,7 @@ void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
     // bind descriptor set to descriptor in shader
     vkCmdBindDescriptorSets(
         commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this->pipelineLayout, 0,
-        1, &this->descriptorSets.at(this->currentFrame), 0, nullptr);
+        1, &this->descriptorSets.at(this->get_current_frame()), 0, nullptr);
 
     // issue the draw command
     // params: vertexCount, instanceCount, firstVertex, firstInstance
@@ -2939,19 +2944,25 @@ void VulkanEngine::recordCommandBuffer(const VkCommandBuffer& commandBuffer,
 }
 
 void VulkanEngine::recordDynamicCommandBuffer(
-    const VkCommandBuffer commandBuffer) {
-    ///* -- Begin Recording -- */
+    const VkCommandBuffer commandBuffer, const uint32_t imageIndex) {
+    /* -- Begin Recording -- */
 
-    // const auto beginInfo = vxn::vkutils::command_buffer_begin_info(
-    //     VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+    const auto beginInfo = vxn::vkutils::command_buffer_begin_info(
+        VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 
-    //// put the command buffer in the recording state
-    // if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
-    //     throw std::runtime_error("failed to begin recording command
-    //     buffer!");
-    // }
+    // put the command buffer in the recording state
+    if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
+        throw std::runtime_error("failed to begin recording command buffer!");
+    }
 
-    ///* -- Start Render Pass -- */
+    /* -- Transition Image Layout for Rendering -- */
+
+    vxn::vkutils::transition_image_layout(
+        commandBuffer, this->swapChainImages.at(imageIndex),
+        this->swapChainImageFormat, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_GENERAL);
+
+    /* -- Clear Image Color -- */
 
     // std::array<VkClearValue, 2> clearValues = {
     //     VkClearValue{
@@ -2965,48 +2976,51 @@ void VulkanEngine::recordDynamicCommandBuffer(
     //     },
     // };
 
-    // VkRenderPassBeginInfo renderPassInfo{};
-    // renderPassInfo = {
-    //     .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+    // clear color uses frame counter to flash every 120 frames
+    VkClearColorValue clearValue = {{
+        0.f,
+        0.f,
+        std::abs(std::sin(this->frameCounter / 120.f)),
+        1.f,
+    }};
 
-    //    // render pass and attachments to bind
-    //    .renderPass = this->renderPass,
-    //    .framebuffer = this->swapChainFramebuffers.at(imageIndex),
+    VkImageSubresourceRange clearRange{};
+    clearRange = {
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
 
-    //    // define render area (where shader loads/stores will take place)
-    //    // pixels outside this region will have undefined values
-    //    .renderArea =
-    //        {
-    //            .offset = {0, 0},
-    //            .extent = this->swapChainExtent,
-    //        },
+        .baseMipLevel = 0,
+        .levelCount = VK_REMAINING_MIP_LEVELS,
+        .baseArrayLayer = 0,
+        .layerCount = VK_REMAINING_ARRAY_LAYERS,
+    };
 
-    //    // clear vals used for VK_ATTACHMENT_LOAD_OP_CLEAR
-    //    .clearValueCount = static_cast<uint32_t>(clearValues.size()),
-    //    .pClearValues = clearValues.data(),
-    //};
+    vkCmdClearColorImage(commandBuffer, this->swapChainImages.at(imageIndex),
+                         VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1, &clearRange);
 
-    // vkCmdBeginRenderPass(commandBuffer, &renderPassInfo,
-    //                      VK_SUBPASS_CONTENTS_INLINE);
+    /* -- Transition Image Layout for Presentation -- */
 
-    ///* -- Begin Drawing -- */
+    vxn::vkutils::transition_image_layout(
+        commandBuffer, this->swapChainImages.at(imageIndex),
+        this->swapChainImageFormat, VK_IMAGE_LAYOUT_GENERAL,
+        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+
+    /* -- Begin Drawing -- */
 
     //// bind the graphics pipeline
     // vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
     //                   this->graphicsPipeline);
 
-    //// we're using dynamic state for viewport and scissor, so those need
-    // to be
-    //     // setup now at draw time
+    //// we're using dynamic state for viewport and scissor, so those need to be
+    //// setup now at draw time
 
-    //    // describes the region of the framebuffer output will be rendered to
-    //    VkViewport viewport{};
+    //// describes the region of the framebuffer output will be rendered to
+    // VkViewport viewport{};
     // viewport = {
-    //    // viewport is usually just the entire framebuffer
-    //    .x = 0.f,
-    //    .y = 0.f,
-    //    .width = static_cast<float>(this->swapChainExtent.width),
-    //    .height = static_cast<float>(this->swapChainExtent.height),
+    //     // viewport is usually just the entire framebuffer
+    //     .x = 0.f,
+    //     .y = 0.f,
+    //     .width = static_cast<float>(this->swapChainExtent.width),
+    //     .height = static_cast<float>(this->swapChainExtent.height),
 
     //    .minDepth = 0.f,
     //    .maxDepth = 1.f,
@@ -3031,29 +3045,28 @@ void VulkanEngine::recordDynamicCommandBuffer(
     //// bind descriptor set to descriptor in shader
     // vkCmdBindDescriptorSets(
     //     commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this->pipelineLayout,
-    //     0, 1, &this->descriptorSets.at(this->currentFrame), 0, nullptr);
+    //     0, 1, &this->descriptorSets.at(this->get_current_frame()), 0,
+    //     nullptr);
 
     //// issue the draw command
     //// params: vertexCount, instanceCount, firstVertex, firstInstance
-    //// vkCmdDraw(commandBuffer, static_cast<uint32_t>(vertices.size()), 1,
+    //// vkCmdDraw(commandBuffer, static_cast<uint32_t>(vertices.size()),
+    /// 1,0,0); / params: indexCount, instanceCount, firstIndex, vertexOffset, /
+    /// firstInstance
+    // vkCmdDrawIndexed(commandBuffer, static_cast<uint32_t>(indices.size()), 1,
     // 0,
-    //     // 0);
-    //     // params: indexCount, instanceCount, firstIndex, vertexOffset,
-    //     // firstInstance
-    //     vkCmdDrawIndexed(commandBuffer,
-    //     static_cast<uint32_t>(indices.size()),
-    //                      1, 0, 0, 0);
+    //                  0, 0);
 
-    ///* -- End Render Pass -- */
+    /* -- End Render Pass -- */
 
     // vkCmdEndRenderPass(commandBuffer);
 
-    ///* -- End Recording -- */
+    /* -- End Recording -- */
 
-    //// draw commands don't return anything, have to check for errors at
-    // end if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
-    //     throw std::runtime_error("failed to record command buffers!");
-    // }
+    // draw commands don't return anything, have to check for errors at end
+    if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
+        throw std::runtime_error("failed to record command buffers!");
+    }
 }
 
 void VulkanEngine::createSyncObjects(void) {
@@ -3132,7 +3145,7 @@ void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
     // ubo.proj[1][1] *= -1;
     ubo.proj = clip * ubo.proj;
 
-    memcpy(this->uniformBuffersMapped.at(this->currentFrame), &ubo,
+    memcpy(this->uniformBuffersMapped.at(this->get_current_frame()), &ubo,
            sizeof(ubo));
 }
 
@@ -3142,16 +3155,16 @@ void VulkanEngine::drawFrame(void) {
     // fourth param: wait for *all* fences in array (VK_FALSE => wait for *any*)
     // fifth param: timeout
     vkWaitForFences(this->logicalDevice, 1,
-                    &this->inFlightFences.at(this->currentFrame), VK_TRUE,
-                    std::numeric_limits<uint64_t>::max());
+                    &this->inFlightFences.at(this->get_current_frame()),
+                    VK_TRUE, std::numeric_limits<uint64_t>::max());
     /* -- Acquire an image from the swap chain -- */
 
     uint32_t imageIndex = 0; // index into, e.g., this->swapChainImages
     VkResult res = vkAcquireNextImageKHR(
         this->logicalDevice, this->swapChain,
         std::numeric_limits<uint64_t>::max(),
-        this->imageAvailableSemaphores.at(this->currentFrame), VK_NULL_HANDLE,
-        &imageIndex);
+        this->imageAvailableSemaphores.at(this->get_current_frame()),
+        VK_NULL_HANDLE, &imageIndex);
 
     // check if swap chain still compatible with surface
     if (res == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -3164,15 +3177,16 @@ void VulkanEngine::drawFrame(void) {
 
     // only reset the fence if we are submitting work
     vkResetFences(this->logicalDevice, 1,
-                  &this->inFlightFences.at(this->currentFrame));
+                  &this->inFlightFences.at(this->get_current_frame()));
 
     /* -- Record a command buffer which draws the scene onto that image -- */
 
-    const auto cmdBuf = this->commandBuffers.at(this->currentFrame);
+    const auto commandBuffer =
+        this->commandBuffers.at(this->get_current_frame());
 
-    vkResetCommandBuffer(cmdBuf, 0);
-    this->recordCommandBuffer(cmdBuf, imageIndex);
-    // this->recordDynamicCommandBuffer(cmdBuf);
+    vkResetCommandBuffer(commandBuffer, 0);
+    // this->recordCommandBuffer(cmdBuf, imageIndex);
+    this->recordDynamicCommandBuffer(commandBuffer, imageIndex);
 
     /* -- Submit the recorded command buffer -- */
 
@@ -3180,41 +3194,61 @@ void VulkanEngine::drawFrame(void) {
     // available (preceding stages could be executed while waiting)
     // Note: These arrays have a direct correspondence. We could wait at
     // multiple different stages on different semaphores.
-    const VkSemaphore waitSemaphores[] = {
-        this->imageAvailableSemaphores.at(this->currentFrame)};
-    const VkPipelineStageFlags waitStages[] = {
-        /* note that we could also use VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT */
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
+    // const VkSemaphore waitSemaphores[] = {
+    //    this->imageAvailableSemaphores.at(this->get_current_frame())};
+    // const VkPipelineStageFlags waitStages[] = {
+    //    /* note that we could also use VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT */
+    //    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
 
-    const VkSemaphore signalSemaphores[] = {
-        this->renderFinishedSemaphores.at(this->currentFrame)};
+    const auto waitInfo = vxn::vkutils::semaphore_submit_info(
+        this->imageAvailableSemaphores.at(this->get_current_frame()),
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+
+    // const VkSemaphore signalSemaphores[] = {
+    //     this->renderFinishedSemaphores.at(this->get_current_frame())};
+
+    // we'll signal the other semaphore at the end of the graphics pipeline,
+    // when rendering is finished
+    const auto signalInfo = vxn::vkutils::semaphore_submit_info(
+        this->renderFinishedSemaphores.at(this->get_current_frame()),
+        VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT);
+
+    const auto commandInfo =
+        vxn::vkutils::command_buffer_submit_info(commandBuffer);
 
     // update uniform buffer objects
-    this->updateUniformBuffer(this->currentFrame);
+    // this->updateUniformBuffer(this->get_current_frame());
 
-    VkSubmitInfo submitInfo{};
-    submitInfo = {
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+    // VkSubmitInfo submitInfo{};
+    // submitInfo = {
+    //     .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
 
-        // specify which semaphores to wait on before execution begins and in
-        // which stage(s) of the pipeline to wait
-        .waitSemaphoreCount = 1,
-        .pWaitSemaphores = waitSemaphores,
-        .pWaitDstStageMask = waitStages,
+    //    // specify which semaphores to wait on before execution begins and in
+    //    // which stage(s) of the pipeline to wait
+    //    .waitSemaphoreCount = 1,
+    //    .pWaitSemaphores = waitSemaphores,
+    //    .pWaitDstStageMask = waitStages,
 
-        // which command buffers to submit for execution
-        .commandBufferCount = 1,
-        .pCommandBuffers = &cmdBuf,
+    //    // which command buffers to submit for execution
+    //    .commandBufferCount = 1,
+    //    .pCommandBuffers = &cmdBuf,
 
-        // which semaphores to signal once command buffers finish execution
-        .signalSemaphoreCount = 1,
-        .pSignalSemaphores = signalSemaphores,
-    };
+    //    // which semaphores to signal once command buffers finish execution
+    //    .signalSemaphoreCount = 1,
+    //    .pSignalSemaphores = signalSemaphores,
+    //};
+
+    std::vector<VkSemaphoreSubmitInfo> waitInfos = {waitInfo};
+    std::vector<VkSemaphoreSubmitInfo> signalInfos = {signalInfo};
+    std::vector<VkCommandBufferSubmitInfo> commandInfos = {commandInfo};
+
+    const auto submitInfo =
+        vxn::vkutils::submit_info(waitInfos, commandInfos, signalInfos);
 
     // fence will be signaled when the command buffers finish execution (i.e.,
     // when it's safe to re-use the buffers)
-    if (vkQueueSubmit(this->graphicsQueue, 1, &submitInfo,
-                      this->inFlightFences.at(this->currentFrame)) !=
+    if (vkQueueSubmit2(this->graphicsQueue, 1, &submitInfo,
+                       this->inFlightFences.at(this->get_current_frame())) !=
         VK_SUCCESS) {
         throw std::runtime_error("failed to submit draw command buffer!");
     }
@@ -3226,10 +3260,11 @@ void VulkanEngine::drawFrame(void) {
     VkPresentInfoKHR presentInfo{};
     presentInfo = {
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .pNext = VK_NULL_HANDLE,
 
         // wait for command buffers to finish executing
         .waitSemaphoreCount = 1,
-        .pWaitSemaphores = signalSemaphores,
+        .pWaitSemaphores = &signalInfo.semaphore,
 
         // swap chains to present to, indices of image(s)
         .swapchainCount = 1,
@@ -3253,5 +3288,6 @@ void VulkanEngine::drawFrame(void) {
     }
 
     // advance to the next frame
-    ++this->currentFrame %= MAX_FRAMES_IN_FLIGHT;
+    //++this->get_current_frame() %= MAX_FRAMES_IN_FLIGHT;
+    ++this->frameCounter;
 }

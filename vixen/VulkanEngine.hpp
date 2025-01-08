@@ -17,9 +17,12 @@ class VulkanEngine {
 
     void run(void);
 
+    uint32_t get_current_frame() const;
+
   private:
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
-    uint32_t currentFrame = 0;
+    // uint32_t currentFrame = 0;
+    uint32_t frameCounter = 0;
 
     vxn::ArcballCam camera;
     int mouseLeftButtonState = 0;
@@ -506,7 +509,8 @@ class VulkanEngine {
     void recordCommandBuffer(const VkCommandBuffer& commandBuffer,
                              const uint32_t imageIndex);
 
-    void recordDynamicCommandBuffer(const VkCommandBuffer commandBuffer);
+    void recordDynamicCommandBuffer(const VkCommandBuffer commandBuffer,
+                                    const uint32_t iamgeIndex);
 
     /**
      * Create synchronization primitives (semaphores).

@@ -2,6 +2,8 @@
 
 namespace vxn::vkutils {
 
+/* -- Command Pools and Buffers -- */
+
 VkCommandPoolCreateInfo
 command_pool_create_info(const uint32_t queueFamilyIndex,
                          VkCommandPoolCreateFlags flags /*= 0*/) {
@@ -38,6 +40,19 @@ command_buffer_begin_info(const VkCommandBufferUsageFlags flags /*= 0*/) {
     };
 }
 
+VkCommandBufferSubmitInfo
+command_buffer_submit_info(const VkCommandBuffer commandBuffer) {
+    return {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+        .pNext = VK_NULL_HANDLE,
+
+        .commandBuffer = commandBuffer,
+        .deviceMask = 0,
+    };
+}
+
+/* -- Synchronization Objects -- */
+
 VkSemaphoreCreateInfo
 semaphore_create_info(const VkSemaphoreCreateFlags flags /*= 0*/) {
     return {
@@ -48,12 +63,49 @@ semaphore_create_info(const VkSemaphoreCreateFlags flags /*= 0*/) {
     };
 }
 
+VkSemaphoreSubmitInfo
+semaphore_submit_info(const VkSemaphore semaphore,
+                      const VkPipelineStageFlags2 stageMask) {
+    return {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+        .pNext = VK_NULL_HANDLE,
+
+        .semaphore = semaphore,
+        .value = 1, // for timeline semaphores
+        .stageMask = stageMask,
+        .deviceIndex = 0, // for multi-gpu semaphores
+    };
+}
+
 VkFenceCreateInfo fence_create_info(const VkFenceCreateFlags flags /*= 0*/) {
     return {
         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
         .pNext = VK_NULL_HANDLE,
 
         .flags = flags,
+    };
+}
+
+VkSubmitInfo2
+submit_info(const std::vector<VkSemaphoreSubmitInfo>& waitSemaphoreInfos,
+            const std::vector<VkCommandBufferSubmitInfo>& commandBufferInfos,
+            const std::vector<VkSemaphoreSubmitInfo>& signalSemaphoreInfos) {
+    return {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+        .pNext = VK_NULL_HANDLE,
+        .flags = 0,
+
+        .waitSemaphoreInfoCount =
+            static_cast<uint32_t>(waitSemaphoreInfos.size()),
+        .pWaitSemaphoreInfos = waitSemaphoreInfos.data(),
+
+        .commandBufferInfoCount =
+            static_cast<uint32_t>(commandBufferInfos.size()),
+        .pCommandBufferInfos = commandBufferInfos.data(),
+
+        .signalSemaphoreInfoCount =
+            static_cast<uint32_t>(signalSemaphoreInfos.size()),
+        .pSignalSemaphoreInfos = signalSemaphoreInfos.data(),
     };
 }
 
