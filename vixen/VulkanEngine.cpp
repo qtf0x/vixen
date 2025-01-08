@@ -884,7 +884,7 @@ VkPresentModeKHR VulkanEngine::chooseSwapPresentMode(
     // check if mailbox mode (triple buffering) is available to improve latency
     // Note: Having the framerate unlocked like this seems to fuck up my laptop.
     // Double buffering is much smoother.
-    //for (const auto& availablePresentMode : availablePresentModes) {
+    // for (const auto& availablePresentMode : availablePresentModes) {
     //    if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
     //        return availablePresentMode;
     //    }
@@ -3238,9 +3238,9 @@ void VulkanEngine::drawFrame(void) {
     //    .pSignalSemaphores = signalSemaphores,
     //};
 
-    std::vector<VkSemaphoreSubmitInfo> waitInfos = {waitInfo};
-    std::vector<VkSemaphoreSubmitInfo> signalInfos = {signalInfo};
-    std::vector<VkCommandBufferSubmitInfo> commandInfos = {commandInfo};
+    const std::vector<VkSemaphoreSubmitInfo> waitInfos = {waitInfo};
+    const std::vector<VkSemaphoreSubmitInfo> signalInfos = {signalInfo};
+    const std::vector<VkCommandBufferSubmitInfo> commandInfos = {commandInfo};
 
     const auto submitInfo =
         vxn::vkutils::submit_info(waitInfos, commandInfos, signalInfos);
@@ -3255,7 +3255,7 @@ void VulkanEngine::drawFrame(void) {
 
     /* -- Present the swap chain image -- */
 
-    VkSwapchainKHR swapChains[] = {this->swapChain};
+    const std::vector<VkSwapchainKHR> swapChains = {this->swapChain};
 
     VkPresentInfoKHR presentInfo{};
     presentInfo = {
@@ -3267,8 +3267,8 @@ void VulkanEngine::drawFrame(void) {
         .pWaitSemaphores = &signalInfo.semaphore,
 
         // swap chains to present to, indices of image(s)
-        .swapchainCount = 1,
-        .pSwapchains = swapChains,
+        .swapchainCount = static_cast<uint32_t>(swapChains.size()),
+        .pSwapchains = swapChains.data(),
         .pImageIndices = &imageIndex,
 
         // not necessary when using a single swap chain, ofc
