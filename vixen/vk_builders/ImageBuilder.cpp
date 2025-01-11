@@ -1,5 +1,6 @@
 #include "ImageBuilder.hpp"
 
+#include <format>
 #include <functional> // for function, bind
 #include <stdexcept>  // for logic_error, runtime_error
 
@@ -27,6 +28,11 @@ AllocatedImage ImageBuilder::build() const {
                                              string_VkResult(result)));
     }
 
+    // AllocatedImage stores a few key details for later
+    image.extent = this->_createInfo.extent;
+    image.format = this->_createInfo.format;
+
+    // push delete functor
     if (this->_deletors) {
         this->_deletors->push(std::bind(vmaDestroyImage, this->_allocator,
                                         image.image, image.allocation));
@@ -37,10 +43,9 @@ AllocatedImage ImageBuilder::build() const {
 
 /* Option Setters ----------------------------------------------------------- */
 
-ImageBuilder&
-ImageBuilder::deletion_stack(std::stack<std::function<void()>>& deletors) {
-    this->_deletors =
-        std::make_shared<std::stack<std::function<void()>>>(deletors);
+ImageBuilder& ImageBuilder::deletion_stack(
+    std::shared_ptr<std::stack<std::function<void()>>> deletors) {
+    this->_deletors = deletors;
     return *this;
 }
 
@@ -89,6 +94,12 @@ ImageBuilder& ImageBuilder::extent(const uint32_t width,
     return *this;
 }
 
+/* -- REQUIRED -- */
+ImageBuilder& ImageBuilder::extent(const VkExtent2D extent) {
+    this->extent(extent.width, extent.height);
+    return *this;
+}
+
 ImageBuilder& ImageBuilder::mipLevels(const uint32_t mipLevels) {
     this->_createInfo.mipLevels = mipLevels;
     return *this;
@@ -121,6 +132,16 @@ ImageBuilder& ImageBuilder::usage(const VkImageUsageFlagBits usage_bit) {
 
 ImageBuilder& ImageBuilder::sharingMode(const VkSharingMode sharingMode) {
     this->_createInfo.sharingMode = sharingMode;
+    return *this;
+}
+
+ImageBuilder& ImageBuilder::sharingMode_exclusive() {
+    this->sharingMode(VK_SHARING_MODE_EXCLUSIVE);
+    return *this;
+}
+
+ImageBuilder& ImageBuilder::sharingMode_concurrent() {
+    this->sharingMode(VK_SHARING_MODE_CONCURRENT);
     return *this;
 }
 

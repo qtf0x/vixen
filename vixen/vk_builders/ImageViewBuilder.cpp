@@ -1,5 +1,6 @@
 #include "ImageViewBuilder.hpp"
 
+#include <format>
 #include <functional> // for function, bind
 #include <stdexcept>  // for logic_error, runtime_error
 
@@ -27,6 +28,7 @@ VkImageView ImageViewBuilder::build() const {
                                              string_VkResult(result)));
     }
 
+    // push delete functor
     if (this->_deletors) {
         this->_deletors->push(std::bind(vkDestroyImageView, this->_device,
                                         imageView, this->_allocator));
@@ -37,16 +39,25 @@ VkImageView ImageViewBuilder::build() const {
 
 /* Option Setters ----------------------------------------------------------- */
 
+/* -- REQUIRED -- */
+ImageViewBuilder& ImageViewBuilder::allocatedImage(const AllocatedImage image) {
+    this->_createInfo.format = image.format;
+    this->_requiredOptions.set(OPTION_FORMAT);
+    this->_createInfo.image = image.image;
+    this->_requiredOptions.set(OPTION_IMAGE);
+
+    return *this;
+}
+
 ImageViewBuilder&
 ImageViewBuilder::allocator(const VkAllocationCallbacks* allocator) {
     this->_allocator = allocator;
     return *this;
 }
 
-ImageViewBuilder&
-ImageViewBuilder::deletion_stack(std::stack<std::function<void()>>& deletors) {
-    this->_deletors =
-        std::make_shared<std::stack<std::function<void()>>>(deletors);
+ImageViewBuilder& ImageViewBuilder::deletion_stack(
+    std::shared_ptr<std::stack<std::function<void()>>> deletors) {
+    this->_deletors = deletors;
     return *this;
 }
 
@@ -69,7 +80,7 @@ ImageViewBuilder::flag(const VkImageViewCreateFlagBits flag_bit) {
 /* -- REQUIRED -- */
 ImageViewBuilder& ImageViewBuilder::image(const VkImage image) {
     this->_createInfo.image = image;
-    this->_requiredOptions.set(OPTION_IMAGE) = true;
+    this->_requiredOptions.set(OPTION_IMAGE);
     return *this;
 }
 
@@ -81,7 +92,7 @@ ImageViewBuilder& ImageViewBuilder::viewType(const VkImageViewType viewType) {
 /* -- REQUIRED -- */
 ImageViewBuilder& ImageViewBuilder::format(const VkFormat format) {
     this->_createInfo.format = format;
-    this->_requiredOptions.set(OPTION_FORMAT) = true;
+    this->_requiredOptions.set(OPTION_FORMAT);
     return *this;
 }
 
@@ -101,7 +112,7 @@ ImageViewBuilder& ImageViewBuilder::subresourceRange(
 ImageViewBuilder&
 ImageViewBuilder::aspectMask(const VkImageAspectFlags aspectMask) {
     this->_createInfo.subresourceRange.aspectMask = aspectMask;
-    this->_requiredOptions.set(OPTION_ASPECT) = true;
+    this->_requiredOptions.set(OPTION_ASPECT);
     return *this;
 }
 
@@ -109,7 +120,7 @@ ImageViewBuilder::aspectMask(const VkImageAspectFlags aspectMask) {
 ImageViewBuilder&
 ImageViewBuilder::aspect(const VkImageAspectFlagBits aspect_bit) {
     this->_createInfo.subresourceRange.aspectMask |= aspect_bit;
-    this->_requiredOptions.set(OPTION_ASPECT) = true;
+    this->_requiredOptions.set(OPTION_ASPECT);
     return *this;
 }
 

@@ -16,7 +16,6 @@
 #include "../vk_types.hpp"
 
 #include <bitset>
-#include <format>
 #include <functional> // for function
 #include <memory>     // for shared_ptr
 #include <stack>
@@ -28,9 +27,8 @@ class ImageViewBuilder {
   public:
     ImageViewBuilder(const VkDevice device) : _device{device} {
         if (!device) {
-            throw std::invalid_argument(std::format(
-                "Invalid device handle passed to ImageViewBuilder [{:X}]",
-                device));
+            throw std::invalid_argument(
+                "Invalid device handle passed to ImageViewBuilder");
         }
     };
 
@@ -55,7 +53,13 @@ class ImageViewBuilder {
      * will access the stack through a shared_ptr object.
      */
     ImageViewBuilder&
-    deletion_stack(std::stack<std::function<void()>>& deletors);
+    deletion_stack(std::shared_ptr<std::stack<std::function<void()>>> deletors);
+
+    /**
+     * Helper to match image view to already-allocated image object. Extracts
+     * and matches the format. The user still needs to select an aspect to view.
+     */
+    ImageViewBuilder& allocatedImage(const AllocatedImage image);
 
     /* Image Create Info ---------------------------------------------------- */
 

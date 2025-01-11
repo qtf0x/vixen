@@ -16,7 +16,6 @@
 #include "../vk_types.hpp"
 
 #include <bitset>
-#include <format>
 #include <functional> // for function
 #include <memory>     // for shared_ptr
 #include <stack>
@@ -28,8 +27,8 @@ class ImageBuilder {
   public:
     ImageBuilder(const VmaAllocator allocator) : _allocator{allocator} {
         if (!allocator) {
-            throw std::invalid_argument(std::format(
-                "Invalid allocator passed to ImageBuilder [{:X}]", allocator));
+            throw std::invalid_argument(
+                "Invalid allocator passed to ImageBuilder");
         }
     };
 
@@ -47,7 +46,8 @@ class ImageBuilder {
      * object will be pushed upon calling ImageBuilder::build. This class
      * will access the stack through a shared_ptr object.
      */
-    ImageBuilder& deletion_stack(std::stack<std::function<void()>>& deletors);
+    ImageBuilder&
+    deletion_stack(std::shared_ptr<std::stack<std::function<void()>>> deletors);
 
     /* Image Create Info ---------------------------------------------------- */
 
@@ -59,6 +59,7 @@ class ImageBuilder {
     ImageBuilder& format(const VkFormat format);
     ImageBuilder& extent(const VkExtent3D extent);
     ImageBuilder& extent(const uint32_t width, const uint32_t height);
+    ImageBuilder& extent(const VkExtent2D extent);
 
     ImageBuilder& mipLevels(const uint32_t mipLevels);
     ImageBuilder& arrayLayers(const uint32_t arrayLayers);
@@ -70,6 +71,8 @@ class ImageBuilder {
     ImageBuilder& usage(const VkImageUsageFlagBits usage_bit);
 
     ImageBuilder& sharingMode(const VkSharingMode sharingMode);
+    ImageBuilder& sharingMode_exclusive();
+    ImageBuilder& sharingMode_concurrent();
     ImageBuilder& queueFamilyIndexCount(const uint32_t queueFamilyIndexCount);
     ImageBuilder&
     pQueueFamilyIndices(const uint32_t* const pQueueFamilyIndices);
