@@ -1,5 +1,7 @@
 #include "vk_images.hpp"
 
+#include <stdexcept> // for invalid_argument
+
 namespace vxn::vkutils {
 
 bool has_stencil_component(const VkFormat format) {
@@ -107,5 +109,86 @@ void transition_image_layout(const VkCommandBuffer commandBuffer,
 
     vkCmdPipelineBarrier2(commandBuffer, &depInfo);
 }
+
+// void create_image(const VkExtent3D extent, const uint32_t mipLevels,
+//                   const VkSampleCountFlagBits numSamples, const VkFormat
+//                   format, const VkImageTiling tiling, const VkImageUsageFlags
+//                   imageUsage, const VkSharingMode sharingMode, const
+//                   std::vector<uint32_t> queueFamilyIndices,
+//                   vxn::vkutils::AllocatedImage& imageObj,
+//                   const VmaAllocator allocator,
+//                   const VmaMemoryUsage memoryUsage,
+//                   const VkMemoryPropertyFlags memoryProperties) {
+//     imageObj.extent = extent;
+//     imageObj.format = format;
+//
+//     VkImageCreateInfo imageInfo{};
+//     imageInfo = {
+//         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+//         .flags = 0, // optional
+//
+//         // coordinate system for addressing texels
+//         .imageType = VK_IMAGE_TYPE_2D,
+//         .format = format,
+//         .extent = extent,
+//
+//         // not using array textures
+//         .mipLevels = mipLevels,
+//         .arrayLayers = 1,
+//         .samples = numSamples,
+//
+//         // only need to access texels from shader(s)
+//         .tiling = tiling,
+//
+//         // used as transfer destination, sampler source, etc.
+//         .usage = imageUsage,
+//
+//         .sharingMode = sharingMode,
+//         .queueFamilyIndexCount =
+//             static_cast<uint32_t>(queueFamilyIndices.size()),
+//         .pQueueFamilyIndices = queueFamilyIndices.data(),
+//
+//         // first transition discards texels
+//         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+//     };
+//
+//     VmaAllocationCreateInfo allocInfo{};
+//     allocInfo = {
+//         .usage = memoryUsage,
+//         .requiredFlags = memoryProperties,
+//     };
+//
+//     // allocate and create the image
+//     vmaCreateImage(allocator, &imageInfo, &allocInfo, &imageObj.image,
+//                    &imageObj.allocation, nullptr);
+//
+//     // if (vkCreateImage(this->logicalDevice, &imageInfo, nullptr, &image) !=
+//     //     VK_SUCCESS) {
+//     //     throw std::runtime_error("failed to create image!");
+//     // }
+//
+//     // query memory requirements for texture image
+//     // VkMemoryRequirements memRequirements;
+//     // vkGetImageMemoryRequirements(this->logicalDevice, image,
+//     // &memRequirements);
+//
+//     // VkMemoryAllocateInfo allocInfo{};
+//     // allocInfo = {
+//     //     .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+//
+//     //    .allocationSize = memRequirements.size,
+//     //    .memoryTypeIndex =
+//     //        this->findMemoryType(memRequirements.memoryTypeBits,
+//     properties),
+//     //};
+//
+//     // if (vkAllocateMemory(this->logicalDevice, &allocInfo, nullptr,
+//     //                      &imageMemory) != VK_SUCCESS) {
+//     //     throw std::runtime_error("failed to allocate image memory!");
+//     // }
+//
+//     // bind texture image to device-local memory
+//     // vkBindImageMemory(this->logicalDevice, image, imageMemory, 0);
+// }
 
 } // namespace vxn::vkutils

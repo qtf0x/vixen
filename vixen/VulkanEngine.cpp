@@ -1,8 +1,12 @@
 #include "VulkanEngine.hpp"
 #include "ArcballCamera.hpp"
 #include "Utils.hpp"
+#include "vk_builders/ImageBuilder.hpp"
+#include "vk_builders/ImageViewBuilder.hpp"
 #include "vk_images.hpp"
 #include "vk_initializers.hpp"
+#define VMA_IMPLEMENTATION
+#include <vk_mem_alloc.h>
 
 #include <algorithm> // for clamp, max
 #include <array>
@@ -94,7 +98,7 @@ static const std::vector<const char*> deviceExtensions = {
 VulkanEngine::VulkanEngine() {
     this->initWindow();
     this->initVulkan();
-    this->initCamera();
+    // this->initCamera();
 }
 
 VulkanEngine::~VulkanEngine() { this->cleanup(); }
@@ -138,24 +142,25 @@ void VulkanEngine::initVulkan(void) {
     this->createSurface();
     this->pickPhysicalDevice();
     this->createLogicalDevice();
+    this->createMemoryAllocator();
     this->createSwapChain();
-    this->createImageViews();
-    this->createRenderPass();
-    this->createDescriptorSetLayout();
-    this->createGraphicsPipeline();
+    // this->createImageViews();
+    // this->createRenderPass();
+    // this->createDescriptorSetLayout();
+    // this->createGraphicsPipeline();
     this->createCommandPools();
-    this->createColorResources();
-    this->createDepthResources();
-    this->createFramebuffers();
-    this->createTextureImage();
-    this->createTextureImageView();
-    this->createTextureSampler();
-    this->loadModel();
-    this->createVertexBuffer();
-    this->createIndexBuffer();
-    this->createUniformBuffers();
-    this->createDescriptorPool();
-    this->createDescriptorSets();
+    // this->createColorResources();
+    // this->createDepthResources();
+    // this->createFramebuffers();
+    // this->createTextureImage();
+    // this->createTextureImageView();
+    // this->createTextureSampler();
+    // this->loadModel();
+    // this->createVertexBuffer();
+    // this->createIndexBuffer();
+    // this->createUniformBuffers();
+    // this->createDescriptorPool();
+    // this->createDescriptorSets();
     this->createCommandBuffers();
     this->createSyncObjects();
 }
@@ -177,18 +182,27 @@ void VulkanEngine::cleanup(void) {
     // free framebuffers, image views, depth buffer, and swap chain
     this->cleanupSwapChain();
 
-    vkDestroyPipeline(this->logicalDevice, this->graphicsPipeline, nullptr);
-    // created during graphics pipeline creation
-    vkDestroyPipelineLayout(this->logicalDevice, this->pipelineLayout, nullptr);
+    // flush Vulkan objects
+    while (!this->deletors->empty()) {
+        this->deletors->top()();
+        this->deletors->pop();
+    }
 
-    // sets allocated from pool freed automatically w/ pool
-    vkDestroyDescriptorPool(this->logicalDevice, this->descriptorPool, nullptr);
-    // keep descriptor set layout around until program end, in case we want to
-    // create new graphics pipelines
-    vkDestroyDescriptorSetLayout(this->logicalDevice, this->descriptorSetLayout,
-                                 nullptr);
+    // vkDestroyPipeline(this->logicalDevice, this->graphicsPipeline, nullptr);
+    //// created during graphics pipeline creation
+    // vkDestroyPipelineLayout(this->logicalDevice, this->pipelineLayout,
+    // nullptr);
 
-    vkDestroyRenderPass(this->logicalDevice, this->renderPass, nullptr);
+    //// sets allocated from pool freed automatically w/ pool
+    // vkDestroyDescriptorPool(this->logicalDevice, this->descriptorPool,
+    // nullptr);
+    //// keep descriptor set layout around until program end, in case we want to
+    //// create new graphics pipelines
+    // vkDestroyDescriptorSetLayout(this->logicalDevice,
+    // this->descriptorSetLayout,
+    //                              nullptr);
+
+    // vkDestroyRenderPass(this->logicalDevice, this->renderPass, nullptr);
 
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
         vkDestroyFence(this->logicalDevice, this->inFlightFences.at(i),
@@ -200,33 +214,35 @@ void VulkanEngine::cleanup(void) {
     }
 
     // texture resources
-    vkDestroySampler(this->logicalDevice, this->textureSampler, nullptr);
-    vkDestroyImageView(this->logicalDevice, this->textureImageView, nullptr);
-    vkDestroyImage(this->logicalDevice, this->textureImage, nullptr);
-    vkFreeMemory(this->logicalDevice, this->textureImageMemory, nullptr);
+    // vkDestroySampler(this->logicalDevice, this->textureSampler, nullptr);
+    // vkDestroyImageView(this->logicalDevice, this->textureImageView, nullptr);
+    // vkDestroyImage(this->logicalDevice, this->textureImage, nullptr);
+    // vkFreeMemory(this->logicalDevice, this->textureImageMemory, nullptr);
 
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
     vkDestroyCommandPool(this->logicalDevice, this->transferCommandPool,
                          nullptr);
-    for (auto& pool : this->frameCommandPools) {
+    for (const auto pool : this->frameCommandPools) {
         vkDestroyCommandPool(this->logicalDevice, pool, nullptr);
     }
     vkDestroyCommandPool(this->logicalDevice, this->graphicsCommandPool,
                          nullptr);
 
-    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
-        vkDestroyBuffer(this->logicalDevice, this->uniformBuffers.at(i),
-                        nullptr);
-        vkFreeMemory(this->logicalDevice, this->uniformBuffersMemory.at(i),
-                     nullptr);
-    }
+    // for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+    //     vkDestroyBuffer(this->logicalDevice, this->uniformBuffers.at(i),
+    //                     nullptr);
+    //     vkFreeMemory(this->logicalDevice, this->uniformBuffersMemory.at(i),
+    //                  nullptr);
+    // }
 
-    vkDestroyBuffer(this->logicalDevice, this->indexBuffer, nullptr);
-    vkFreeMemory(this->logicalDevice, this->indexBufferMemory, nullptr);
+    // vkDestroyBuffer(this->logicalDevice, this->indexBuffer, nullptr);
+    // vkFreeMemory(this->logicalDevice, this->indexBufferMemory, nullptr);
 
-    vkDestroyBuffer(this->logicalDevice, this->vertexBuffer, nullptr);
-    vkFreeMemory(this->logicalDevice, this->vertexBufferMemory, nullptr);
+    // vkDestroyBuffer(this->logicalDevice, this->vertexBuffer, nullptr);
+    // vkFreeMemory(this->logicalDevice, this->vertexBufferMemory, nullptr);
+
+    vmaDestroyAllocator(this->allocator);
 
     // logical device doesn't interact directly with instance; need to destroy
     // it separately note: queues are implicitly destroyed with device
@@ -245,7 +261,7 @@ void VulkanEngine::cleanup(void) {
     // note: instance-specific debug messenger destroyed with instance
     vkDestroyInstance(this->instance, nullptr);
 
-    glfwDestroyWindow(this->window); // destroy internal resources
+    glfwDestroyWindow(this->window);
     glfwTerminate();
 }
 
@@ -858,6 +874,20 @@ void VulkanEngine::createLogicalDevice(void) {
                      &this->transferQueue);
 }
 
+void VulkanEngine::createMemoryAllocator() {
+    VmaAllocatorCreateInfo allocInfo{};
+    allocInfo = {
+        // we want to be able to use GPU pointers
+        .flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
+        .physicalDevice = this->physicalDevice,
+        .device = this->logicalDevice,
+        .instance = this->instance,
+        .vulkanApiVersion = VK_API_VERSION_1_3,
+    };
+
+    vmaCreateAllocator(&allocInfo, &this->allocator);
+}
+
 vxn::vkutils::SwapChainSupportDetails
 VulkanEngine::querySwapChainSupport(VkPhysicalDevice device) {
     vxn::vkutils::SwapChainSupportDetails details;
@@ -1037,9 +1067,6 @@ void VulkanEngine::createSwapChain(void) {
         throw std::runtime_error("failed to create swap chain!");
     }
 
-    // this->register_deletor([this] { this->cleanupSwapChain(); },
-    //                        this->swapchainDeletors);
-
     // retrieve swap chain image handles created by the driver
     // note: we only specified min number of images, driver could make more
     vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
@@ -1052,32 +1079,89 @@ void VulkanEngine::createSwapChain(void) {
     // store the image format and extent for later
     this->swapChainImageFormat = surfaceFormat.format;
     this->swapChainExtent = extent;
+
+    // create an images view for each retrieved image
+    this->swapChainImageViews.resize(this->swapChainImages.size());
+
+    auto builder = vxn::vkutils::ImageViewBuilder(this->logicalDevice)
+                       .format(this->swapChainImageFormat)
+                       .aspect_color()
+                       .deletion_stack(this->swapchainDeletors);
+
+    for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
+        builder.image(this->swapChainImages.at(i));
+        this->swapChainImageViews.at(i) = builder.build();
+    }
+
+    /* -- Staging Image for Transfer to Swapchain -- */
+
+    // vxn::vkutils::create_image(
+    //    stagingImageExtent, 1, VK_SAMPLE_COUNT_1_BIT,
+    //    VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_TILING_OPTIMAL,
+    //    stagingImageUsages, VK_SHARING_MODE_CONCURRENT,
+    //    {this->queueFamilies.graphicsFamily.value(),
+    //     this->queueFamilies.transferFamily.value()},
+    //    this->stagingImage, this->allocator, VMA_MEMORY_USAGE_GPU_ONLY,
+    //    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+
+    this->stagingImage =
+        vxn::vkutils::ImageBuilder(this->allocator)
+            .extent(this->swapChainExtent)
+            // TODO: don't assume this format is available
+            // the point is to get higher color/depth precision than swap format
+            .format(VK_FORMAT_R16G16B16A16_SFLOAT)
+            // TODO: justify all these usage flags
+            .usage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+            .usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+            .usage(VK_IMAGE_USAGE_STORAGE_BIT)
+            .usage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+            .sharingMode_concurrent()
+            .queueFamilyIndices({this->queueFamilies.graphicsFamily.value(),
+                                 this->queueFamilies.transferFamily.value()})
+            .alloc_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+            .alloc_requiredFlag(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+            .deletion_stack(this->swapchainDeletors)
+            .build();
+
+    // build an image view for the staging image to use for rendering
+    this->stagingImage.imageView =
+        vxn::vkutils::ImageViewBuilder(this->logicalDevice)
+            .allocatedImage(this->stagingImage)
+            .aspect_color()
+            .deletion_stack(this->swapchainDeletors)
+            .build();
 }
 
 void VulkanEngine::cleanupSwapChain(void) {
     // framebuffers need to be destroyed before the image views and render pass
     // that they are based on
-    for (auto& framebuffer : this->swapChainFramebuffers) {
-        vkDestroyFramebuffer(this->logicalDevice, framebuffer, nullptr);
-    }
+    // for (auto& framebuffer : this->swapChainFramebuffers) {
+    //    vkDestroyFramebuffer(this->logicalDevice, framebuffer, nullptr);
+    //}
 
     // unlike images, views are created by us
-    for (auto& imageView : this->swapChainImageViews) {
-        vkDestroyImageView(this->logicalDevice, imageView, nullptr);
+    // for (auto& imageView : this->swapChainImageViews) {
+    //    vkDestroyImageView(this->logicalDevice, imageView, nullptr);
+    //}
+
+    // flush swapchain resources
+    while (!this->swapchainDeletors->empty()) {
+        this->swapchainDeletors->top()();
+        this->swapchainDeletors->pop();
     }
 
     // note: swap chain images implicitly destroyed with swap chain
     vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
 
     // destroy color resources
-    vkDestroyImageView(this->logicalDevice, this->colorImageView, nullptr);
-    vkDestroyImage(this->logicalDevice, this->colorImage, nullptr);
-    vkFreeMemory(this->logicalDevice, this->colorImageMemory, nullptr);
+    // vkDestroyImageView(this->logicalDevice, this->colorImageView, nullptr);
+    // vkDestroyImage(this->logicalDevice, this->colorImage, nullptr);
+    // vkFreeMemory(this->logicalDevice, this->colorImageMemory, nullptr);
 
     // destroy depth resources
-    vkDestroyImageView(this->logicalDevice, this->depthImageView, nullptr);
-    vkDestroyImage(this->logicalDevice, this->depthImage, nullptr);
-    vkFreeMemory(this->logicalDevice, this->depthImageMemory, nullptr);
+    // vkDestroyImageView(this->logicalDevice, this->depthImageView, nullptr);
+    // vkDestroyImage(this->logicalDevice, this->depthImage, nullptr);
+    // vkFreeMemory(this->logicalDevice, this->depthImageMemory, nullptr);
 }
 
 void VulkanEngine::recreateSwapChain(void) {
@@ -1097,69 +1181,75 @@ void VulkanEngine::recreateSwapChain(void) {
     this->cleanupSwapChain();
 
     this->createSwapChain();
-    this->createImageViews();
-    this->createColorResources();
-    this->createDepthResources(); // depth buffer should match color buffer res
-    this->createFramebuffers();
+    // this->createImageViews();
+    // this->createColorResources();
+    // this->createDepthResources(); // depth buffer should match color buffer
+    // res this->createFramebuffers();
 }
 
-VkImageView VulkanEngine::createImageView(const VkImage& image,
-                                          const VkFormat& format,
-                                          const VkImageAspectFlags& aspectFlags,
-                                          const uint32_t mipLevels) {
-    VkImageViewCreateInfo createInfo{};
-    createInfo = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .image = image,
-
-        // specify how the image should be interpreted
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = format,
-
-        // allows you to swizzle the color channels around, or map them to
-        // constants
-        .components =
-            {
-                .r = VK_COMPONENT_SWIZZLE_IDENTITY,
-                .g = VK_COMPONENT_SWIZZLE_IDENTITY,
-                .b = VK_COMPONENT_SWIZZLE_IDENTITY,
-                .a = VK_COMPONENT_SWIZZLE_IDENTITY,
-            },
-
-        // describes the image's purpose and which part to access
-        // we'll use them as color targets w/o multiple layers
-        .subresourceRange =
-            {
-                .aspectMask = aspectFlags,
-                .baseMipLevel = 0,
-                .levelCount = mipLevels,
-                .baseArrayLayer = 0,
-                .layerCount = 1,
-            },
-    };
-
-    VkImageView imageView = VK_NULL_HANDLE;
-    if (vkCreateImageView(this->logicalDevice, &createInfo, nullptr,
-                          &imageView) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create image view!");
-    }
-
-    return imageView;
-}
+// VkImageView VulkanEngine::createImageView(const VkImage image,
+//                                           const VkFormat format,
+//                                           const VkImageAspectFlags
+//                                           aspectFlags, const uint32_t
+//                                           mipLevels) {
+//     VkImageViewCreateInfo createInfo{};
+//     createInfo = {
+//         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+//         .image = image,
+//
+//         // specify how the image should be interpreted
+//         .viewType = VK_IMAGE_VIEW_TYPE_2D,
+//         .format = format,
+//
+//         // allows you to swizzle the color channels around, or map them to
+//         // constants
+//         .components =
+//             {
+//                 .r = VK_COMPONENT_SWIZZLE_IDENTITY,
+//                 .g = VK_COMPONENT_SWIZZLE_IDENTITY,
+//                 .b = VK_COMPONENT_SWIZZLE_IDENTITY,
+//                 .a = VK_COMPONENT_SWIZZLE_IDENTITY,
+//             },
+//
+//         // describes the image's purpose and which part to access
+//         // we'll use them as color targets w/o multiple layers
+//         .subresourceRange =
+//             {
+//                 .aspectMask = aspectFlags,
+//                 .baseMipLevel = 0,
+//                 .levelCount = mipLevels,
+//                 .baseArrayLayer = 0,
+//                 .layerCount = VK_REMAINING_ARRAY_LAYERS,
+//             },
+//     };
+//
+//     VkImageView imageView = VK_NULL_HANDLE;
+//     if (vkCreateImageView(this->logicalDevice, &createInfo, nullptr,
+//                           &imageView) != VK_SUCCESS) {
+//         throw std::runtime_error("failed to create image view!");
+//     }
+//
+//     return imageView;
+// }
 
 void VulkanEngine::createImageViews(void) {
+    /*
     this->swapChainImageViews.resize(this->swapChainImages.size());
 
     for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
-        this->swapChainImageViews.at(i) = this->createImageView(
-            this->swapChainImages.at(i), this->swapChainImageFormat,
-            VK_IMAGE_ASPECT_COLOR_BIT, 1);
+        // this->swapChainImageViews.at(i) = this->createImageView(
+        //     this->swapChainImages.at(i), this->swapChainImageFormat,
+        //     VK_IMAGE_ASPECT_COLOR_BIT, 1);
 
-        // this->register_deletor(
-        //     std::bind(vkDestroyImageView, this->logicalDevice,
-        //               this->swapChainImageViews.at(i), VK_NULL_HANDLE),
-        //     this->swapchainDeletors);
+        this->swapChainImageViews.at(i) =
+            vxn::vkutils::ImageViewBuilder(this->logicalDevice)
+                .image(this->swapChainImages.at(i))
+                .format(this->swapChainImageFormat)
+                .aspectMask_color()
+                .deletion_stack(this->swapchainDeletors)
+                .build();
     }
+    */
 }
 
 void VulkanEngine::createRenderPass(void) {
@@ -1861,78 +1951,6 @@ void VulkanEngine::transitionImageLayout(const VkImage& image,
                                 this->graphicsQueue);
 }
 
-void VulkanEngine::createImage(const uint32_t width, const uint32_t height,
-                               const uint32_t mipLevels,
-                               const VkSampleCountFlagBits& numSamples,
-                               const VkFormat& format,
-                               const VkImageTiling& tiling,
-                               const VkImageUsageFlags usage,
-                               const VkSharingMode& sharingMode,
-                               const std::vector<uint32_t> queueFamilyIndices,
-                               const VkMemoryPropertyFlags properties,
-                               VkImage& image, VkDeviceMemory& imageMemory) {
-    VkImageCreateInfo imageInfo{};
-    imageInfo = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        .flags = 0, // optional
-
-        // coordinate system for addressing texels
-        .imageType = VK_IMAGE_TYPE_2D,
-        .format = format,
-        .extent =
-            {
-                .width = static_cast<uint32_t>(width),
-                .height = static_cast<uint32_t>(height),
-                .depth = 1,
-            },
-
-        // not using array textures
-        .mipLevels = mipLevels,
-        .arrayLayers = 1,
-        .samples = numSamples,
-
-        // only need to access texels from shader(s)
-        .tiling = tiling,
-
-        // used as transfer destination, sampler source, etc.
-        .usage = usage,
-
-        .sharingMode = sharingMode,
-        .queueFamilyIndexCount =
-            static_cast<uint32_t>(queueFamilyIndices.size()),
-        .pQueueFamilyIndices = queueFamilyIndices.data(),
-
-        // first transition discards texels
-        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-    };
-
-    if (vkCreateImage(this->logicalDevice, &imageInfo, nullptr, &image) !=
-        VK_SUCCESS) {
-        throw std::runtime_error("failed to create image!");
-    }
-
-    // query memory requirements for texture image
-    VkMemoryRequirements memRequirements;
-    vkGetImageMemoryRequirements(this->logicalDevice, image, &memRequirements);
-
-    VkMemoryAllocateInfo allocInfo{};
-    allocInfo = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-
-        .allocationSize = memRequirements.size,
-        .memoryTypeIndex =
-            this->findMemoryType(memRequirements.memoryTypeBits, properties),
-    };
-
-    if (vkAllocateMemory(this->logicalDevice, &allocInfo, nullptr,
-                         &imageMemory) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate image memory!");
-    }
-
-    // bind texture image to device-local memory
-    vkBindImageMemory(this->logicalDevice, image, imageMemory, 0);
-}
-
 void VulkanEngine::generateMipmaps(const VkImage& image,
                                    const VkFormat& imageFormat,
                                    const int32_t texWidth,
@@ -2095,108 +2113,116 @@ void VulkanEngine::generateMipmaps(const VkImage& image,
 }
 
 void VulkanEngine::createTextureImage(void) {
-    /* -- Load Image Into an Array of Pixels -- */
-
-    int texWidth = 0, texHeight = 0, texChannels = 0;
-    auto pixels = stbi_load(TEXTURE_IMAGE_FILE.c_str(), &texWidth, &texHeight,
-                            &texChannels, STBI_rgb_alpha);
-    // 4 bytes per pixel (RGBA)
-    VkDeviceSize imageSize = texWidth * texHeight * 4;
-
-    if (!pixels) {
-        throw std::runtime_error("failed to load texture image!");
-    }
-
-    // determine mip levels for this texture
-    // Note: +1 so that original image has a mip level.
-    this->textureMipLevels = static_cast<uint32_t>(std::floor(
-                                 std::log2(std::max(texWidth, texHeight)))) +
-                             1;
-    // std::cout << "MIP LEVELS: " << this->textureMipLevels << "\n";
-
-    /* -- Copy Pixels to Host-Visible Staging Buffer -- */
-
-    VkBuffer stagingBuffer;
-    VkDeviceMemory stagingBufferMemory;
-
-    this->createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                       VK_SHARING_MODE_EXCLUSIVE,
-                       {this->queueFamilies.transferFamily.value()},
-                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                       stagingBuffer, stagingBufferMemory);
-
-    void* data = nullptr;
-    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, imageSize, 0,
-                &data);
-    memcpy(data, pixels, static_cast<std::size_t>(imageSize));
-    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
-
-    // clean up after stb
-    stbi_image_free(pixels);
-
-    /* -- Create Image Object Backed by Device-Local Memory -- */
-
-    this->createImage(
-        texWidth, texHeight, this->textureMipLevels, VK_SAMPLE_COUNT_1_BIT,
-        VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
-        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-            VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_SHARING_MODE_CONCURRENT,
-        {this->queueFamilies.transferFamily.value(),
-         this->queueFamilies.graphicsFamily.value()},
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->textureImage,
-        this->textureImageMemory);
-
-    /* -- Copy Staging Buffer to Texture Image -- */
-
-    // transition to layout optimal for copying pixels to
-    // this->transitionImageLayout(
-    //    this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
-    //    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-    //    this->textureMipLevels);
-
-    auto commandBuffer =
-        this->beginSingleTimeCommands(this->graphicsCommandPool);
-
-    vxn::vkutils::transition_image_layout(
-        commandBuffer, this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
-        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        this->textureMipLevels);
-
-    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
-                                this->graphicsQueue);
-
-    // perform the copy
-    this->copyBufferToImage(stagingBuffer, this->textureImage,
-                            static_cast<uint32_t>(texWidth),
-                            static_cast<uint32_t>(texHeight));
-
-    // Transitioned to VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL during mipmap
-    // generation!
-
-    // final transition to prepare image for shader access
-    // this->transitionImageLayout(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
-    //                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-    //                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-    //                            this->textureMipLevels);
+    //    /* -- Load Image Into an Array of Pixels -- */
     //
-
-    /* -- Generate Mipmaps -- */
-
-    this->generateMipmaps(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB, texWidth,
-                          texHeight, this->textureMipLevels);
-
-    /* -- Clean Up Staging Buffer -- */
-
-    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
-    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
+    //    int texWidth = 0, texHeight = 0, texChannels = 0;
+    //    auto pixels = stbi_load(TEXTURE_IMAGE_FILE.c_str(), &texWidth,
+    //    &texHeight,
+    //                            &texChannels, STBI_rgb_alpha);
+    //    // 4 bytes per pixel (RGBA)
+    //    VkDeviceSize imageSize = texWidth * texHeight * 4;
+    //
+    //    if (!pixels) {
+    //        throw std::runtime_error("failed to load texture image!");
+    //    }
+    //
+    //    // determine mip levels for this texture
+    //    // Note: +1 so that original image has a mip level.
+    //    this->textureMipLevels = static_cast<uint32_t>(std::floor(
+    //                                 std::log2(std::max(texWidth,
+    //                                 texHeight)))) +
+    //                             1;
+    //    // std::cout << "MIP LEVELS: " << this->textureMipLevels << "\n";
+    //
+    //    /* -- Copy Pixels to Host-Visible Staging Buffer -- */
+    //
+    //    VkBuffer stagingBuffer;
+    //    VkDeviceMemory stagingBufferMemory;
+    //
+    //    this->createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+    //                       VK_SHARING_MODE_EXCLUSIVE,
+    //                       {this->queueFamilies.transferFamily.value()},
+    //                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+    //                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+    //                       stagingBuffer, stagingBufferMemory);
+    //
+    //    void* data = nullptr;
+    //    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, imageSize, 0,
+    //                &data);
+    //    memcpy(data, pixels, static_cast<std::size_t>(imageSize));
+    //    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
+    //
+    //    // clean up after stb
+    //    stbi_image_free(pixels);
+    //
+    //    /* -- Create Image Object Backed by Device-Local Memory -- */
+    //
+    //    vxn::vkutils::create_image(
+    //        {texWidth, texHeight, 1}, this->textureMipLevels,
+    //        VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R8G8B8A8_SRGB,
+    //        VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+    //        VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+    //            VK_IMAGE_USAGE_SAMPLED_BIT,
+    //        VK_SHARING_MODE_CONCURRENT,
+    //        {this->queueFamilies.transferFamily.value(),
+    //         this->queueFamilies.graphicsFamily.value()},
+    //        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->textureImage,
+    //        this->textureImageMemory);
+    //
+    //    /* -- Copy Staging Buffer to Texture Image -- */
+    //
+    //    // transition to layout optimal for copying pixels to
+    //    // this->transitionImageLayout(
+    //    //    this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
+    //    //    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    //    //    this->textureMipLevels);
+    //
+    //    auto commandBuffer =
+    //        this->beginSingleTimeCommands(this->graphicsCommandPool);
+    //
+    //    vxn::vkutils::transition_image_layout(
+    //        commandBuffer, this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
+    //        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    //        this->textureMipLevels);
+    //
+    //    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
+    //                                this->graphicsQueue);
+    //
+    //    // perform the copy
+    //    this->copyBufferToImage(stagingBuffer, this->textureImage,
+    //                            static_cast<uint32_t>(texWidth),
+    //                            static_cast<uint32_t>(texHeight));
+    //
+    //    // Transitioned to VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL during
+    //    mipmap
+    //    // generation!
+    //
+    //    // final transition to prepare image for shader access
+    //    // this->transitionImageLayout(this->textureImage,
+    //    VK_FORMAT_R8G8B8A8_SRGB,
+    //    //                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    //    // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    //    //                            this->textureMipLevels);
+    //    //
+    //
+    //    /* -- Generate Mipmaps -- */
+    //
+    //    this->generateMipmaps(this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
+    //    texWidth,
+    //                          texHeight, this->textureMipLevels);
+    //
+    //    /* -- Clean Up Staging Buffer -- */
+    //
+    //    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
+    //    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
 }
 
 void VulkanEngine::createTextureImageView(void) {
+    /*
     this->textureImageView = this->createImageView(
         this->textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT,
         this->textureMipLevels);
+    */
 }
 
 void VulkanEngine::createTextureSampler(void) {
@@ -2342,6 +2368,7 @@ bool VulkanEngine::hasStencilComponent(const VkFormat& format) {
 }
 
 void VulkanEngine::createColorResources(void) {
+    /*
     const auto colorFormat = this->swapChainImageFormat;
 
     // same as swap chain images, but with multiple samples
@@ -2355,9 +2382,11 @@ void VulkanEngine::createColorResources(void) {
         this->colorImageMemory);
     this->colorImageView = this->createImageView(this->colorImage, colorFormat,
                                                  VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    */
 }
 
 void VulkanEngine::createDepthResources(void) {
+    /*
     // find a suitable format for the depth image
     const auto depthFormat = this->findDepthFormat();
 
@@ -2387,6 +2416,7 @@ void VulkanEngine::createDepthResources(void) {
 
     this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
                                 this->graphicsQueue);
+    */
 }
 
 uint32_t VulkanEngine::findMemoryType(const uint32_t typeFilter,
@@ -2763,92 +2793,94 @@ void VulkanEngine::createDescriptorPool(void) {
 }
 
 void VulkanEngine::createDescriptorSets(void) {
-    /* -- Define, Allocate Descriptor Sets -- */
-
-    // will need one descriptor set per frame in flight
-    std::vector<VkDescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT,
-                                               this->descriptorSetLayout);
-
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-
-        .descriptorPool = this->descriptorPool,
-        .descriptorSetCount = MAX_FRAMES_IN_FLIGHT,
-        .pSetLayouts = layouts.data(),
-    };
-
-    // allocate, store handles
-    // this->descriptorSets.resize(MAX_FRAMES_IN_FLIGHT);
-    if (vkAllocateDescriptorSets(this->logicalDevice, &allocInfo,
-                                 this->descriptorSets.data()) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate descriptor sets!");
-    }
-
-    /* -- Configure Descriptors -- */
-
-    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
-        // specifies buffer and region w/in it that contains descriptor data
-        VkDescriptorBufferInfo bufferInfo{};
-        bufferInfo = {
-            .buffer = this->uniformBuffers.at(i),
-            .offset = 0,
-            .range = sizeof(UniformBufferObject),
-            // since we're overwriting the whole buffer, could do this
-            //.range = VK_WHOLE_SIZE,
-        };
-
-        // create combined image sampler by binding a sampler to an actual image
-        // view
-        VkDescriptorImageInfo imageInfo{};
-        imageInfo = {
-            .sampler = this->textureSampler,
-            .imageView = this->textureImageView,
-            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        };
-
-        // specifies configurations for descriptors
-        std::array<VkWriteDescriptorSet, 2> descriptorWrites = {
-            VkWriteDescriptorSet{
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-
-                .dstSet = this->descriptorSets.at(i),
-                .dstBinding = 0,
-
-                // remember, descriptors can be arrays
-                .dstArrayElement = 0,
-
-                // possible to update multiple descriptors at once in an array
-                .descriptorCount = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-
-                // only use one of the three, based on descriptorType
-                .pImageInfo = nullptr, // optional
-                .pBufferInfo = &bufferInfo,
-                .pTexelBufferView = nullptr, // optional
-            },
-            VkWriteDescriptorSet{
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-
-                .dstSet = this->descriptorSets.at(i),
-                .dstBinding = 1,
-
-                .dstArrayElement = 0,
-
-                .descriptorCount = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-
-                .pImageInfo = &imageInfo,
-                .pBufferInfo = nullptr,
-                .pTexelBufferView = nullptr,
-            },
-        };
-
-        // configure the descriptor
-        vkUpdateDescriptorSets(this->logicalDevice,
-                               static_cast<uint32_t>(descriptorWrites.size()),
-                               descriptorWrites.data(), 0, nullptr);
-    }
+    //    /* -- Define, Allocate Descriptor Sets -- */
+    //
+    //    // will need one descriptor set per frame in flight
+    //    std::vector<VkDescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT,
+    //                                               this->descriptorSetLayout);
+    //
+    //    VkDescriptorSetAllocateInfo allocInfo{};
+    //    allocInfo = {
+    //        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+    //
+    //        .descriptorPool = this->descriptorPool,
+    //        .descriptorSetCount = MAX_FRAMES_IN_FLIGHT,
+    //        .pSetLayouts = layouts.data(),
+    //    };
+    //
+    //    // allocate, store handles
+    //    // this->descriptorSets.resize(MAX_FRAMES_IN_FLIGHT);
+    //    if (vkAllocateDescriptorSets(this->logicalDevice, &allocInfo,
+    //                                 this->descriptorSets.data()) !=
+    //                                 VK_SUCCESS) {
+    //        throw std::runtime_error("failed to allocate descriptor sets!");
+    //    }
+    //
+    //    /* -- Configure Descriptors -- */
+    //
+    //    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+    //        // specifies buffer and region w/in it that contains descriptor
+    //        data VkDescriptorBufferInfo bufferInfo{}; bufferInfo = {
+    //            .buffer = this->uniformBuffers.at(i),
+    //            .offset = 0,
+    //            .range = sizeof(UniformBufferObject),
+    //            // since we're overwriting the whole buffer, could do this
+    //            //.range = VK_WHOLE_SIZE,
+    //        };
+    //
+    //        // create combined image sampler by binding a sampler to an actual
+    //        image
+    //        // view
+    //        VkDescriptorImageInfo imageInfo{};
+    //        imageInfo = {
+    //            .sampler = this->textureSampler,
+    //            .imageView = this->textureImageView,
+    //            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    //        };
+    //
+    //        // specifies configurations for descriptors
+    //        std::array<VkWriteDescriptorSet, 2> descriptorWrites = {
+    //            VkWriteDescriptorSet{
+    //                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+    //
+    //                .dstSet = this->descriptorSets.at(i),
+    //                .dstBinding = 0,
+    //
+    //                // remember, descriptors can be arrays
+    //                .dstArrayElement = 0,
+    //
+    //                // possible to update multiple descriptors at once in an
+    //                array .descriptorCount = 1, .descriptorType =
+    //                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+    //
+    //                // only use one of the three, based on descriptorType
+    //                .pImageInfo = nullptr, // optional
+    //                .pBufferInfo = &bufferInfo,
+    //                .pTexelBufferView = nullptr, // optional
+    //            },
+    //            VkWriteDescriptorSet{
+    //                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+    //
+    //                .dstSet = this->descriptorSets.at(i),
+    //                .dstBinding = 1,
+    //
+    //                .dstArrayElement = 0,
+    //
+    //                .descriptorCount = 1,
+    //                .descriptorType =
+    //                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+    //
+    //                .pImageInfo = &imageInfo,
+    //                .pBufferInfo = nullptr,
+    //                .pTexelBufferView = nullptr,
+    //            },
+    //        };
+    //
+    //        // configure the descriptor
+    //        vkUpdateDescriptorSets(this->logicalDevice,
+    //                               static_cast<uint32_t>(descriptorWrites.size()),
+    //                               descriptorWrites.data(), 0, nullptr);
+    //    }
 }
 
 void VulkanEngine::createCommandBuffers(void) {

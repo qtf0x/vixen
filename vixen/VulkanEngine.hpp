@@ -11,6 +11,7 @@
 #include "vk_types.hpp"
 
 #include <functional>
+#include <memory> // for shared_ptr
 #include <stack>
 #include <string>
 
@@ -24,8 +25,16 @@ class VulkanEngine {
     uint32_t get_current_frame() const;
 
   private:
-    std::stack<std::function<void()>> deletors;
-    std::stack<std::function<void()>> swapchainDeletors;
+    std::shared_ptr<std::stack<std::function<void()>>> deletors =
+        std::make_shared<std::stack<std::function<void()>>>();
+    std::shared_ptr<std::stack<std::function<void()>>> swapchainDeletors =
+        std::make_shared<std::stack<std::function<void()>>>();
+
+    VmaAllocator allocator;
+
+    // draw resources
+    vxn::vkutils::AllocatedImage stagingImage;
+    VkExtent2D stagingExtent;
 
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
     // uint32_t currentFrame = 0;
@@ -90,9 +99,10 @@ class VulkanEngine {
     /* -------------------- */
 
     uint32_t textureMipLevels = 0;
-    VkImage textureImage = VK_NULL_HANDLE;
-    VkDeviceMemory textureImageMemory = VK_NULL_HANDLE;
-    VkImageView textureImageView = VK_NULL_HANDLE;
+    vxn::vkutils::AllocatedImage textureImage;
+    // VkImage textureImage = VK_NULL_HANDLE;
+    // VkDeviceMemory textureImageMemory = VK_NULL_HANDLE;
+    // VkImageView textureImageView = VK_NULL_HANDLE;
     VkSampler textureSampler = VK_NULL_HANDLE;
 
     VkBuffer vertexBuffer = VK_NULL_HANDLE;
@@ -261,6 +271,8 @@ class VulkanEngine {
      */
     void createLogicalDevice(void);
 
+    void createMemoryAllocator();
+
     /**
      * Determines surface support properties.
      */
@@ -308,9 +320,9 @@ class VulkanEngine {
     /**
      * Helper function to create an image view to reference a given image.
      */
-    VkImageView createImageView(const VkImage& image, const VkFormat& format,
-                                const VkImageAspectFlags& aspectFlags,
-                                const uint32_t mipLevels);
+    // VkImageView createImageView(const VkImage image, const VkFormat format,
+    //                             const VkImageAspectFlags aspectFlags,
+    //                             const uint32_t mipLevels);
 
     /**
      * Create a basic image view for every image in the swap chian so that
@@ -357,19 +369,6 @@ class VulkanEngine {
                                const VkImageLayout& oldLayout,
                                const VkImageLayout& newLayout,
                                const uint32_t mipLevels);
-
-    /**
-     * Helper function to create an image object backed by device memory.
-     */
-    void createImage(const uint32_t width, const uint32_t height,
-                     const uint32_t mipLevels,
-                     const VkSampleCountFlagBits& numSamples,
-                     const VkFormat& format, const VkImageTiling& tiling,
-                     const VkImageUsageFlags usage,
-                     const VkSharingMode& sharingMode,
-                     const std::vector<uint32_t> queueFamilyIndices,
-                     const VkMemoryPropertyFlags properties, VkImage& image,
-                     VkDeviceMemory& imageMemory);
 
     /**
      * Generate all mipmap levels for the given image.

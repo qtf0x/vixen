@@ -20,7 +20,7 @@
 #include <vk_mem_alloc.h>
 #include <vulkan/vk_enum_string_helper.h>
 
-#include <fmt/core.h>
+// #include <fmt/core.h>
 
 #define GLM_FORCE_RADIANS
 #define GLM_FORCE_DEFAULT_ALIGNED_GENTYPES
@@ -28,14 +28,14 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
-#define VK_CHECK(x)                                                            \
-    do {                                                                       \
-        VkResult err = x;                                                      \
-        if (err) {                                                             \
-            fmt::print("Detected Vulkan error: {}", string_VkResult(err));     \
-            abort();                                                           \
-        }                                                                      \
-    } while (0)
+//#define VK_CHECK(x)                                                            \
+//    do {                                                                       \
+//        VkResult err = x;                                                      \
+//        if (err) {                                                             \
+//            fmt::print("Detected Vulkan error: {}", string_VkResult(err));     \
+//            abort();                                                           \
+//        }                                                                      \
+//    } while (0)
 
 namespace vxn::vkutils {
 
@@ -95,6 +95,19 @@ struct SwapChainSupportDetails {
     std::vector<VkSurfaceFormatKHR> formats;
     // available presentation modes
     std::vector<VkPresentModeKHR> presentModes;
+};
+
+/**
+ * Stores an image, along with its allocated memory and image view. Also has
+ * members for metadata like extent and format.
+ */
+struct AllocatedImage {
+    VkImage image = VK_NULL_HANDLE;
+    VkImageView imageView = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+
+    VkExtent3D extent{};
+    VkFormat format = VK_FORMAT_UNDEFINED;
 };
 
 } // namespace vxn::vkutils
