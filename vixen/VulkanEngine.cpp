@@ -39,23 +39,6 @@
 #define TINYOBJLOADER_IMPLEMENTATION
 #include <tiny_obj_loader.h>
 
-// four corners of the quad
-// static const std::vector<Vertex> vertices = {
-//    {{-0.5f, -0.5f, 0.f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
-//    {{0.5f, -0.5f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
-//    {{0.5f, 0.5f, 0.f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
-//    {{-0.5f, 0.5f, 0.f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
-//
-//    {{-0.5f, -0.5f, -0.5f}, {1.f, 0.f, 0.f}, {1.f, 0.f}},
-//    {{0.5f, -0.5f, -0.5f}, {0.f, 1.f, 0.f}, {0.f, 0.f}}, // top-left
-//    {{0.5f, 0.5f, -0.5f}, {0.f, 0.f, 1.f}, {0.f, 1.f}},
-//    {{-0.5f, 0.5f, -0.5f}, {1.f, 1.f, 1.f}, {1.f, 1.f}}, // bottom-right
-//};
-
-// index buffer referencing vertices
-// static const std::vector<uint16_t> indices = {0, 1, 2, 2, 3, 0,
-//                                              4, 5, 6, 6, 7, 4};
-
 struct UniformBufferObject {
     alignas(16) glm::mat4 model;
     alignas(16) glm::mat4 view;
@@ -68,9 +51,6 @@ static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          TEXTURE_IMAGE_FILE = "assets/textures/skull.jpg",
                          MODEL_OBJ_FILE = "assets/models/skull.obj";
 
-// keeping below 2 avoid extra frames of latency
-// static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
-
 // required validation layers and extensions that must be supported
 static const std::vector<const char*> validationLayers = {
     "VK_LAYER_KHRONOS_validation",
@@ -81,12 +61,12 @@ static const std::vector<const char*> deviceExtensions = {
     VK_KHR_SWAPCHAIN_EXTENSION_NAME,
 
     // version 1.2
-    "VK_KHR_buffer_device_address",
-    "VK_EXT_descriptor_indexing",
+    //"VK_KHR_buffer_device_address",
+    //"VK_EXT_descriptor_indexing",
 
     // version 1.3
-    "VK_KHR_dynamic_rendering",
-    "VK_KHR_synchronization2",
+    //"VK_KHR_dynamic_rendering",
+    //"VK_KHR_synchronization2",
 };
 
 #ifdef NDEBUG
@@ -388,7 +368,7 @@ void VulkanEngine::createInstance(void) {
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
         .pEngineName = "VixEn",
         .engineVersion = VK_MAKE_VERSION(1, 0, 0),
-        .apiVersion = VK_API_VERSION_1_4,
+        .apiVersion = VK_API_VERSION_1_3,
     };
 
     // need to ask GLFW which extensions it wants
@@ -819,6 +799,15 @@ void VulkanEngine::createLogicalDevice(void) {
         .dynamicRendering = VK_TRUE, // get rid of render passes/framebuffers!
     };
 
+    // VkPhysicalDeviceVulkan14Features version14Features{};
+    // version14Features = {
+    //     .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
+    //     .pNext = &version13Features,
+
+    //    .maintenance5 = VK_TRUE, // to allow VK_REMAINING_ARRAY_LAYERS in
+    //                             // VkImageSubresourceLayers
+    //};
+
     VkPhysicalDeviceFeatures2 deviceFeatures2{};
     deviceFeatures2 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
@@ -1110,10 +1099,12 @@ void VulkanEngine::createSwapChain(void) {
             // TODO: don't assume this format is available
             // the point is to get higher color/depth precision than swap format
             .format(VK_FORMAT_R16G16B16A16_SFLOAT)
-            // TODO: justify all these usage flags
+            // used for transfer operations
             .usage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
             .usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+            // allows compute shader to write into it
             .usage(VK_IMAGE_USAGE_STORAGE_BIT)
+            // allows graphics pipeline to write into it
             .usage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
             .sharingMode_concurrent()
             .queueFamilyIndices({this->queueFamilies.graphicsFamily.value(),
@@ -3044,26 +3035,13 @@ void VulkanEngine::recordDynamicCommandBuffer(
         throw std::runtime_error("failed to begin recording command buffer!");
     }
 
-    /* -- Transition Image Layout for Rendering -- */
+    /* -- Transition Staging Image Layout for Rendering -- */
 
     vxn::vkutils::transition_image_layout(
-        commandBuffer, this->swapChainImages.at(imageIndex),
-        this->swapChainImageFormat, VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_GENERAL);
+        commandBuffer, this->stagingImage.image, this->stagingImage.format,
+        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
 
     /* -- Clear Image Color -- */
-
-    // std::array<VkClearValue, 2> clearValues = {
-    //     VkClearValue{
-    //         // grey clear for color atachment
-    //         .color = {{0.5f, 0.5f, 0.5f, 1.f}},
-    //     },
-    //     VkClearValue{
-    //         // furthest possible depth (at far view plane) clear depth
-    //         // attachment
-    //         .depthStencil = {1.f, 0},
-    //     },
-    // };
 
     // clear color uses frame counter to flash every 120 frames
     VkClearColorValue clearValue = {{
@@ -3083,74 +3061,33 @@ void VulkanEngine::recordDynamicCommandBuffer(
         .layerCount = VK_REMAINING_ARRAY_LAYERS,
     };
 
-    auto func = (PFN_vkCmdClearColorImage)vkGetDeviceProcAddr(
-        this->logicalDevice, "vkCmdClearColorImage");
-    func(commandBuffer, this->swapChainImages.at(imageIndex),
-         VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1, &clearRange);
+    /* -- Begin Drawing -- */
+
+    vkCmdClearColorImage(commandBuffer, this->stagingImage.image,
+                         VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1, &clearRange);
+
+    /* -- Copy Staging Image to Swapchain -- */
+
+    // transition layouts for transfer op
+    vxn::vkutils::transition_image_layout(
+        commandBuffer, this->stagingImage.image, this->stagingImage.format,
+        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    vxn::vkutils::transition_image_layout(
+        commandBuffer, this->swapChainImages.at(imageIndex),
+        this->swapChainImageFormat, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+    vxn::vkutils::copy_image_to_image(
+        commandBuffer, this->stagingImage.image,
+        {this->stagingImage.extent.width, this->stagingImage.extent.height},
+        this->swapChainImages.at(imageIndex), this->swapChainExtent);
 
     /* -- Transition Image Layout for Presentation -- */
 
     vxn::vkutils::transition_image_layout(
         commandBuffer, this->swapChainImages.at(imageIndex),
-        this->swapChainImageFormat, VK_IMAGE_LAYOUT_GENERAL,
+        this->swapChainImageFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-
-    /* -- Begin Drawing -- */
-
-    //// bind the graphics pipeline
-    // vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-    //                   this->graphicsPipeline);
-
-    //// we're using dynamic state for viewport and scissor, so those need to be
-    //// setup now at draw time
-
-    //// describes the region of the framebuffer output will be rendered to
-    // VkViewport viewport{};
-    // viewport = {
-    //     // viewport is usually just the entire framebuffer
-    //     .x = 0.f,
-    //     .y = 0.f,
-    //     .width = static_cast<float>(this->swapChainExtent.width),
-    //     .height = static_cast<float>(this->swapChainExtent.height),
-
-    //    .minDepth = 0.f,
-    //    .maxDepth = 1.f,
-    //};
-    // vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
-
-    // VkRect2D scissor{};
-    // scissor = {
-    //     .offset = {0, 0},
-    //     .extent = this->swapChainExtent,
-    // };
-    // vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
-
-    //// bind vertex, index buffers
-    // VkBuffer vertexBuffers[] = {this->vertexBuffer};
-    // VkDeviceSize offsets[] = {0};
-    // vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
-
-    // vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0,
-    // VK_INDEX_TYPE_UINT32);
-
-    //// bind descriptor set to descriptor in shader
-    // vkCmdBindDescriptorSets(
-    //     commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this->pipelineLayout,
-    //     0, 1, &this->descriptorSets.at(this->get_current_frame()), 0,
-    //     nullptr);
-
-    //// issue the draw command
-    //// params: vertexCount, instanceCount, firstVertex, firstInstance
-    //// vkCmdDraw(commandBuffer, static_cast<uint32_t>(vertices.size()),
-    /// 1,0,0); / params: indexCount, instanceCount, firstIndex, vertexOffset, /
-    /// firstInstance
-    // vkCmdDrawIndexed(commandBuffer, static_cast<uint32_t>(indices.size()), 1,
-    // 0,
-    //                  0, 0);
-
-    /* -- End Render Pass -- */
-
-    // vkCmdEndRenderPass(commandBuffer);
 
     /* -- End Recording -- */
 
