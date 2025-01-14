@@ -1,8 +1,12 @@
 #include "VulkanEngine.hpp"
 #include "ArcballCamera.hpp"
 #include "Utils.hpp"
+#include "vk_builders/ComputePipelineBuilder.hpp"
+#include "vk_builders/DescriptorSetLayoutBuilder.hpp"
 #include "vk_builders/ImageBuilder.hpp"
 #include "vk_builders/ImageViewBuilder.hpp"
+#include "vk_builders/PipelineLayoutBuilder.hpp"
+#include "vk_builders/ShaderModuleBuilder.hpp"
 #include "vk_images.hpp"
 #include "vk_initializers.hpp"
 #define VMA_IMPLEMENTATION
@@ -48,6 +52,8 @@ struct UniformBufferObject {
 static constexpr uint32_t WIDTH = 1280, HEIGHT = 720;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
+                         COMPUTE_GRADIENT_SHADER_FILE =
+                             "assets/shaders/gradient.spv",
                          TEXTURE_IMAGE_FILE = "assets/textures/skull.jpg",
                          MODEL_OBJ_FILE = "assets/models/skull.obj";
 
@@ -101,7 +107,7 @@ void VulkanEngine::initWindow(void) {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
-    this->window = glfwCreateWindow(WIDTH, HEIGHT, "Hello, antialiasing!",
+    this->window = glfwCreateWindow(WIDTH, HEIGHT, "Hello, workgroups!",
                                     nullptr, nullptr);
 
     // this->register_deletor(std::bind(glfwDestroyWindow, this->window),
@@ -124,6 +130,8 @@ void VulkanEngine::initVulkan(void) {
     this->createLogicalDevice();
     this->createMemoryAllocator();
     this->createSwapChain();
+    this->initDescriptors();
+    this->_initPipelines();
     // this->createImageViews();
     // this->createRenderPass();
     // this->createDescriptorSetLayout();
@@ -143,6 +151,92 @@ void VulkanEngine::initVulkan(void) {
     // this->createDescriptorSets();
     this->createCommandBuffers();
     this->createSyncObjects();
+}
+
+void VulkanEngine::initDescriptors() {
+    /* -- Set up Allocator -- */
+
+    // create descriptor pool that can hold 10 sets with 1 image each
+    std::array<vxn::vkutils::DescriptorAllocator::PoolSizeRatio, 1> sizes = {{
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, // type
+        1.f,                              // ratio
+    }};
+
+    this->_globalDescriptorAllocator.init_pool(this->logicalDevice, 10, sizes,
+                                               this->deletors);
+
+    // descriptor set layout for our compute draw
+    this->_stagingImageDescriptorSetLayout =
+        vxn::vkutils::DescriptorSetLayoutBuilder(this->logicalDevice)
+            .add_binding(0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                         VK_SHADER_STAGE_COMPUTE_BIT)
+            .deletion_stack(this->deletors)
+            .build();
+
+    /* -- Allocate Descriptor Sets -- */
+
+    this->_stagingImageDescriptorSet =
+        this->_globalDescriptorAllocator.allocate(
+            this->_stagingImageDescriptorSetLayout);
+
+    /* -- Configure Descriptor Sets -- */
+
+    this->_configureDescriptors();
+}
+
+void VulkanEngine::_configureDescriptors() {
+    // single staging image for compute draw
+    VkDescriptorImageInfo imageInfo{};
+    imageInfo = {
+        .sampler = VK_NULL_HANDLE,
+        .imageView = this->stagingImage.imageView,
+        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+    };
+
+    VkWriteDescriptorSet imageWrite{};
+    imageWrite = {
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+
+        .dstSet = this->_stagingImageDescriptorSet,
+        .dstBinding = 0,
+
+        .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+
+        .pImageInfo = &imageInfo,
+    };
+
+    vkUpdateDescriptorSets(this->logicalDevice, 1, &imageWrite, 0, nullptr);
+}
+
+void VulkanEngine::_initPipelines() { this->_initBackgroundPipelines(); }
+
+void VulkanEngine::_initBackgroundPipelines() {
+    /* -- Pipeline Layout -- */
+
+    this->_gradientPipelineLayout =
+        vxn::vkutils::PipelineLayoutBuilder(this->logicalDevice)
+            .descriptor_set_layout(this->_stagingImageDescriptorSetLayout)
+            .deletion_stack(this->deletors)
+            .build();
+
+    /* -- Shader Module -- */
+
+    const auto computeShader =
+        vxn::vkutils::ShaderModuleBuilder(this->logicalDevice,
+                                          COMPUTE_GRADIENT_SHADER_FILE)
+            .build();
+
+    /* -- Compute Pipeline -- */
+
+    this->_gradientPipeline =
+        vxn::vkutils::ComputePipelineBuilder(this->logicalDevice, computeShader,
+                                             this->_gradientPipelineLayout)
+            .deletion_stack(this->deletors)
+            .build();
+
+    // safe to destroy shader module immediately after pipeline creation
+    vkDestroyShaderModule(this->logicalDevice, computeShader, nullptr);
 }
 
 void VulkanEngine::initCamera() { this->camera = vxn::ArcballCam(); }
@@ -1084,15 +1178,6 @@ void VulkanEngine::createSwapChain(void) {
 
     /* -- Staging Image for Transfer to Swapchain -- */
 
-    // vxn::vkutils::create_image(
-    //    stagingImageExtent, 1, VK_SAMPLE_COUNT_1_BIT,
-    //    VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_TILING_OPTIMAL,
-    //    stagingImageUsages, VK_SHARING_MODE_CONCURRENT,
-    //    {this->queueFamilies.graphicsFamily.value(),
-    //     this->queueFamilies.transferFamily.value()},
-    //    this->stagingImage, this->allocator, VMA_MEMORY_USAGE_GPU_ONLY,
-    //    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-
     this->stagingImage =
         vxn::vkutils::ImageBuilder(this->allocator)
             .extent(this->swapChainExtent)
@@ -1172,6 +1257,7 @@ void VulkanEngine::recreateSwapChain(void) {
     this->cleanupSwapChain();
 
     this->createSwapChain();
+    this->_configureDescriptors(); // image view got recreated
     // this->createImageViews();
     // this->createColorResources();
     // this->createDepthResources(); // depth buffer should match color buffer
@@ -3063,8 +3149,24 @@ void VulkanEngine::recordDynamicCommandBuffer(
 
     /* -- Begin Drawing -- */
 
-    vkCmdClearColorImage(commandBuffer, this->stagingImage.image,
-                         VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1, &clearRange);
+    // vkCmdClearColorImage(commandBuffer, this->stagingImage.image,
+    //                      VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1,
+    //                      &clearRange);
+
+    // bind gradient drawing compute pipeline
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                      this->_gradientPipeline);
+
+    // bind desriptor set referencing the staging image
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                            this->_gradientPipelineLayout, 0, 1,
+                            &this->_stagingImageDescriptorSet, 0, nullptr);
+
+    // execute compute pipeline dispath
+    // we are using 16x16 workgroup size, hence the division
+    vkCmdDispatch(commandBuffer,
+                  std::ceil(this->stagingImage.extent.width / 16.f),
+                  std::ceil(this->stagingImage.extent.height / 16.f), 1);
 
     /* -- Copy Staging Image to Swapchain -- */
 

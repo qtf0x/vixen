@@ -7,6 +7,7 @@
 // #include <GLFW/glfw3native.h>
 
 #include "ArcballCam.hpp"
+#include "DescriptorAllocator.hpp"
 #include "Vertex.hpp"
 #include "vk_types.hpp"
 
@@ -34,7 +35,18 @@ class VulkanEngine {
 
     // draw resources
     vxn::vkutils::AllocatedImage stagingImage;
-    VkExtent2D stagingExtent;
+
+    // descriptor sets
+    vxn::vkutils::DescriptorAllocator _globalDescriptorAllocator;
+    VkDescriptorSetLayout _stagingImageDescriptorSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSet _stagingImageDescriptorSet = VK_NULL_HANDLE;
+
+    // pipelines
+    VkPipelineLayout _gradientPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline _gradientPipeline = VK_NULL_HANDLE;
+
+    void _initPipelines();
+    void _initBackgroundPipelines();
 
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
     // uint32_t currentFrame = 0;
@@ -138,6 +150,18 @@ class VulkanEngine {
      * Call initializers for Vulkan objects.
      */
     void initVulkan(void);
+
+    /**
+     * Initializes engine descriptor allocators and allocates initial descriptor
+     * sets from them.
+     */
+    void initDescriptors();
+
+    /**
+     * Write descriptor handles to descriptor sets. Can be called again if
+     * handles change.
+     */
+    void _configureDescriptors();
 
     void initCamera(void);
 
