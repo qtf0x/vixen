@@ -42,13 +42,13 @@ class ImageViewBuilder {
     VkImageView build() const;
 
     /**
-     * Sets an allocator callback to be used for device creation and
+     * Sets an allocator callback to be used for object creation and
      * destruction.
      */
     ImageViewBuilder& allocator(const VkAllocationCallbacks* allocator);
 
     /**
-     * Sets a stack of deletor funtors to which an appropriate deletor for this
+     * Sets a stack of deletor functors to which an appropriate deletor for this
      * object will be pushed upon calling ImageViewBuilder::build. This class
      * will access the stack through a shared_ptr object.
      */
