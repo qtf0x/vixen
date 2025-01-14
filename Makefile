@@ -1,8 +1,8 @@
 TARGET = app
-SRC_FILES = vixen/main.cpp vixen/VulkanEngine.cpp vixen/Utils.cpp vixen/ArcballCam.cpp vixen/vk_initializers.cpp vixen/vk_images.cpp vixen/vk_builders/ImageBuilder.cpp vixen/vk_builders/ImageViewBuilder.cpp
+SRC_FILES = vixen/main.cpp vixen/VulkanEngine.cpp vixen/Utils.cpp vixen/ArcballCam.cpp vixen/vk_initializers.cpp vixen/vk_images.cpp vixen/vk_builders/ImageBuilder.cpp vixen/vk_builders/ImageViewBuilder.cpp vixen/vk_builders/DescriptorSetLayoutBuilder.cpp vixen/DescriptorAllocator.cpp vixen/vk_builders/ShaderModuleBuilder.cpp vixen/vk_builders/PipelineLayoutBuilder.cpp vixen/vk_builders/ComputePipelineBuilder.cpp
 OBJECTS = $(SRC_FILES:.cpp=.o)
 SHADER_DIR = assets/shaders/
-SHADER_OBJECTS = $(SHADER_DIR)vert.spv $(SHADER_DIR)frag.spv
+SHADER_OBJECTS = $(SHADER_DIR)vert.spv $(SHADER_DIR)frag.spv $(SHADER_DIR)gradient.spv
 
 CFLAGS = -std=c++23 -O0 -g
 LDFLAGS = -lglfw -lvulkan -ldl -lpthread -lX11 -lXxf86vm -lXrandr -lXi -lglm
@@ -22,6 +22,7 @@ shaders:
 	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)vert.spv $(SHADER_DIR)shader.vert
 	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)frag.spv $(SHADER_DIR)shader.frag
 	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)comp.spv $(SHADER_DIR)shader.comp
+	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)gradient.spv $(SHADER_DIR)gradient.comp
 
 test: $(TARGET)
 	./$(TARGET)
