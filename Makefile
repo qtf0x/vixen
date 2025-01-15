@@ -24,6 +24,7 @@ shaders:
 	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)frag.spv $(SHADER_DIR)shader.frag
 	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)comp.spv $(SHADER_DIR)shader.comp
 	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)gradient.spv $(SHADER_DIR)gradient.comp
+	glslc --target-env=vulkan1.3 -o $(SHADER_DIR)gradient_color.comp.spv $(SHADER_DIR)gradient_color.comp
 
 test: shaders $(TARGET)
 	./$(TARGET)

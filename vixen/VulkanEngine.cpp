@@ -56,11 +56,18 @@ struct UniformBufferObject {
     alignas(16) glm::mat4 proj;
 };
 
+struct ComputePushConstants {
+    alignas(16) glm::vec4 data1;
+    alignas(16) glm::vec4 data2;
+    alignas(16) glm::vec4 data3;
+    alignas(16) glm::vec4 data4;
+};
+
 static constexpr uint32_t WIDTH = 1280, HEIGHT = 720;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
                          COMPUTE_GRADIENT_SHADER_FILE =
-                             "assets/shaders/gradient.spv",
+                             "assets/shaders/gradient_color.comp.spv",
                          TEXTURE_IMAGE_FILE = "assets/textures/skull.jpg",
                          MODEL_OBJ_FILE = "assets/models/skull.obj";
 
@@ -285,9 +292,16 @@ void VulkanEngine::_initPipelines() { this->_initBackgroundPipelines(); }
 void VulkanEngine::_initBackgroundPipelines() {
     /* -- Pipeline Layout -- */
 
+    VkPushConstantRange pushConstant{};
+    pushConstant = {
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+        .size = sizeof(ComputePushConstants),
+    };
+
     this->_gradientPipelineLayout =
         vxn::vkutils::PipelineLayoutBuilder(this->logicalDevice)
             .descriptor_set_layout(this->_stagingImageDescriptorSetLayout)
+            .push_constant_range(pushConstant)
             .deletion_stack(this->deletors)
             .build();
 
@@ -313,22 +327,20 @@ void VulkanEngine::_initBackgroundPipelines() {
 void VulkanEngine::_init_imgui() {
     assert(this->logicalDevice);
 
-    /* -- Create descriptor pool for ImGui to use -- */
+    /* -- Create ridiculous overkill descriptor pool for ImGui to use -- */
 
     const VkDescriptorPoolSize poolSizes[] = {
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-         IMGUI_IMPL_VULKAN_MINIMUM_IMAGE_SAMPLER_POOL_SIZE},
-        //{VK_DESCRIPTOR_TYPE_SAMPLER, 1'000},
-        //{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1'000},
-        //{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1'000},
-        //{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1'000},
-        //{VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1'000},
-        //{VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1'000},
-        //{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1'000},
-        //{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1'000},
-        //{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1'000},
-        //{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1'000},
-        //{VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1'000},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, 1'000},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1'000},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1'000},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1'000},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1'000},
+        {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1'000},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1'000},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1'000},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1'000},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1'000},
+        {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1'000},
     };
 
     VkDescriptorPoolCreateInfo poolInfo{};
@@ -3255,6 +3267,17 @@ void VulkanEngine::recordDynamicCommandBuffer(
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                             this->_gradientPipelineLayout, 0, 1,
                             &this->_stagingImageDescriptorSet, 0, nullptr);
+
+    // send push constants
+    ComputePushConstants pc{};
+    pc = {
+        .data1 = {1, 0, 0, 1},
+        .data2 = {0, 0, 1, 1},
+    };
+
+    vkCmdPushConstants(commandBuffer, this->_gradientPipelineLayout,
+                       VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                       sizeof(ComputePushConstants), &pc);
 
     // execute compute pipeline dispath
     // we are using 16x16 workgroup size, hence the division
