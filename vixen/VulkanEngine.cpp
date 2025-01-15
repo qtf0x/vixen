@@ -25,6 +25,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <cassert>
 #include <cmath>   // for floor, log2
 #include <cstddef> // for byte
 #include <cstring> // for memcpy
@@ -42,6 +43,12 @@
 
 #define TINYOBJLOADER_IMPLEMENTATION
 #include <tiny_obj_loader.h>
+
+#include "../deps/imgui/imgui.h"
+// include main header before backends
+#include "../deps/imgui/backends/imgui_impl_glfw.h"
+#include "../deps/imgui/backends/imgui_impl_vulkan.h"
+#include "../deps/imgui/misc/cpp/imgui_stdlib.h" // for std::string support
 
 struct UniformBufferObject {
     alignas(16) glm::mat4 model;
@@ -71,7 +78,7 @@ static const std::vector<const char*> deviceExtensions = {
     //"VK_EXT_descriptor_indexing",
 
     // version 1.3
-    //"VK_KHR_dynamic_rendering",
+    "VK_KHR_dynamic_rendering",
     //"VK_KHR_synchronization2",
 };
 
@@ -194,6 +201,7 @@ void VulkanEngine::initVulkan(void) {
     this->createSwapChain();
     this->initDescriptors();
     this->_initPipelines();
+    this->_init_imgui();
     // this->createImageViews();
     // this->createRenderPass();
     // this->createDescriptorSetLayout();
@@ -302,12 +310,105 @@ void VulkanEngine::_initBackgroundPipelines() {
     vkDestroyShaderModule(this->logicalDevice, computeShader, nullptr);
 }
 
+void VulkanEngine::_init_imgui() {
+    assert(this->logicalDevice);
+
+    /* -- Create descriptor pool for ImGui to use -- */
+
+    const VkDescriptorPoolSize poolSizes[] = {
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+         IMGUI_IMPL_VULKAN_MINIMUM_IMAGE_SAMPLER_POOL_SIZE},
+        //{VK_DESCRIPTOR_TYPE_SAMPLER, 1'000},
+        //{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1'000},
+        //{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1'000},
+        //{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1'000},
+        //{VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1'000},
+        //{VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1'000},
+        //{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1'000},
+        //{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1'000},
+        //{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1'000},
+        //{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1'000},
+        //{VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1'000},
+    };
+
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
+
+        .maxSets = 1'000,
+        .poolSizeCount = static_cast<uint32_t>(std::size(poolSizes)),
+        .pPoolSizes = poolSizes,
+    };
+
+    VkDescriptorPool imguiPool = VK_NULL_HANDLE;
+    if (vkCreateDescriptorPool(this->logicalDevice, &poolInfo, nullptr,
+                               &imguiPool) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create ImGui descriptor pool!");
+    }
+
+    /* -- Initialize Dear Imgui -- */
+
+    // init core structures
+    ImGui::CreateContext();
+
+    // installs GLFW callbacks for us (will chain onto application-installed
+    // callbacks)
+    ImGui_ImplGlfw_InitForVulkan(this->window, true);
+
+    // dynamic rendering attachment info
+    VkPipelineRenderingCreateInfo pipelineInfo{};
+    pipelineInfo = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+
+        .colorAttachmentCount = 1,
+        .pColorAttachmentFormats = &this->swapChainImageFormat,
+    };
+
+    ImGui_ImplVulkan_InitInfo initInfo{};
+    initInfo = {
+        .Instance = this->instance,
+        .PhysicalDevice = this->physicalDevice,
+        .Device = this->logicalDevice,
+        .QueueFamily = this->queueFamilies.graphicsFamily.value(),
+        .Queue = this->graphicsQueue,
+        .DescriptorPool = imguiPool,
+        .MinImageCount = 3,
+        .ImageCount = 3,
+
+        .UseDynamicRendering = true,
+        .PipelineRenderingCreateInfo = pipelineInfo,
+    };
+
+    ImGui_ImplVulkan_Init(&initInfo);
+    ImGui_ImplVulkan_CreateFontsTexture(); // upload font texture
+
+    /* -- Register for deletion -- */
+
+    this->register_deletor(std::bind(vkDestroyDescriptorPool,
+                                     this->logicalDevice, imguiPool, nullptr),
+                           *this->deletors);
+    this->register_deletor(ImGui_ImplVulkan_Shutdown, *this->deletors);
+} // VulkanEngine::_init_imgui()
+
 void VulkanEngine::initCamera() { this->camera = vxn::ArcballCam(); }
 
 void VulkanEngine::mainLoop(void) {
     // keep the window open, until it shouldn't be
     while (!glfwWindowShouldClose(this->window)) {
         glfwPollEvents();
+
+        // imgui new frame
+        ImGui_ImplVulkan_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+
+        // some ingui UI to test
+        ImGui::ShowDemoWindow();
+
+        // calculate internal draw structures
+        ImGui::Render();
+
         drawFrame();
     }
 
@@ -3177,11 +3278,20 @@ void VulkanEngine::recordDynamicCommandBuffer(
         {this->stagingImage.extent.width, this->stagingImage.extent.height},
         this->swapChainImages.at(imageIndex), this->swapChainExtent);
 
-    /* -- Transition Image Layout for Presentation -- */
+    /* -- Transition to color attachment, draw GUI */
 
     vxn::vkutils::transition_image_layout(
         commandBuffer, this->swapChainImages.at(imageIndex),
         this->swapChainImageFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+
+    this->_draw_imgui(commandBuffer, this->swapChainImageViews.at(imageIndex));
+
+    /* -- Transition Image Layout for Presentation -- */
+
+    vxn::vkutils::transition_image_layout(
+        commandBuffer, this->swapChainImages.at(imageIndex),
+        this->swapChainImageFormat, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 
     /* -- End Recording -- */
@@ -3257,6 +3367,43 @@ void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
 
     memcpy(this->uniformBuffersMapped.at(this->get_current_frame()), &ubo,
            sizeof(ubo));
+}
+
+void VulkanEngine::_draw_imgui(const VkCommandBuffer commandBuffer,
+                               const VkImageView target) {
+    /* -- Attach to provided color target -- */
+
+    VkRenderingAttachmentInfo colorAttachment{};
+    colorAttachment = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+
+        .imageView = target,
+        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+
+        // we want to draw GUI on _top_ of rendered geometry
+        .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+    };
+
+    VkRenderingInfo renderInfo{};
+    renderInfo = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+
+        .renderArea =
+            {
+                .extent = this->swapChainExtent,
+            },
+        .layerCount = 1,
+
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &colorAttachment,
+    };
+
+    /* -- Render out GUI elements -- */
+
+    vkCmdBeginRendering(commandBuffer, &renderInfo);
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), commandBuffer);
+    vkCmdEndRendering(commandBuffer);
 }
 
 void VulkanEngine::drawFrame(void) {

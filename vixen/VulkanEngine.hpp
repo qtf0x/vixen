@@ -169,6 +169,12 @@ class VulkanEngine {
     void initVulkan(void);
 
     /**
+     * Sets up resources for Dear ImGui and intializes the implemenation
+     * backends.
+     */
+    void _init_imgui();
+
+    /**
      * Initializes engine descriptor allocators and allocates initial descriptor
      * sets from them.
      */
@@ -558,6 +564,12 @@ class VulkanEngine {
      * around.
      */
     void updateUniformBuffer(const uint32_t currentimage);
+
+    /**
+     * Draws Dear ImGui elements to the specified target image.
+     */
+    void _draw_imgui(const VkCommandBuffer commandBuffer,
+                     const VkImageView target);
 
     /**
      * Acquire an image from the swap chain, record and execute a command

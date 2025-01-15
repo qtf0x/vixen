@@ -21,6 +21,9 @@
 # CMake build directories
 build/
 
+# Dear ImGui generated config
+imgui.ini
+
 # Prerequisites
 *.d
 
