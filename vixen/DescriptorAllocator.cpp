@@ -7,7 +7,7 @@ namespace vxn::vkutils {
 
 void DescriptorAllocator::init_pool(
     const VkDevice device, const uint32_t maxSets,
-    const std::span<PoolSizeRatio> poolRatios,
+    const std::span<const PoolSizeRatio> poolRatios,
     std::shared_ptr<std::stack<std::function<void()>>> deletors /*= nullptr*/,
     const VkDescriptorPoolCreateFlags poolFlags /*= 0*/) {
     // get numbers/types of available descriptors
