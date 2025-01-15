@@ -63,11 +63,22 @@ struct ComputePushConstants {
     alignas(16) glm::vec4 data4;
 };
 
+struct VulkanEngine::ComputeEffect {
+    std::string name;
+
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+
+    ComputePushConstants data;
+};
+
 static constexpr uint32_t WIDTH = 1280, HEIGHT = 720;
 static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
                          FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
-                         COMPUTE_GRADIENT_SHADER_FILE =
-                             "assets/shaders/gradient_color.comp.spv",
+                         COMPUTE_GRADIENT_1_SHADER_FILE =
+                             "assets/shaders/gradient_y.comp.spv",
+                         COMPUTE_GRADIENT_2_SHADER_FILE =
+                             "assets/shaders/gradient_x.comp.spv",
                          TEXTURE_IMAGE_FILE = "assets/textures/skull.jpg",
                          MODEL_OBJ_FILE = "assets/models/skull.obj";
 
@@ -184,7 +195,7 @@ void VulkanEngine::initWindow(void) {
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
     this->window =
-        glfwCreateWindow(WIDTH, HEIGHT, "Hello, workgroups!", nullptr, nullptr);
+        glfwCreateWindow(WIDTH, HEIGHT, "Hello, ImGui!", nullptr, nullptr);
 
     // this->register_deletor(std::bind(glfwDestroyWindow, this->window),
     //                        this->deletors);
@@ -298,30 +309,50 @@ void VulkanEngine::_initBackgroundPipelines() {
         .size = sizeof(ComputePushConstants),
     };
 
-    this->_gradientPipelineLayout =
+    const auto sharedLayout =
         vxn::vkutils::PipelineLayoutBuilder(this->logicalDevice)
             .descriptor_set_layout(this->_stagingImageDescriptorSetLayout)
             .push_constant_range(pushConstant)
             .deletion_stack(this->deletors)
             .build();
 
-    /* -- Shader Module -- */
+    /* -- Shader Modules -- */
 
-    const auto computeShader =
+    const auto gradientShader1 =
         vxn::vkutils::ShaderModuleBuilder(this->logicalDevice,
-                                          COMPUTE_GRADIENT_SHADER_FILE)
+                                          COMPUTE_GRADIENT_1_SHADER_FILE)
             .build();
 
-    /* -- Compute Pipeline -- */
-
-    this->_gradientPipeline =
-        vxn::vkutils::ComputePipelineBuilder(this->logicalDevice, computeShader,
-                                             this->_gradientPipelineLayout)
-            .deletion_stack(this->deletors)
+    const auto gradientShader2 =
+        vxn::vkutils::ShaderModuleBuilder(this->logicalDevice,
+                                          COMPUTE_GRADIENT_2_SHADER_FILE)
             .build();
 
-    // safe to destroy shader module immediately after pipeline creation
-    vkDestroyShaderModule(this->logicalDevice, computeShader, nullptr);
+    /* -- Compute Pipelines -- */
+
+    this->_backgroundEffects.push_back({
+        .name = "gradient1",
+        .pipeline = vxn::vkutils::ComputePipelineBuilder(
+                        this->logicalDevice, gradientShader1, sharedLayout)
+                        .deletion_stack(this->deletors)
+                        .build(),
+        .layout = sharedLayout,
+        .data = {{1, 0, 0, 1}, {0, 0, 1, 1}},
+    });
+
+    this->_backgroundEffects.push_back({
+        .name = "gradient2",
+        .pipeline = vxn::vkutils::ComputePipelineBuilder(
+                        this->logicalDevice, gradientShader2, sharedLayout)
+                        .deletion_stack(this->deletors)
+                        .build(),
+        .layout = sharedLayout,
+        .data = {{1, 0, 0, 1}, {0, 0, 1, 1}},
+    });
+
+    // safe to destroy shader modules immediately after pipeline creation
+    vkDestroyShaderModule(this->logicalDevice, gradientShader2, nullptr);
+    vkDestroyShaderModule(this->logicalDevice, gradientShader1, nullptr);
 }
 
 void VulkanEngine::_init_imgui() {
@@ -415,8 +446,22 @@ void VulkanEngine::mainLoop(void) {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
-        // some ingui UI to test
-        ImGui::ShowDemoWindow();
+        // ImGui window to control push constants
+        if (ImGui::Begin("background")) {
+            auto& selected =
+                this->_backgroundEffects.at(this->_currentBackgroundEffect);
+
+            ImGui::Text("Selected effect:", selected.name);
+
+            ImGui::SliderInt("Effect Index", &this->_currentBackgroundEffect, 0,
+                             this->_backgroundEffects.size() - 1);
+
+            ImGui::InputFloat4("data1", (float*)&selected.data.data1);
+            ImGui::InputFloat4("data2", (float*)&selected.data.data2);
+            ImGui::InputFloat4("data3", (float*)&selected.data.data3);
+            ImGui::InputFloat4("data4", (float*)&selected.data.data4);
+        }
+        ImGui::End();
 
         // calculate internal draw structures
         ImGui::Render();
@@ -3233,51 +3278,24 @@ void VulkanEngine::recordDynamicCommandBuffer(
         commandBuffer, this->stagingImage.image, this->stagingImage.format,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
 
-    /* -- Clear Image Color -- */
-
-    // clear color uses frame counter to flash every 120 frames
-    VkClearColorValue clearValue = {{
-        0.f,
-        0.f,
-        std::abs(std::sin(this->frameCounter / 120.f)),
-        1.f,
-    }};
-
-    VkImageSubresourceRange clearRange{};
-    clearRange = {
-        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-
-        .baseMipLevel = 0,
-        .levelCount = VK_REMAINING_MIP_LEVELS,
-        .baseArrayLayer = 0,
-        .layerCount = VK_REMAINING_ARRAY_LAYERS,
-    };
-
     /* -- Begin Drawing -- */
 
-    // vkCmdClearColorImage(commandBuffer, this->stagingImage.image,
-    //                      VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1,
-    //                      &clearRange);
+    // select background effect to choose pipeline
+    const auto effect =
+        this->_backgroundEffects.at(this->_currentBackgroundEffect);
 
     // bind gradient drawing compute pipeline
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                      this->_gradientPipeline);
+                      effect.pipeline);
 
     // bind desriptor set referencing the staging image
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                            this->_gradientPipelineLayout, 0, 1,
+                            effect.layout, 0, 1,
                             &this->_stagingImageDescriptorSet, 0, nullptr);
 
-    // send push constants
-    ComputePushConstants pc{};
-    pc = {
-        .data1 = {1, 0, 0, 1},
-        .data2 = {0, 0, 1, 1},
-    };
-
-    vkCmdPushConstants(commandBuffer, this->_gradientPipelineLayout,
+    vkCmdPushConstants(commandBuffer, effect.layout,
                        VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                       sizeof(ComputePushConstants), &pc);
+                       sizeof(ComputePushConstants), &effect.data);
 
     // execute compute pipeline dispath
     // we are using 16x16 workgroup size, hence the division

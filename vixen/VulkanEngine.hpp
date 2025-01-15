@@ -50,12 +50,13 @@ class VulkanEngine {
     VkDescriptorSetLayout _stagingImageDescriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet _stagingImageDescriptorSet = VK_NULL_HANDLE;
 
-    // pipelines
-    VkPipelineLayout _gradientPipelineLayout = VK_NULL_HANDLE;
-    VkPipeline _gradientPipeline = VK_NULL_HANDLE;
-
     void _initPipelines();
     void _initBackgroundPipelines();
+
+    // Compute Effects and Push Constants
+    struct ComputeEffect;
+    std::vector<ComputeEffect> _backgroundEffects;
+    int _currentBackgroundEffect = 0;
 
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
     // uint32_t currentFrame = 0;
