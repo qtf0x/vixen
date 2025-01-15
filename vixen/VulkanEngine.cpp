@@ -95,6 +95,68 @@ uint32_t VulkanEngine::get_current_frame() const {
     return this->frameCounter % VulkanEngine::MAX_FRAMES_IN_FLIGHT;
 }
 
+void VulkanEngine::immediate_submit(
+    std::function<void(VkCommandBuffer)>&& recordCommands,
+    const CommandType type) {
+    /* -- Allocate Temporary Command Buffer -- */
+
+    VkCommandPool commandPool = VK_NULL_HANDLE;
+    VkQueue submitQueue = VK_NULL_HANDLE;
+    switch (type) {
+    case GRAPHICS_CMD:
+        commandPool = this->_immGraphicsCommandPool;
+        submitQueue = this->graphicsQueue;
+        break;
+    case TRANSFER_CMD:
+        commandPool = this->_immTransferCommandPool;
+        submitQueue = this->transferQueue;
+        break;
+    default:
+        throw std::runtime_error(
+            "invalid command type for immediate command submission!");
+    }
+
+    const auto allocInfo =
+        vxn::vkutils::command_buffer_allocate_info(commandPool);
+
+    VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+    vkAllocateCommandBuffers(this->logicalDevice, &allocInfo, &commandBuffer);
+
+    /* -- Record User Commands -- */
+
+    const auto beginInfo = vxn::vkutils::command_buffer_begin_info(
+        VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+
+    vkBeginCommandBuffer(commandBuffer, &beginInfo);
+    recordCommands(commandBuffer);
+    vkEndCommandBuffer(commandBuffer);
+
+    /* -- Submit the Command Buffer -- */
+
+    const std::array<VkCommandBufferSubmitInfo, 1> cmdInfo = {
+        vxn::vkutils::command_buffer_submit_info(commandBuffer)};
+    const auto submitInfo = vxn::vkutils::submit_info({}, cmdInfo, {});
+
+    if (vkResetFences(this->logicalDevice, 1, &this->_immFence) != VK_SUCCESS) {
+        throw std::runtime_error(
+            "failed to reset fence for immediate command submission!");
+    }
+
+    // submit command buffer to appropriate queue and block on its execution
+    if (vkQueueSubmit2(submitQueue, 1, &submitInfo, this->_immFence) !=
+        VK_SUCCESS) {
+        throw std::runtime_error("failed to submit immediate commands!");
+    }
+
+    if (vkWaitForFences(this->logicalDevice, 1, &this->_immFence, VK_TRUE,
+                        std::numeric_limits<uint64_t>::max()) != VK_SUCCESS) {
+        throw std::runtime_error(
+            "failed to wait for fence on immediate command execution!");
+    }
+
+    vkFreeCommandBuffers(this->logicalDevice, commandPool, 1, &commandBuffer);
+}
+
 void VulkanEngine::register_deletor(
     std::function<void()> deletor,
     std::stack<std::function<void()>>& deletorStack) {
@@ -107,8 +169,8 @@ void VulkanEngine::initWindow(void) {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
     // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
-    this->window = glfwCreateWindow(WIDTH, HEIGHT, "Hello, workgroups!",
-                                    nullptr, nullptr);
+    this->window =
+        glfwCreateWindow(WIDTH, HEIGHT, "Hello, workgroups!", nullptr, nullptr);
 
     // this->register_deletor(std::bind(glfwDestroyWindow, this->window),
     //                        this->deletors);
@@ -157,10 +219,11 @@ void VulkanEngine::initDescriptors() {
     /* -- Set up Allocator -- */
 
     // create descriptor pool that can hold 10 sets with 1 image each
-    std::array<vxn::vkutils::DescriptorAllocator::PoolSizeRatio, 1> sizes = {{
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, // type
-        1.f,                              // ratio
-    }};
+    const std::array<vxn::vkutils::DescriptorAllocator::PoolSizeRatio, 1>
+        sizes = {{
+            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, // type
+            1.f,                              // ratio
+        }};
 
     this->_globalDescriptorAllocator.init_pool(this->logicalDevice, 10, sizes,
                                                this->deletors);
@@ -278,6 +341,8 @@ void VulkanEngine::cleanup(void) {
 
     // vkDestroyRenderPass(this->logicalDevice, this->renderPass, nullptr);
 
+    vkDestroyFence(this->logicalDevice, this->_immFence, nullptr);
+
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
         vkDestroyFence(this->logicalDevice, this->inFlightFences.at(i),
                        nullptr);
@@ -295,12 +360,12 @@ void VulkanEngine::cleanup(void) {
 
     // all command buffers allocated from a pool are freed when the pool is
     // destroyed
-    vkDestroyCommandPool(this->logicalDevice, this->transferCommandPool,
+    vkDestroyCommandPool(this->logicalDevice, this->_immTransferCommandPool,
                          nullptr);
     for (const auto pool : this->frameCommandPools) {
         vkDestroyCommandPool(this->logicalDevice, pool, nullptr);
     }
-    vkDestroyCommandPool(this->logicalDevice, this->graphicsCommandPool,
+    vkDestroyCommandPool(this->logicalDevice, this->_immGraphicsCommandPool,
                          nullptr);
 
     // for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -1944,88 +2009,94 @@ void VulkanEngine::transitionImageLayout(const VkImage& image,
                                          const VkImageLayout& oldLayout,
                                          const VkImageLayout& newLayout,
                                          const uint32_t mipLevels) {
-    auto commandBuffer =
-        this->beginSingleTimeCommands(this->graphicsCommandPool);
-
-    /* -- Set Up Image Memory Barrier -- */
-
-    VkImageMemoryBarrier barrier{};
-    barrier = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-
-        .srcAccessMask = VK_ACCESS_NONE, // see below
-        .dstAccessMask = VK_ACCESS_NONE, // see below
-
-        .oldLayout = oldLayout,
-        .newLayout = newLayout,
-
-        // barrier can also be used to transfer queue family ownership when
-        // VK_SHARING_MODE_EXCLUSIVE is used
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-
-        // which image is affected, and which part of the image
-        .image = image,
-        .subresourceRange =
-            {
-                // could be color, depth, stencil, metadata, etc.
-                .aspectMask = VK_IMAGE_ASPECT_NONE, // see below
-                .baseMipLevel = 0,
-                .levelCount = mipLevels,
-                .baseArrayLayer = 0,
-                .layerCount = 1,
-            },
-    };
-
-    // choose correct subresource aspect based on the new layout
-    if (newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
-        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-
-        if (VulkanEngine::hasStencilComponent(format)) {
-            barrier.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
-        }
-    } else {
-        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    }
-
-    /* -- Determine Access Masks and Pipeline Stages Based on Layouts -- */
-
-    VkPipelineStageFlags srcStage = VK_PIPELINE_STAGE_NONE,
-                         dstStage = VK_PIPELINE_STAGE_NONE;
-
-    if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
-        newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
-        // transfer writes that don't need to wait on anything
-        barrier.srcAccessMask = VK_ACCESS_NONE;
-        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-
-        srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-        dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    } else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
-               newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
-        // shader reads should wait on transfer writes
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-        srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        dstStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    } else if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
-               newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
-        barrier.srcAccessMask = VK_ACCESS_NONE;
-        barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-                                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-
-        srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-        dstStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    } else {
-        throw std::invalid_argument("unsupported layout transition!");
-    }
-
-    vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, 0, nullptr, 0,
-                         nullptr, 1, &barrier);
-
-    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
-                                this->graphicsQueue);
+    //    auto commandBuffer =
+    //        this->beginSingleTimeCommands(this->graphicsCommandPool);
+    //
+    //    /* -- Set Up Image Memory Barrier -- */
+    //
+    //    VkImageMemoryBarrier barrier{};
+    //    barrier = {
+    //        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+    //
+    //        .srcAccessMask = VK_ACCESS_NONE, // see below
+    //        .dstAccessMask = VK_ACCESS_NONE, // see below
+    //
+    //        .oldLayout = oldLayout,
+    //        .newLayout = newLayout,
+    //
+    //        // barrier can also be used to transfer queue family ownership
+    //        when
+    //        // VK_SHARING_MODE_EXCLUSIVE is used
+    //        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+    //        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+    //
+    //        // which image is affected, and which part of the image
+    //        .image = image,
+    //        .subresourceRange =
+    //            {
+    //                // could be color, depth, stencil, metadata, etc.
+    //                .aspectMask = VK_IMAGE_ASPECT_NONE, // see below
+    //                .baseMipLevel = 0,
+    //                .levelCount = mipLevels,
+    //                .baseArrayLayer = 0,
+    //                .layerCount = 1,
+    //            },
+    //    };
+    //
+    //    // choose correct subresource aspect based on the new layout
+    //    if (newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
+    //        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    //
+    //        if (VulkanEngine::hasStencilComponent(format)) {
+    //            barrier.subresourceRange.aspectMask |=
+    //            VK_IMAGE_ASPECT_STENCIL_BIT;
+    //        }
+    //    } else {
+    //        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    //    }
+    //
+    //    /* -- Determine Access Masks and Pipeline Stages Based on Layouts --
+    //    */
+    //
+    //    VkPipelineStageFlags srcStage = VK_PIPELINE_STAGE_NONE,
+    //                         dstStage = VK_PIPELINE_STAGE_NONE;
+    //
+    //    if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
+    //        newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+    //        // transfer writes that don't need to wait on anything
+    //        barrier.srcAccessMask = VK_ACCESS_NONE;
+    //        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    //
+    //        srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    //        dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    //    } else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
+    //               newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+    //        // shader reads should wait on transfer writes
+    //        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    //        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    //
+    //        srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    //        dstStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    //    } else if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
+    //               newLayout ==
+    //               VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
+    //        barrier.srcAccessMask = VK_ACCESS_NONE;
+    //        barrier.dstAccessMask =
+    //        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+    //                                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    //
+    //        srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    //        dstStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+    //    } else {
+    //        throw std::invalid_argument("unsupported layout transition!");
+    //    }
+    //
+    //    vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, 0, nullptr,
+    //    0,
+    //                         nullptr, 1, &barrier);
+    //
+    //    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
+    //                                this->graphicsQueue);
 }
 
 void VulkanEngine::generateMipmaps(const VkImage& image,
@@ -2033,160 +2104,164 @@ void VulkanEngine::generateMipmaps(const VkImage& image,
                                    const int32_t texWidth,
                                    const int32_t texHeight,
                                    const uint32_t mipLevels) {
-    // check if image format supports linear blitting
-    VkFormatProperties formatProperties;
-    vkGetPhysicalDeviceFormatProperties(this->physicalDevice, imageFormat,
-                                        &formatProperties);
-
-    if (!(formatProperties.optimalTilingFeatures &
-          VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
-        throw std::runtime_error(
-            "texture image format does not support linear blitting!");
-    }
-
-    /* -- Set Up Image Memory Barrier for Transitions -- */
-
-    // we'll reuse this barrier (and most of its initial values) for each
-    // transition
-    VkImageMemoryBarrier2 barrier{};
-    barrier = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-
-        // stage and access masks vary by mip level (see below)
-
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-
-        .image = image,
-        .subresourceRange =
-            {
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-
-                // base mip level varies in loop below
-                .levelCount = 1,
-
-                .baseArrayLayer = 0,
-                .layerCount = VK_REMAINING_ARRAY_LAYERS,
-            },
-    };
-
-    VkDependencyInfo depInfo{};
-    depInfo = {
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &barrier,
-    };
-
-    /* -- Begin Recording -- */
-
-    // vkCmdBlitImage is considered a transfer operation, but must be submitted
-    // to a queue with graphics capability
-    auto commandBuffer =
-        this->beginSingleTimeCommands(this->graphicsCommandPool);
-
-    int32_t mipWidth = texWidth, mipHeight = texHeight;
-
-    for (uint32_t i = 1; i < mipLevels; ++i) {
-        /* -- Transition Previous Level to Transfer Source -- */
-
-        // wait for transfer writes to finish (either from initial
-        // buffer-to-image copy or from previous blit command)
-        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-
-        barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-
-        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-
-        barrier.subresourceRange.baseMipLevel = i - 1;
-
-        vkCmdPipelineBarrier2(commandBuffer, &depInfo);
-
-        /* --  Blit From Previous Level to Current -- */
-
-        VkImageBlit blit{};
-        blit = {
-            .srcSubresource =
-                {
-                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                    .mipLevel = i - 1,
-                    .baseArrayLayer = 0,
-                    .layerCount = 1,
-                },
-            .srcOffsets =
-                {
-                    // note the Z-coordinate going from 0 to 1
-                    // (2D images have a depth of 1)
-                    {0, 0, 0},
-                    {mipWidth, mipHeight, 1},
-                },
-
-            .dstSubresource =
-                {
-                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                    .mipLevel = i,
-                    .baseArrayLayer = 0,
-                    .layerCount = 1,
-                },
-            .dstOffsets =
-                {
-                    {0, 0, 0},
-                    // each mip level half the size of previous, avoid 0
-                    // dimensions
-                    {std::max(mipWidth / 2, 1), std::max(mipHeight / 2, 1), 1},
-                },
-        };
-
-        vkCmdBlitImage(
-            commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
-
-        /* -- Transition Previous Level to Shader Source -- */
-
-        // wait on transfer reads
-        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-
-        barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-        barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
-
-        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-        barrier.subresourceRange.baseMipLevel = i - 1;
-
-        vkCmdPipelineBarrier2(commandBuffer, &depInfo);
-
-        // halve the next mip level size
-        // Note: For non-square images, once the smaller dimension reaches 1, it
-        // should remain there for all remaining mip levels.
-        mipWidth = std::max(mipWidth / 2, 1);
-        mipHeight = std::max(mipHeight / 2, 1);
-    }
-
-    /* -- Transition Very Last Level to Shader Source -- */
-
-    // wait on transfer writes
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-
-    barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-    barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
-
-    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-    barrier.subresourceRange.baseMipLevel = mipLevels - 1;
-
-    vkCmdPipelineBarrier2(commandBuffer, &depInfo);
-
-    /* -- Stop Recording -- */
-
-    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
-                                this->graphicsQueue);
+    //    // check if image format supports linear blitting
+    //    VkFormatProperties formatProperties;
+    //    vkGetPhysicalDeviceFormatProperties(this->physicalDevice, imageFormat,
+    //                                        &formatProperties);
+    //
+    //    if (!(formatProperties.optimalTilingFeatures &
+    //          VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
+    //        throw std::runtime_error(
+    //            "texture image format does not support linear blitting!");
+    //    }
+    //
+    //    /* -- Set Up Image Memory Barrier for Transitions -- */
+    //
+    //    // we'll reuse this barrier (and most of its initial values) for each
+    //    // transition
+    //    VkImageMemoryBarrier2 barrier{};
+    //    barrier = {
+    //        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+    //
+    //        // stage and access masks vary by mip level (see below)
+    //
+    //        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+    //        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+    //
+    //        .image = image,
+    //        .subresourceRange =
+    //            {
+    //                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+    //
+    //                // base mip level varies in loop below
+    //                .levelCount = 1,
+    //
+    //                .baseArrayLayer = 0,
+    //                .layerCount = VK_REMAINING_ARRAY_LAYERS,
+    //            },
+    //    };
+    //
+    //    VkDependencyInfo depInfo{};
+    //    depInfo = {
+    //        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+    //
+    //        .imageMemoryBarrierCount = 1,
+    //        .pImageMemoryBarriers = &barrier,
+    //    };
+    //
+    //    /* -- Begin Recording -- */
+    //
+    //    // vkCmdBlitImage is considered a transfer operation, but must be
+    //    submitted
+    //    // to a queue with graphics capability
+    //    auto commandBuffer =
+    //        this->beginSingleTimeCommands(this->graphicsCommandPool);
+    //
+    //    int32_t mipWidth = texWidth, mipHeight = texHeight;
+    //
+    //    for (uint32_t i = 1; i < mipLevels; ++i) {
+    //        /* -- Transition Previous Level to Transfer Source -- */
+    //
+    //        // wait for transfer writes to finish (either from initial
+    //        // buffer-to-image copy or from previous blit command)
+    //        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    //        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    //
+    //        barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    //        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    //
+    //        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    //        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    //
+    //        barrier.subresourceRange.baseMipLevel = i - 1;
+    //
+    //        vkCmdPipelineBarrier2(commandBuffer, &depInfo);
+    //
+    //        /* --  Blit From Previous Level to Current -- */
+    //
+    //        VkImageBlit blit{};
+    //        blit = {
+    //            .srcSubresource =
+    //                {
+    //                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+    //                    .mipLevel = i - 1,
+    //                    .baseArrayLayer = 0,
+    //                    .layerCount = 1,
+    //                },
+    //            .srcOffsets =
+    //                {
+    //                    // note the Z-coordinate going from 0 to 1
+    //                    // (2D images have a depth of 1)
+    //                    {0, 0, 0},
+    //                    {mipWidth, mipHeight, 1},
+    //                },
+    //
+    //            .dstSubresource =
+    //                {
+    //                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+    //                    .mipLevel = i,
+    //                    .baseArrayLayer = 0,
+    //                    .layerCount = 1,
+    //                },
+    //            .dstOffsets =
+    //                {
+    //                    {0, 0, 0},
+    //                    // each mip level half the size of previous, avoid 0
+    //                    // dimensions
+    //                    {std::max(mipWidth / 2, 1), std::max(mipHeight / 2,
+    //                    1), 1},
+    //                },
+    //        };
+    //
+    //        vkCmdBlitImage(
+    //            commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+    //            image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+    //            VK_FILTER_LINEAR);
+    //
+    //        /* -- Transition Previous Level to Shader Source -- */
+    //
+    //        // wait on transfer reads
+    //        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    //        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    //
+    //        barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    //        barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+    //
+    //        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    //        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    //
+    //        barrier.subresourceRange.baseMipLevel = i - 1;
+    //
+    //        vkCmdPipelineBarrier2(commandBuffer, &depInfo);
+    //
+    //        // halve the next mip level size
+    //        // Note: For non-square images, once the smaller dimension reaches
+    //        1, it
+    //        // should remain there for all remaining mip levels.
+    //        mipWidth = std::max(mipWidth / 2, 1);
+    //        mipHeight = std::max(mipHeight / 2, 1);
+    //    }
+    //
+    //    /* -- Transition Very Last Level to Shader Source -- */
+    //
+    //    // wait on transfer writes
+    //    barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    //    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    //
+    //    barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    //    barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+    //
+    //    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    //    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    //
+    //    barrier.subresourceRange.baseMipLevel = mipLevels - 1;
+    //
+    //    vkCmdPipelineBarrier2(commandBuffer, &depInfo);
+    //
+    //    /* -- Stop Recording -- */
+    //
+    //    this->endSingleTimeCommands(commandBuffer, this->graphicsCommandPool,
+    //                                this->graphicsQueue);
 }
 
 void VulkanEngine::createTextureImage(void) {
@@ -2356,26 +2431,13 @@ void VulkanEngine::createTextureSampler(void) {
 }
 
 void VulkanEngine::createCommandPools(void) {
-    // VkCommandPoolCreateInfo poolInfo{};
-    // poolInfo = {
-    //     .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-
-    //    // allow command buffers to be rerecorded individually
-    //    .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-
-    //    // this pool can only allocate command buffers that are submitted to
-    //    the
-    //    // graphics queue (drawing commands)
-    //    .queueFamilyIndex = this->queueFamilies.graphicsFamily.value(),
-    //};
-
     const auto graphicsPoolInfo = vxn::vkutils::command_pool_create_info(
         this->queueFamilies.graphicsFamily.value(),
         VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
 
     // one global graphics pool
     if (vkCreateCommandPool(this->logicalDevice, &graphicsPoolInfo, nullptr,
-                            &this->graphicsCommandPool) != VK_SUCCESS) {
+                            &this->_immGraphicsCommandPool) != VK_SUCCESS) {
         throw std::runtime_error("failed to create graphics command pool!");
     }
 
@@ -2395,15 +2457,12 @@ void VulkanEngine::createCommandPools(void) {
     }
 
     // also create pool for transfer commands
-    // poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    // poolInfo.queueFamilyIndex = this->queueFamilies.transferFamily.value();
-
     const auto transferPoolInfo = vxn::vkutils::command_pool_create_info(
         this->queueFamilies.transferFamily.value(),
         VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
 
     if (vkCreateCommandPool(this->logicalDevice, &transferPoolInfo, nullptr,
-                            &this->transferCommandPool) != VK_SUCCESS) {
+                            &this->_immTransferCommandPool) != VK_SUCCESS) {
         throw std::runtime_error("failed to create transfer command pool!");
     }
 }
@@ -2568,113 +2627,57 @@ void VulkanEngine::createBuffer(const VkDeviceSize& size,
     vkBindBufferMemory(this->logicalDevice, buffer, bufferMemory, 0);
 }
 
-VkCommandBuffer
-VulkanEngine::beginSingleTimeCommands(const VkCommandPool& commandPool) {
-    /* -- Allocate Temporary Command Buffer -- */
-
-    // VkCommandBufferAllocateInfo allocInfo{};
-    // allocInfo = {
-    //     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-    //     .commandPool = commandPool,
-    //     .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-    //     .commandBufferCount = 1,
-    // };
-
-    const auto allocInfo =
-        vxn::vkutils::command_buffer_allocate_info(commandPool);
-
-    VkCommandBuffer commandBuffer;
-    vkAllocateCommandBuffers(this->logicalDevice, &allocInfo, &commandBuffer);
-
-    /* -- Begin Recording -- */
-
-    // VkCommandBufferBeginInfo beginInfo{};
-    // beginInfo = {
-    //     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-
-    //    // only going to use this command buffer once
-    //    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-    //};
-
-    const auto beginInfo = vxn::vkutils::command_buffer_begin_info(
-        VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-
-    vkBeginCommandBuffer(commandBuffer, &beginInfo);
-
-    return commandBuffer;
-}
-
-void VulkanEngine::endSingleTimeCommands(const VkCommandBuffer& commandBuffer,
-                                         const VkCommandPool& commandPool,
-                                         const VkQueue& commandQueue) {
-    vkEndCommandBuffer(commandBuffer);
-
-    /* -- Execute the Command Buffer -- */
-
-    VkSubmitInfo submitInfo{};
-    submitInfo = {
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .commandBufferCount = 1,
-        .pCommandBuffers = &commandBuffer,
-    };
-
-    vkQueueSubmit(commandQueue, 1, &submitInfo, VK_NULL_HANDLE);
-    vkQueueWaitIdle(commandQueue);
-
-    vkFreeCommandBuffers(this->logicalDevice, commandPool, 1, &commandBuffer);
-}
-
 void VulkanEngine::copyBuffer(const VkBuffer& srcBuffer,
                               const VkBuffer& dstBuffer,
                               const VkDeviceSize& size) {
-    auto commandBuffer =
-        this->beginSingleTimeCommands(this->transferCommandPool);
-
-    VkBufferCopy copyRegion{};
-    copyRegion = {
-        .srcOffset = 0, // optional
-        .dstOffset = 0, // optional
-        .size = size,
-    };
-
-    vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &copyRegion);
-
-    this->endSingleTimeCommands(commandBuffer, this->transferCommandPool,
-                                this->transferQueue);
+    //    auto commandBuffer =
+    //        this->beginSingleTimeCommands(this->transferCommandPool);
+    //
+    //    VkBufferCopy copyRegion{};
+    //    copyRegion = {
+    //        .srcOffset = 0, // optional
+    //        .dstOffset = 0, // optional
+    //        .size = size,
+    //    };
+    //
+    //    vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &copyRegion);
+    //
+    //    this->endSingleTimeCommands(commandBuffer, this->transferCommandPool,
+    //                                this->transferQueue);
 }
 
 void VulkanEngine::copyBufferToImage(const VkBuffer& buffer,
                                      const VkImage& image, const uint32_t width,
                                      const uint32_t height) {
-    auto commandBuffer =
-        this->beginSingleTimeCommands(this->transferCommandPool);
-
-    // defines which part of the buffer is copied to which part of the image
-    VkBufferImageCopy region{};
-    region = {
-        .bufferOffset = 0,
-
-        // for tightly packed pixels, specify 0 for both
-        .bufferRowLength = 0,
-        .bufferImageHeight = 0,
-
-        // to which part of the image will pixels be copied
-        .imageSubresource =
-            {
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .mipLevel = 0,
-                .baseArrayLayer = 0,
-                .layerCount = 1,
-            },
-        .imageOffset = {0, 0, 0},
-        .imageExtent = {width, height, 1},
-    };
-
-    vkCmdCopyBufferToImage(commandBuffer, buffer, image,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-
-    this->endSingleTimeCommands(commandBuffer, this->transferCommandPool,
-                                this->transferQueue);
+    //    auto commandBuffer =
+    //        this->beginSingleTimeCommands(this->transferCommandPool);
+    //
+    //    // defines which part of the buffer is copied to which part of the
+    //    image VkBufferImageCopy region{}; region = {
+    //        .bufferOffset = 0,
+    //
+    //        // for tightly packed pixels, specify 0 for both
+    //        .bufferRowLength = 0,
+    //        .bufferImageHeight = 0,
+    //
+    //        // to which part of the image will pixels be copied
+    //        .imageSubresource =
+    //            {
+    //                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+    //                .mipLevel = 0,
+    //                .baseArrayLayer = 0,
+    //                .layerCount = 1,
+    //            },
+    //        .imageOffset = {0, 0, 0},
+    //        .imageExtent = {width, height, 1},
+    //    };
+    //
+    //    vkCmdCopyBufferToImage(commandBuffer, buffer, image,
+    //                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+    //                           &region);
+    //
+    //    this->endSingleTimeCommands(commandBuffer, this->transferCommandPool,
+    //                                this->transferQueue);
 }
 
 void VulkanEngine::loadModel(void) {
@@ -2961,18 +2964,8 @@ void VulkanEngine::createDescriptorSets(void) {
 }
 
 void VulkanEngine::createCommandBuffers(void) {
-    // this->commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-
+    // per-frame graphics buffers
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
-        // VkCommandBufferAllocateInfo allocInfo{};
-        // allocInfo = {
-        //     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-
-        //    .commandPool = this->frameCommandPools.at(i),
-        //    .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        //    .commandBufferCount = 1,
-        //};
-
         const auto allocInfo = vxn::vkutils::command_buffer_allocate_info(
             this->frameCommandPools.at(i));
 
@@ -3200,26 +3193,7 @@ void VulkanEngine::recordDynamicCommandBuffer(
 }
 
 void VulkanEngine::createSyncObjects(void) {
-    // this->imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-    // this->renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-    // this->inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
-
-    // VkSemaphoreCreateInfo semaphoreInfo{};
-    // semaphoreInfo = {
-    //     // current version of the API only uses the sType field
-    //     .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-    // };
-
     const auto semaphoreInfo = vxn::vkutils::semaphore_create_info();
-
-    // VkFenceCreateInfo fenceInfo{};
-    // fenceInfo = {
-    //     .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-
-    //    // start in signaled state so that the first frame doesn't wait
-    //    // indefinitely
-    //    .flags = VK_FENCE_CREATE_SIGNALED_BIT,
-    //};
 
     // start in signaled state so that the first frame doesn't wait indefinitely
     const auto fenceInfo =
@@ -3236,6 +3210,12 @@ void VulkanEngine::createSyncObjects(void) {
                           &this->inFlightFences.at(i)) != VK_SUCCESS) {
             throw std::runtime_error("failed to create semaphores!");
         }
+    }
+
+    // fence used for immediate commands
+    if (vkCreateFence(this->logicalDevice, &fenceInfo, nullptr,
+                      &this->_immFence) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create fence!");
     }
 }
 
@@ -3368,9 +3348,9 @@ void VulkanEngine::drawFrame(void) {
     //    .pSignalSemaphores = signalSemaphores,
     //};
 
-    const std::vector<VkSemaphoreSubmitInfo> waitInfos = {waitInfo};
-    const std::vector<VkSemaphoreSubmitInfo> signalInfos = {signalInfo};
-    const std::vector<VkCommandBufferSubmitInfo> commandInfos = {commandInfo};
+    const std::array<VkSemaphoreSubmitInfo, 1> waitInfos = {waitInfo};
+    const std::array<VkCommandBufferSubmitInfo, 1> commandInfos = {commandInfo};
+    const std::array<VkSemaphoreSubmitInfo, 1> signalInfos = {signalInfo};
 
     const auto submitInfo =
         vxn::vkutils::submit_info(waitInfos, commandInfos, signalInfos);

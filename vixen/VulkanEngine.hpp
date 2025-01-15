@@ -25,6 +25,15 @@ class VulkanEngine {
 
     uint32_t get_current_frame() const;
 
+    enum CommandType { GRAPHICS_CMD, TRANSFER_CMD, PRESENT_CMD };
+
+    /**
+     * Provides a temporary command buffer for recording commands that should be
+     * submitted to the device immediately. Blocks until commands are executed.
+     */
+    void immediate_submit(std::function<void(VkCommandBuffer)>&& recordCommands,
+                          const CommandType type);
+
   private:
     std::shared_ptr<std::stack<std::function<void()>>> deletors =
         std::make_shared<std::stack<std::function<void()>>>();
@@ -83,10 +92,18 @@ class VulkanEngine {
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkPipeline graphicsPipeline = VK_NULL_HANDLE;
 
-    VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
-    VkCommandPool transferCommandPool = VK_NULL_HANDLE;
+    // VkCommandPool graphicsCommandPool = VK_NULL_HANDLE;
+    // VkCommandPool transferCommandPool = VK_NULL_HANDLE;
 
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+
+    /* -- Immediate Submit Resources -- */
+
+    VkFence _immFence = VK_NULL_HANDLE;
+    VkCommandPool _immGraphicsCommandPool = VK_NULL_HANDLE;
+    VkCommandPool _immTransferCommandPool = VK_NULL_HANDLE;
+
+    /* -------------------------------- */
 
     /* -- Per-Frame Data -- */
 
@@ -468,21 +485,6 @@ class VulkanEngine {
                       const std::vector<uint32_t> queueFamilyIndices,
                       const VkMemoryPropertyFlags& properties, VkBuffer& buffer,
                       VkDeviceMemory& bufferMemory);
-
-    /**
-     * Allocate a temporary command buffer from the specified pool, begin
-     * command recording. This command buffer should only be submitted once,
-     * by calling endSingleTimeCommands.
-     */
-    VkCommandBuffer beginSingleTimeCommands(const VkCommandPool& commandPool);
-
-    /**
-     * End recording for temporary command buffer and submit to the
-     * specified pool. Frees the command buffer; do not try to use it after.
-     */
-    void endSingleTimeCommands(const VkCommandBuffer& commandBuffer,
-                               const VkCommandPool& commandPool,
-                               const VkQueue& commandQueue);
 
     /**
      * Helper function to copy the contents from one buffer to another.
