@@ -1,5 +1,7 @@
 #include "vk_images.hpp"
 
+#include <stdexcept> // for invalid_argument
+
 namespace vxn::vkutils {
 
 bool has_stencil_component(const VkFormat format) {
@@ -7,11 +9,11 @@ bool has_stencil_component(const VkFormat format) {
            format == VK_FORMAT_D24_UNORM_S8_UINT;
 }
 
-void transition_image_layout(const VkCommandBuffer commandBuffer,
-                             const VkImage image, const VkFormat format,
-                             const VkImageLayout oldLayout,
-                             const VkImageLayout newLayout,
-                             const uint32_t mipLevels /*= 1*/) {
+void transition_image_layout(
+    const VkCommandBuffer commandBuffer, const VkImage image,
+    const VkFormat format, const VkImageLayout oldLayout,
+    const VkImageLayout newLayout,
+    const uint32_t mipLevels /*= VK_REMAINING_MIP_LEVELS*/) {
     VkImageMemoryBarrier2 barrier{};
     barrier = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -65,6 +67,23 @@ void transition_image_layout(const VkCommandBuffer commandBuffer,
 
         barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
         barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+    } else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
+               newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+        // attachment accesses should wait on transfer writes
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+                                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    } else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
+               newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) {
+        // presentation should wait on transfer writes
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_NONE;
     } else if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
                newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
         // depth read/write doesn't need to wait on anything
@@ -83,14 +102,23 @@ void transition_image_layout(const VkCommandBuffer commandBuffer,
         barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         barrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
                                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-    } else if (oldLayout == VK_IMAGE_LAYOUT_GENERAL &&
-               newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) {
+    } else if (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
+               oldLayout == VK_IMAGE_LAYOUT_GENERAL &&
+                   newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) {
         // presentation should wait on color output
         barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
 
         barrier.dstStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
         barrier.dstAccessMask = VK_ACCESS_2_NONE;
+    } else if (oldLayout == VK_IMAGE_LAYOUT_GENERAL &&
+               newLayout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) {
+        // transfer reads should wait on color writes
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
     } else {
         throw std::invalid_argument("unsupported layout transition!");
     }
@@ -106,6 +134,70 @@ void transition_image_layout(const VkCommandBuffer commandBuffer,
     };
 
     vkCmdPipelineBarrier2(commandBuffer, &depInfo);
+}
+
+void copy_image_to_image(const VkCommandBuffer cmdBuffer,
+                         const VkImage srcImage, const VkExtent2D srcExtent,
+                         const VkImage dstImage, const VkExtent2D dstExtent,
+                         const uint32_t srcMipLevel /*= 0*/,
+                         const uint32_t dstMipLevel /*= 0*/) {
+    // define copy regions
+    VkImageBlit2 blitRegion{};
+    blitRegion = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2,
+        .pNext = VK_NULL_HANDLE,
+
+        /* -- Source Region (whole image) -- */
+        .srcSubresource =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .mipLevel = srcMipLevel,
+                .baseArrayLayer = 0,
+                .layerCount = 1, // would use REMAINING if the feature worked
+            },
+        .srcOffsets =
+            {
+                {0, 0, 0},
+                {static_cast<int32_t>(srcExtent.width),
+                 static_cast<int32_t>(srcExtent.height), 1},
+            },
+
+        /* -- Destination Region (whole image) -- */
+        .dstSubresource =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .mipLevel = dstMipLevel,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+        .dstOffsets =
+            {
+                {0, 0, 0},
+                {static_cast<int32_t>(dstExtent.width),
+                 static_cast<int32_t>(dstExtent.height), 1},
+            },
+    };
+
+    // command parameters for the blit
+    VkBlitImageInfo2 blitInfo{};
+    blitInfo = {
+        .sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2,
+        .pNext = VK_NULL_HANDLE,
+
+        // assuming images are already in correct layouts for transfer op
+        .srcImage = srcImage,
+        .srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+
+        .dstImage = dstImage,
+        .dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+
+        .regionCount = 1,
+        .pRegions = &blitRegion,
+        .filter = VK_FILTER_LINEAR,
+    };
+
+    // record the blit command!
+    vkCmdBlitImage2(cmdBuffer, &blitInfo);
 }
 
 } // namespace vxn::vkutils

@@ -87,9 +87,9 @@ VkFenceCreateInfo fence_create_info(const VkFenceCreateFlags flags /*= 0*/) {
 }
 
 VkSubmitInfo2
-submit_info(const std::vector<VkSemaphoreSubmitInfo>& waitSemaphoreInfos,
-            const std::vector<VkCommandBufferSubmitInfo>& commandBufferInfos,
-            const std::vector<VkSemaphoreSubmitInfo>& signalSemaphoreInfos) {
+submit_info(const std::span<const VkSemaphoreSubmitInfo> waitSemaphoreInfos,
+            const std::span<const VkCommandBufferSubmitInfo> commandBufferInfos,
+            const std::span<const VkSemaphoreSubmitInfo> signalSemaphoreInfos) {
     return {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
         .pNext = VK_NULL_HANDLE,

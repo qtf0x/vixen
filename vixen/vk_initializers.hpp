@@ -2,6 +2,8 @@
 
 #include "vk_types.hpp"
 
+#include <span>
+
 namespace vxn::vkutils {
 
 /* -- Command Pools and Buffers -- */
@@ -32,8 +34,8 @@ semaphore_submit_info(const VkSemaphore semaphore,
 VkFenceCreateInfo fence_create_info(const VkFenceCreateFlags flags = 0);
 
 VkSubmitInfo2
-submit_info(const std::vector<VkSemaphoreSubmitInfo>& waitSemaphoreInfos,
-            const std::vector<VkCommandBufferSubmitInfo>& commandBufferInfos,
-            const std::vector<VkSemaphoreSubmitInfo>& signalSemaphoreInfos);
+submit_info(const std::span<const VkSemaphoreSubmitInfo> waitSemaphoreInfos,
+            const std::span<const VkCommandBufferSubmitInfo> commandBufferInfos,
+            const std::span<const VkSemaphoreSubmitInfo> signalSemaphoreInfos);
 
 } // namespace vxn::vkutils

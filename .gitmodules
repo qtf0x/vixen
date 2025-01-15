@@ -22,6 +22,3 @@
 [submodule "deps/VulkanMemoryAllocator"]
 	path = deps/VulkanMemoryAllocator
 	url = git@github.com:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
-[submodule "deps/fmt"]
-	path = deps/fmt
-	url = git@github.com:fmtlib/fmt.git
