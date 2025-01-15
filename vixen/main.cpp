@@ -13,7 +13,7 @@
 #include "VulkanEngine.hpp"
 
 int main(void) {
-    VulkanEngine app;
+    vxn::VulkanEngine app;
 
     try {
         app.run();

@@ -50,6 +50,8 @@
 #include "../deps/imgui/backends/imgui_impl_vulkan.h"
 #include "../deps/imgui/misc/cpp/imgui_stdlib.h" // for std::string support
 
+namespace vxn {
+
 struct UniformBufferObject {
     alignas(16) glm::mat4 model;
     alignas(16) glm::mat4 view;
@@ -182,23 +184,16 @@ void VulkanEngine::immediate_submit(
     vkFreeCommandBuffers(this->logicalDevice, commandPool, 1, &commandBuffer);
 }
 
-void VulkanEngine::register_deletor(
-    std::function<void()> deletor,
-    std::stack<std::function<void()>>& deletorStack) {
-    deletorStack.push(deletor);
-}
-
 void VulkanEngine::initWindow(void) {
     glfwInit(); // initializes the library (big suprise)
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // don't create OpenGL context
-    // glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);    // disable window resize
 
     this->window =
         glfwCreateWindow(WIDTH, HEIGHT, "Hello, ImGui!", nullptr, nullptr);
 
-    // this->register_deletor(std::bind(glfwDestroyWindow, this->window),
-    //                        this->deletors);
+    // this->_globalObjects->register_deletor(
+    //     std::bind(glfwDestroyWindow, this->window));
 
     // window resize callback (user pointer is arbitrary user data)
     glfwSetWindowUserPointer(this->window, this);
@@ -244,22 +239,19 @@ void VulkanEngine::initVulkan(void) {
 void VulkanEngine::initDescriptors() {
     /* -- Set up Allocator -- */
 
-    // create descriptor pool that can hold 10 sets with 1 image each
-    const std::array<vxn::vkutils::DescriptorAllocator::PoolSizeRatio, 1>
-        sizes = {{
-            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, // type
-            1.f,                              // ratio
-        }};
+    const vkutils::DescriptorAllocator::PoolSizeRatio sizes[] = {
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1.f},
+    };
 
     this->_globalDescriptorAllocator.init_pool(this->logicalDevice, 10, sizes,
-                                               this->deletors);
+                                               this->_globalObjects);
 
     // descriptor set layout for our compute draw
     this->_stagingImageDescriptorSetLayout =
         vxn::vkutils::DescriptorSetLayoutBuilder(this->logicalDevice)
             .add_binding(0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                          VK_SHADER_STAGE_COMPUTE_BIT)
-            .deletion_stack(this->deletors)
+            .managed_by(this->_globalObjects)
             .build();
 
     /* -- Allocate Descriptor Sets -- */
@@ -313,7 +305,7 @@ void VulkanEngine::_initBackgroundPipelines() {
         vxn::vkutils::PipelineLayoutBuilder(this->logicalDevice)
             .descriptor_set_layout(this->_stagingImageDescriptorSetLayout)
             .push_constant_range(pushConstant)
-            .deletion_stack(this->deletors)
+            .managed_by(this->_globalObjects)
             .build();
 
     /* -- Shader Modules -- */
@@ -334,7 +326,7 @@ void VulkanEngine::_initBackgroundPipelines() {
         .name = "gradient1",
         .pipeline = vxn::vkutils::ComputePipelineBuilder(
                         this->logicalDevice, gradientShader1, sharedLayout)
-                        .deletion_stack(this->deletors)
+                        .managed_by(this->_globalObjects)
                         .build(),
         .layout = sharedLayout,
         .data = {{1, 0, 0, 1}, {0, 0, 1, 1}},
@@ -344,7 +336,7 @@ void VulkanEngine::_initBackgroundPipelines() {
         .name = "gradient2",
         .pipeline = vxn::vkutils::ComputePipelineBuilder(
                         this->logicalDevice, gradientShader2, sharedLayout)
-                        .deletion_stack(this->deletors)
+                        .managed_by(this->_globalObjects)
                         .build(),
         .layout = sharedLayout,
         .data = {{1, 0, 0, 1}, {0, 0, 1, 1}},
@@ -428,10 +420,9 @@ void VulkanEngine::_init_imgui() {
 
     /* -- Register for deletion -- */
 
-    this->register_deletor(std::bind(vkDestroyDescriptorPool,
-                                     this->logicalDevice, imguiPool, nullptr),
-                           *this->deletors);
-    this->register_deletor(ImGui_ImplVulkan_Shutdown, *this->deletors);
+    this->_globalObjects->register_deletor(std::bind(
+        vkDestroyDescriptorPool, this->logicalDevice, imguiPool, nullptr));
+    this->_globalObjects->register_deletor(ImGui_ImplVulkan_Shutdown);
 } // VulkanEngine::_init_imgui()
 
 void VulkanEngine::initCamera() { this->camera = vxn::ArcballCam(); }
@@ -477,11 +468,8 @@ void VulkanEngine::cleanup(void) {
     // free framebuffers, image views, depth buffer, and swap chain
     this->cleanupSwapChain();
 
-    // flush Vulkan objects
-    while (!this->deletors->empty()) {
-        this->deletors->top()();
-        this->deletors->pop();
-    }
+    // flush global objects
+    this->_globalObjects->flush();
 
     // vkDestroyPipeline(this->logicalDevice, this->graphicsPipeline, nullptr);
     //// created during graphics pipeline creation
@@ -558,7 +546,7 @@ void VulkanEngine::cleanup(void) {
     // note: instance-specific debug messenger destroyed with instance
     vkDestroyInstance(this->instance, nullptr);
 
-    glfwDestroyWindow(this->window);
+    // glfwDestroyWindow(this->window);
     glfwTerminate();
 }
 
@@ -727,10 +715,8 @@ void VulkanEngine::createInstance(void) {
     };
 
     // finally, create the instance
-    if (vkCreateInstance(&createInfo, /* allocater callback */ nullptr,
-                         &this->instance) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create instance!");
-    }
+    VK_CHECK(vkCreateInstance(&createInfo, nullptr, &this->instance),
+             "vkCreateInstance");
 
     // vxn::vkutils::create_object<VkInstance>(&createInfo, VK_NULL_HANDLE,
     // &this->instance);
@@ -1373,6 +1359,9 @@ void VulkanEngine::createSwapChain(void) {
         throw std::runtime_error("failed to create swap chain!");
     }
 
+    this->_swapchainObjects->register_deletor(std::bind(
+        vkDestroySwapchainKHR, this->logicalDevice, this->swapChain, nullptr));
+
     // retrieve swap chain image handles created by the driver
     // note: we only specified min number of images, driver could make more
     vkGetSwapchainImagesKHR(this->logicalDevice, this->swapChain, &imageCnt,
@@ -1392,7 +1381,7 @@ void VulkanEngine::createSwapChain(void) {
     auto builder = vxn::vkutils::ImageViewBuilder(this->logicalDevice)
                        .format(this->swapChainImageFormat)
                        .aspect_color()
-                       .deletion_stack(this->swapchainDeletors);
+                       .managed_by(this->_swapchainObjects);
 
     for (size_t i = 0; i < this->swapChainImages.size(); ++i) {
         builder.image(this->swapChainImages.at(i));
@@ -1419,7 +1408,7 @@ void VulkanEngine::createSwapChain(void) {
                                  this->queueFamilies.transferFamily.value()})
             .alloc_usage(VMA_MEMORY_USAGE_GPU_ONLY)
             .alloc_requiredFlag(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-            .deletion_stack(this->swapchainDeletors)
+            .managed_by(this->_swapchainObjects)
             .build();
 
     // build an image view for the staging image to use for rendering
@@ -1427,7 +1416,7 @@ void VulkanEngine::createSwapChain(void) {
         vxn::vkutils::ImageViewBuilder(this->logicalDevice)
             .allocatedImage(this->stagingImage)
             .aspect_color()
-            .deletion_stack(this->swapchainDeletors)
+            .managed_by(this->_swapchainObjects)
             .build();
 }
 
@@ -1444,13 +1433,8 @@ void VulkanEngine::cleanupSwapChain(void) {
     //}
 
     // flush swapchain resources
-    while (!this->swapchainDeletors->empty()) {
-        this->swapchainDeletors->top()();
-        this->swapchainDeletors->pop();
-    }
-
     // note: swap chain images implicitly destroyed with swap chain
-    vkDestroySwapchainKHR(this->logicalDevice, this->swapChain, nullptr);
+    this->_swapchainObjects->flush();
 
     // destroy color resources
     // vkDestroyImageView(this->logicalDevice, this->colorImageView, nullptr);
@@ -1546,7 +1530,7 @@ void VulkanEngine::createImageViews(void) {
                 .image(this->swapChainImages.at(i))
                 .format(this->swapChainImageFormat)
                 .aspectMask_color()
-                .deletion_stack(this->swapchainDeletors)
+                .managed_by(this->_swapchainObjects)
                 .build();
     }
     */
@@ -3589,3 +3573,5 @@ void VulkanEngine::drawFrame(void) {
     //++this->get_current_frame() %= MAX_FRAMES_IN_FLIGHT;
     ++this->frameCounter;
 }
+
+} // namespace vxn

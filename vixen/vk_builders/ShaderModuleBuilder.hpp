@@ -14,13 +14,11 @@
 #pragma once
 
 #include "../vk_types.hpp"
+#include "ObjectManager.hpp"
 
-#include <bitset>
 #include <filesystem> // for path
-#include <functional> // for function
 #include <memory>     // for shared_ptr
-#include <stack>
-#include <stdexcept> // for invalid_argument
+#include <stdexcept>  // for invalid_argument
 
 #include <cstddef> // for byte
 
@@ -55,12 +53,11 @@ class ShaderModuleBuilder {
     ShaderModuleBuilder& allocator(const VkAllocationCallbacks* allocator);
 
     /**
-     * Sets a stack of deletor functors to which an appropriate deletor for this
-     * object will be pushed upon calling ShaderModuleBuilder::build. This class
-     * will access the stack through a shared_ptr object.
+     * This object's lifetime will be managed by the specified object manager
+     * (i.e., destruction will occur when the manager gets flushed).
      */
     ShaderModuleBuilder&
-    deletion_stack(std::shared_ptr<std::stack<std::function<void()>>> deletors);
+    managed_by(const std::shared_ptr<ObjectManager> manager);
 
     /* Create Info ---------------------------------------------------------- */
 
@@ -75,8 +72,8 @@ class ShaderModuleBuilder {
     /** Path to compiled SPIR-V shader bytecode. */
     std::filesystem::path _spirvLoc;
 
-    const VkAllocationCallbacks* _allocator = VK_NULL_HANDLE;
-    std::shared_ptr<std::stack<std::function<void()>>> _deletors;
+    const VkAllocationCallbacks* _allocator = nullptr;
+    std::shared_ptr<ObjectManager> _manager = nullptr;
 
     std::vector<std::byte> _shaderCode;
     void _update_shader_code();

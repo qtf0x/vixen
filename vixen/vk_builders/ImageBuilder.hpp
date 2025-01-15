@@ -14,12 +14,11 @@
 #pragma once
 
 #include "../vk_types.hpp"
+#include "ObjectManager.hpp"
 
 #include <bitset>
-#include <functional> // for function
 #include <memory>     // for shared_ptr
-#include <stack>
-#include <stdexcept> // for invalid_argument
+#include <stdexcept>  // for invalid_argument
 
 namespace vxn::vkutils {
 
@@ -42,12 +41,10 @@ class ImageBuilder {
     AllocatedImage build() const;
 
     /**
-     * Sets a stack of deletor funtors to which an appropriate deletor for this
-     * object will be pushed upon calling ImageBuilder::build. This class
-     * will access the stack through a shared_ptr object.
+     * This object's lifetime will be managed by the specified object manager
+     * (i.e., destruction will occur when the manager gets flushed).
      */
-    ImageBuilder&
-    deletion_stack(std::shared_ptr<std::stack<std::function<void()>>> deletors);
+    ImageBuilder& managed_by(const std::shared_ptr<ObjectManager> manager);
 
     /* Image Create Info ---------------------------------------------------- */
 
@@ -106,7 +103,7 @@ class ImageBuilder {
   private:
     /** Allocator to use for object creation/deletion. */
     VmaAllocator _allocator = nullptr;
-    std::shared_ptr<std::stack<std::function<void()>>> _deletors;
+    std::shared_ptr<ObjectManager> _manager = nullptr;
 
     /** Used to track whether the three required options have been set. */
     std::bitset<2> _requiredOptions{false};

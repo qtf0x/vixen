@@ -3,25 +3,23 @@
 #include "../Utils.hpp"
 
 #include <format>
-#include <functional> // for function, bind
-#include <stdexcept>  // for logic_error, runtime_error
+#include <functional> // for bind
+#include <stdexcept>  // for runtime_error
 
 namespace vxn::vkutils {
 
 VkShaderModule ShaderModuleBuilder::build() const {
     // attempt to create object
     VkShaderModule shaderModule = VK_NULL_HANDLE;
-    const auto result = vkCreateShaderModule(this->_device, &this->_createInfo,
-                                             this->_allocator, &shaderModule);
-    if (result != VK_SUCCESS) {
-        throw std::runtime_error(std::format(
-            "Failed to create shader module [{}]", string_VkResult(result)));
-    }
+    VK_CHECK(vkCreateShaderModule(this->_device, &this->_createInfo,
+                                  this->_allocator, &shaderModule),
+             "vkCreateShaderModule");
 
     // push delete functor
-    if (this->_deletors) {
-        this->_deletors->push(std::bind(vkDestroyShaderModule, this->_device,
-                                        shaderModule, this->_allocator));
+    if (this->_manager) {
+        this->_manager->register_deletor(std::bind(vkDestroyShaderModule,
+                                                   this->_device, shaderModule,
+                                                   this->_allocator));
     }
 
     return shaderModule;
@@ -35,9 +33,9 @@ ShaderModuleBuilder::allocator(const VkAllocationCallbacks* allocator) {
     return *this;
 }
 
-ShaderModuleBuilder& ShaderModuleBuilder::deletion_stack(
-    std::shared_ptr<std::stack<std::function<void()>>> deletors) {
-    this->_deletors = deletors;
+ShaderModuleBuilder&
+ShaderModuleBuilder::managed_by(const std::shared_ptr<ObjectManager> manager) {
+    this->_manager = manager;
     return *this;
 }
 

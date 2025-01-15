@@ -1,11 +1,10 @@
 #pragma once
 
+#include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
 
-#include <functional> // for function
-#include <memory>     // for shared_ptr
+#include <memory> // for shared_ptr
 #include <span>
-#include <stack>
 
 namespace vxn::vkutils {
 
@@ -21,11 +20,10 @@ class DescriptorAllocator {
      * ratios. For example, you could request that 30% of the available
      * descriptors be image samplers and the other 70% be uniform buffers.
      */
-    void init_pool(
-        const VkDevice device, const uint32_t maxSets,
-        const std::span<const PoolSizeRatio> poolRatios,
-        std::shared_ptr<std::stack<std::function<void()>>> deletors = nullptr,
-        const VkDescriptorPoolCreateFlags poolFlags = 0);
+    void init_pool(const VkDevice device, const uint32_t maxSets,
+                   const std::span<const PoolSizeRatio> poolRatios,
+                   const std::shared_ptr<ObjectManager> manager = nullptr,
+                   const VkDescriptorPoolCreateFlags poolFlags = 0);
 
     /**
      * Resets the entire descriptor pool, destroying all descriptor sets
@@ -43,8 +41,6 @@ class DescriptorAllocator {
     VkDevice _device = VK_NULL_HANDLE;
 
     VkDescriptorPool _pool = VK_NULL_HANDLE;
-
-    std::shared_ptr<std::stack<std::function<void()>>> _deletors;
 };
 
 } // namespace vxn::vkutils

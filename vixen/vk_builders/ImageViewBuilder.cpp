@@ -7,7 +7,7 @@
 namespace vxn::vkutils {
 
 // for indexing _requiredOptions
-enum : std::size_t { OPTION_IMAGE, OPTION_FORMAT, OPTION_ASPECT };
+enum : uint32_t { OPTION_IMAGE, OPTION_FORMAT, OPTION_ASPECT };
 
 VkImageView ImageViewBuilder::build() const {
     // check for all required options
@@ -21,17 +21,14 @@ VkImageView ImageViewBuilder::build() const {
 
     // attempt to create object
     VkImageView imageView = VK_NULL_HANDLE;
-    const auto result = vkCreateImageView(this->_device, &this->_createInfo,
-                                          this->_allocator, &imageView);
-    if (result != VK_SUCCESS) {
-        throw std::runtime_error(std::format("Failed to create image view [{}]",
-                                             string_VkResult(result)));
-    }
+    VK_CHECK(vkCreateImageView(this->_device, &this->_createInfo,
+                               this->_allocator, &imageView),
+             "vkCreateImageView");
 
     // push delete functor
-    if (this->_deletors) {
-        this->_deletors->push(std::bind(vkDestroyImageView, this->_device,
-                                        imageView, this->_allocator));
+    if (this->_manager) {
+        this->_manager->register_deletor(std::bind(
+            vkDestroyImageView, this->_device, imageView, this->_allocator));
     }
 
     return imageView;
@@ -55,9 +52,9 @@ ImageViewBuilder::allocator(const VkAllocationCallbacks* allocator) {
     return *this;
 }
 
-ImageViewBuilder& ImageViewBuilder::deletion_stack(
-    std::shared_ptr<std::stack<std::function<void()>>> deletors) {
-    this->_deletors = deletors;
+ImageViewBuilder&
+ImageViewBuilder::managed_by(const std::shared_ptr<ObjectManager> manager) {
+    this->_manager = manager;
     return *this;
 }
 

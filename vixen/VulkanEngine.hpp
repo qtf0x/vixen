@@ -9,12 +9,15 @@
 #include "ArcballCam.hpp"
 #include "DescriptorAllocator.hpp"
 #include "Vertex.hpp"
+#include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
 
 #include <functional>
 #include <memory> // for shared_ptr
 #include <stack>
 #include <string>
+
+namespace vxn {
 
 class VulkanEngine {
   public:
@@ -35,10 +38,11 @@ class VulkanEngine {
                           const CommandType type);
 
   private:
-    std::shared_ptr<std::stack<std::function<void()>>> deletors =
-        std::make_shared<std::stack<std::function<void()>>>();
-    std::shared_ptr<std::stack<std::function<void()>>> swapchainDeletors =
-        std::make_shared<std::stack<std::function<void()>>>();
+    // for managing object lifetimes
+    std::shared_ptr<vkutils::ObjectManager> _globalObjects =
+        std::make_shared<vkutils::ObjectManager>();
+    std::shared_ptr<vkutils::ObjectManager> _swapchainObjects =
+        std::make_shared<vkutils::ObjectManager>();
 
     VmaAllocator allocator;
 
@@ -156,9 +160,6 @@ class VulkanEngine {
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
 
   private:
-    void register_deletor(std::function<void()> deletor,
-                          std::stack<std::function<void()>>& deletorStack);
-
     /**
      * Initialize GLFW and create a window.
      */
@@ -577,4 +578,6 @@ class VulkanEngine {
      * buffer, then return the finished image to the swap chain.
      */
     void drawFrame(void);
-};
+}; // class VulkanEngine
+
+} // namespace vxn

@@ -1,13 +1,13 @@
 #include "ImageBuilder.hpp"
 
 #include <format>
-#include <functional> // for function, bind
+#include <functional> // for bind
 #include <stdexcept>  // for logic_error, runtime_error
 
 namespace vxn::vkutils {
 
 // for indexing _requiredOptions
-enum : std::size_t { OPTION_FORMAT, OPTION_EXTENT };
+enum : uint32_t { OPTION_FORMAT, OPTION_EXTENT };
 
 AllocatedImage ImageBuilder::build() const {
     // check for all required options
@@ -20,22 +20,19 @@ AllocatedImage ImageBuilder::build() const {
 
     // attempt to create object
     AllocatedImage image{};
-    const auto result =
-        vmaCreateImage(this->_allocator, &this->_createInfo, &this->_allocInfo,
-                       &image.image, &image.allocation, nullptr);
-    if (result != VK_SUCCESS) {
-        throw std::runtime_error(std::format("Failed to create image [{}]",
-                                             string_VkResult(result)));
-    }
+    VK_CHECK(vmaCreateImage(this->_allocator, &this->_createInfo,
+                            &this->_allocInfo, &image.image, &image.allocation,
+                            nullptr),
+             "vmaCreateImage");
 
     // AllocatedImage stores a few key details for later
     image.extent = this->_createInfo.extent;
     image.format = this->_createInfo.format;
 
     // push delete functor
-    if (this->_deletors) {
-        this->_deletors->push(std::bind(vmaDestroyImage, this->_allocator,
-                                        image.image, image.allocation));
+    if (this->_manager) {
+        this->_manager->register_deletor(std::bind(
+            vmaDestroyImage, this->_allocator, image.image, image.allocation));
     }
 
     return image;
@@ -43,9 +40,9 @@ AllocatedImage ImageBuilder::build() const {
 
 /* Option Setters ----------------------------------------------------------- */
 
-ImageBuilder& ImageBuilder::deletion_stack(
-    std::shared_ptr<std::stack<std::function<void()>>> deletors) {
-    this->_deletors = deletors;
+ImageBuilder&
+ImageBuilder::managed_by(const std::shared_ptr<ObjectManager> manager) {
+    this->_manager = manager;
     return *this;
 }
 
