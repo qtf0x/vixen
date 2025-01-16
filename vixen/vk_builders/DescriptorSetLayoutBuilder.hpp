@@ -87,9 +87,10 @@ class DescriptorSetLayoutBuilder {
     void _update_bindings();
 
     /**
-     * Default values for image view creation. Some members are required to
-     * be set by the user before calling DescriptorSetLayoutBuilder::build;
-     * others have reasonable defaults and are thus optional.
+     * Default values for descriptor set layout creation. Some members are
+     * required to be set by the user before calling
+     * DescriptorSetLayoutBuilder::build; others have reasonable defaults and
+     * are thus optional.
      */
     VkDescriptorSetLayoutCreateInfo _createInfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
