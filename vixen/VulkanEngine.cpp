@@ -3,6 +3,7 @@
 #include "Utils.hpp"
 #include "vk_builders/ComputePipelineBuilder.hpp"
 #include "vk_builders/DescriptorSetLayoutBuilder.hpp"
+#include "vk_builders/GraphicsPipelineBuilder.hpp"
 #include "vk_builders/ImageBuilder.hpp"
 #include "vk_builders/ImageViewBuilder.hpp"
 #include "vk_builders/PipelineLayoutBuilder.hpp"
@@ -75,8 +76,10 @@ struct VulkanEngine::ComputeEffect {
 };
 
 static constexpr uint32_t WIDTH = 1280, HEIGHT = 720;
-static const std::string VERTEX_SHADER_FILE = "assets/shaders/vert.spv",
-                         FRAGMENT_SHADER_FILE = "assets/shaders/frag.spv",
+static const std::string VERTEX_SHADER_FILE =
+                             "assets/shaders/colored_triangle.vert.spv",
+                         FRAGMENT_SHADER_FILE =
+                             "assets/shaders/colored_triangle.frag.spv",
                          COMPUTE_GRADIENT_1_SHADER_FILE =
                              "assets/shaders/gradient_y.comp.spv",
                          COMPUTE_GRADIENT_2_SHADER_FILE =
@@ -290,7 +293,10 @@ void VulkanEngine::_configureDescriptors() {
     vkUpdateDescriptorSets(this->logicalDevice, 1, &imageWrite, 0, nullptr);
 }
 
-void VulkanEngine::_initPipelines() { this->_initBackgroundPipelines(); }
+void VulkanEngine::_initPipelines() {
+    this->_initBackgroundPipelines();
+    this->_initTrianglePipeline();
+}
 
 void VulkanEngine::_initBackgroundPipelines() {
     /* -- Pipeline Layout -- */
@@ -345,7 +351,42 @@ void VulkanEngine::_initBackgroundPipelines() {
     // safe to destroy shader modules immediately after pipeline creation
     vkDestroyShaderModule(this->logicalDevice, gradientShader2, nullptr);
     vkDestroyShaderModule(this->logicalDevice, gradientShader1, nullptr);
-}
+} // VulkanEngine::_initBackgroundPipelines
+
+void VulkanEngine::_initTrianglePipeline() {
+    /* -- Pipeline Layout -- */
+
+    this->_trianglePipelineLayout =
+        vkutils::PipelineLayoutBuilder(this->logicalDevice)
+            .managed_by(this->_globalObjects)
+            .build();
+
+    /* -- Shader Modules -- */
+
+    const auto vertexShader =
+        vkutils::ShaderModuleBuilder(this->logicalDevice, VERTEX_SHADER_FILE)
+            .build();
+
+    const auto fragmentShader =
+        vkutils::ShaderModuleBuilder(this->logicalDevice, FRAGMENT_SHADER_FILE)
+            .build();
+
+    /* -- Graphics Pipeline -- */
+
+    this->_trianglePipeline =
+        vkutils::GraphicsPipelineBuilder(this->logicalDevice)
+            .layout(this->_trianglePipelineLayout)
+            .shader_stage(VK_SHADER_STAGE_VERTEX_BIT, vertexShader)
+            .shader_stage(VK_SHADER_STAGE_FRAGMENT_BIT, fragmentShader)
+            .dynamic_state(VK_DYNAMIC_STATE_VIEWPORT)
+            .dynamic_state(VK_DYNAMIC_STATE_SCISSOR)
+            .color_format(this->stagingImage.format)
+            .managed_by(this->_globalObjects)
+            .build();
+
+    vkDestroyShaderModule(this->logicalDevice, fragmentShader, nullptr);
+    vkDestroyShaderModule(this->logicalDevice, vertexShader, nullptr);
+} // VulkanEngine::_initTrianglePipeline
 
 void VulkanEngine::_init_imgui() {
     assert(this->logicalDevice);
@@ -1810,7 +1851,7 @@ void VulkanEngine::createGraphicsPipeline(void) {
     // Dynamic State
     // these config values will be ignored, and we're required to set them at
     // drawing time
-    const std::vector<VkDynamicState> dynamicStates = {
+    const std::array<VkDynamicState, 2> dynamicStates = {
         VK_DYNAMIC_STATE_VIEWPORT,
         VK_DYNAMIC_STATE_SCISSOR,
     };
@@ -2053,11 +2094,6 @@ void VulkanEngine::createGraphicsPipeline(void) {
                                nullptr, &this->pipelineLayout) != VK_SUCCESS) {
         throw std::runtime_error("failed to create pipeline layout!");
     }
-
-    // this->register_deletor(std::bind(vkDestroyPipelineLayout,
-    //                                  this->logicalDevice,
-    //                                  this->pipelineLayout, VK_NULL_HANDLE),
-    //                        this->deletors);
 
     /* ----------------- */
     /* The Full Pipeline */
@@ -3248,7 +3284,7 @@ void VulkanEngine::recordDynamicCommandBuffer(
     const VkCommandBuffer commandBuffer, const uint32_t imageIndex) {
     /* -- Begin Recording -- */
 
-    const auto beginInfo = vxn::vkutils::command_buffer_begin_info(
+    const auto beginInfo = vkutils::command_buffer_begin_info(
         VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 
     // put the command buffer in the recording state
@@ -3258,54 +3294,40 @@ void VulkanEngine::recordDynamicCommandBuffer(
 
     /* -- Transition Staging Image Layout for Rendering -- */
 
-    vxn::vkutils::transition_image_layout(
+    vkutils::transition_image_layout(
         commandBuffer, this->stagingImage.image, this->stagingImage.format,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
 
     /* -- Begin Drawing -- */
 
-    // select background effect to choose pipeline
-    const auto effect =
-        this->_backgroundEffects.at(this->_currentBackgroundEffect);
+    this->_draw_background(commandBuffer);
 
-    // bind gradient drawing compute pipeline
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                      effect.pipeline);
+    vkutils::transition_image_layout(
+        commandBuffer, this->stagingImage.image, this->stagingImage.format,
+        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
-    // bind desriptor set referencing the staging image
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                            effect.layout, 0, 1,
-                            &this->_stagingImageDescriptorSet, 0, nullptr);
-
-    vkCmdPushConstants(commandBuffer, effect.layout,
-                       VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                       sizeof(ComputePushConstants), &effect.data);
-
-    // execute compute pipeline dispath
-    // we are using 16x16 workgroup size, hence the division
-    vkCmdDispatch(commandBuffer,
-                  std::ceil(this->stagingImage.extent.width / 16.f),
-                  std::ceil(this->stagingImage.extent.height / 16.f), 1);
+    this->_draw_geometry(commandBuffer);
 
     /* -- Copy Staging Image to Swapchain -- */
 
     // transition layouts for transfer op
-    vxn::vkutils::transition_image_layout(
-        commandBuffer, this->stagingImage.image, this->stagingImage.format,
-        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    vxn::vkutils::transition_image_layout(
+    vkutils::transition_image_layout(commandBuffer, this->stagingImage.image,
+                                     this->stagingImage.format,
+                                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    vkutils::transition_image_layout(
         commandBuffer, this->swapChainImages.at(imageIndex),
         this->swapChainImageFormat, VK_IMAGE_LAYOUT_UNDEFINED,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
-    vxn::vkutils::copy_image_to_image(
+    vkutils::copy_image_to_image(
         commandBuffer, this->stagingImage.image,
         {this->stagingImage.extent.width, this->stagingImage.extent.height},
         this->swapChainImages.at(imageIndex), this->swapChainExtent);
 
     /* -- Transition to color attachment, draw GUI */
 
-    vxn::vkutils::transition_image_layout(
+    vkutils::transition_image_layout(
         commandBuffer, this->swapChainImages.at(imageIndex),
         this->swapChainImageFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -3314,7 +3336,7 @@ void VulkanEngine::recordDynamicCommandBuffer(
 
     /* -- Transition Image Layout for Presentation -- */
 
-    vxn::vkutils::transition_image_layout(
+    vkutils::transition_image_layout(
         commandBuffer, this->swapChainImages.at(imageIndex),
         this->swapChainImageFormat, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
@@ -3428,6 +3450,96 @@ void VulkanEngine::_draw_imgui(const VkCommandBuffer commandBuffer,
 
     vkCmdBeginRendering(commandBuffer, &renderInfo);
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), commandBuffer);
+    vkCmdEndRendering(commandBuffer);
+}
+
+void VulkanEngine::_draw_background(const VkCommandBuffer commandBuffer) {
+    // select background effect to choose pipeline
+    const auto effect =
+        this->_backgroundEffects.at(this->_currentBackgroundEffect);
+
+    // bind gradient drawing compute pipeline
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                      effect.pipeline);
+
+    // bind desriptor set referencing the staging image
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                            effect.layout, 0, 1,
+                            &this->_stagingImageDescriptorSet, 0, nullptr);
+
+    vkCmdPushConstants(commandBuffer, effect.layout,
+                       VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                       sizeof(ComputePushConstants), &effect.data);
+
+    // execute compute pipeline dispath
+    // we are using 16x16 workgroup size, hence the division
+    vkCmdDispatch(commandBuffer,
+                  std::ceil(this->stagingImage.extent.width / 16.f),
+                  std::ceil(this->stagingImage.extent.height / 16.f), 1);
+}
+
+void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
+    // begin a render pass attached to our staging image
+    VkRenderingAttachmentInfo colorAttachment{};
+    colorAttachment = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+
+        .imageView = this->stagingImage.imageView,
+        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+
+        .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+    };
+
+    VkRenderingInfo renderInfo{};
+    renderInfo = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+
+        .renderArea =
+            {
+                .extent =
+                    {
+                        this->stagingImage.extent.width,
+                        this->stagingImage.extent.height,
+                    },
+            },
+        .layerCount = 1,
+
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &colorAttachment,
+    };
+
+    vkCmdBeginRendering(commandBuffer, &renderInfo);
+
+    // bind pipeline and set dynamic state
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      this->_trianglePipeline);
+
+    VkViewport viewport{};
+    viewport = {
+        .width = static_cast<float>(this->stagingImage.extent.width),
+        .height = static_cast<float>(this->stagingImage.extent.height),
+
+        .minDepth = 0.f,
+        .maxDepth = 1.f,
+    };
+
+    vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+
+    VkRect2D scissor{};
+    scissor = {
+        .extent =
+            {
+                .width = this->stagingImage.extent.width,
+                .height = this->stagingImage.extent.height,
+            },
+    };
+
+    vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+
+    // record draw command for the 3 hard-coded triangle vertices
+    vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+
     vkCmdEndRendering(commandBuffer);
 }
 

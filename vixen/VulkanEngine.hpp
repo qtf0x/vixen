@@ -54,8 +54,13 @@ class VulkanEngine {
     VkDescriptorSetLayout _stagingImageDescriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet _stagingImageDescriptorSet = VK_NULL_HANDLE;
 
+    // pipelines
+    VkPipelineLayout _trianglePipelineLayout = VK_NULL_HANDLE;
+    VkPipeline _trianglePipeline = VK_NULL_HANDLE;
+
     void _initPipelines();
     void _initBackgroundPipelines();
+    void _initTrianglePipeline();
 
     // Compute Effects and Push Constants
     struct ComputeEffect;
@@ -572,6 +577,10 @@ class VulkanEngine {
      */
     void _draw_imgui(const VkCommandBuffer commandBuffer,
                      const VkImageView target);
+
+    void _draw_background(const VkCommandBuffer commandBuffer);
+
+    void _draw_geometry(const VkCommandBuffer commandBuffer);
 
     /**
      * Acquire an image from the swap chain, record and execute a command
