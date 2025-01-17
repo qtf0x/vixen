@@ -1,6 +1,7 @@
 #include "VulkanEngine.hpp"
 #include "ArcballCamera.hpp"
 #include "Utils.hpp"
+#include "vk_builders/BufferBuilder.hpp"
 #include "vk_builders/ComputePipelineBuilder.hpp"
 #include "vk_builders/DescriptorSetLayoutBuilder.hpp"
 #include "vk_builders/GraphicsPipelineBuilder.hpp"
@@ -101,7 +102,7 @@ static const std::vector<const char*> deviceExtensions = {
     //"VK_EXT_descriptor_indexing",
 
     // version 1.3
-    "VK_KHR_dynamic_rendering",
+    //"VK_KHR_dynamic_rendering",
     //"VK_KHR_synchronization2",
 };
 
@@ -1447,8 +1448,11 @@ void VulkanEngine::createSwapChain(void) {
             .sharingMode_concurrent()
             .queueFamilyIndices({this->queueFamilies.graphicsFamily.value(),
                                  this->queueFamilies.transferFamily.value()})
-            .alloc_usage(VMA_MEMORY_USAGE_GPU_ONLY)
-            .alloc_requiredFlag(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+            .allocationInfo(
+                vkutils::AllocationCreateInfo()
+                    .usage(VMA_MEMORY_USAGE_GPU_ONLY)
+                    .requiredFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                    .get())
             .managed_by(this->_swapchainObjects)
             .build();
 
@@ -2749,60 +2753,6 @@ uint32_t VulkanEngine::findMemoryType(const uint32_t typeFilter,
     }
 
     throw std::runtime_error("failed to find suitable memory type!");
-}
-
-void VulkanEngine::createBuffer(const VkDeviceSize& size,
-                                const VkBufferUsageFlags& usage,
-                                const VkSharingMode& sharingMode,
-                                const std::vector<uint32_t> queueFamilyIndices,
-                                const VkMemoryPropertyFlags& properties,
-                                VkBuffer& buffer,
-                                VkDeviceMemory& bufferMemory) {
-    /* -- Create Buffer Object -- */
-
-    VkBufferCreateInfo bufferInfo{};
-    bufferInfo = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-
-        .size = size,
-        // can specify multiple usages w/ bitwise OR
-        .usage = usage,
-        .sharingMode = sharingMode,
-
-        .queueFamilyIndexCount =
-            static_cast<uint32_t>(queueFamilyIndices.size()),
-        .pQueueFamilyIndices = queueFamilyIndices.data(),
-    };
-
-    if (vkCreateBuffer(this->logicalDevice, &bufferInfo, nullptr, &buffer) !=
-        VK_SUCCESS) {
-        throw std::runtime_error("failed to create vertex buffer!");
-    }
-
-    /* -- Allocate GPU Memory -- */
-
-    // query buffer memory requirements
-    VkMemoryRequirements memRequirements;
-    vkGetBufferMemoryRequirements(this->logicalDevice, buffer,
-                                  &memRequirements);
-
-    VkMemoryAllocateInfo allocInfo{};
-    allocInfo = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize = memRequirements.size,
-        .memoryTypeIndex =
-            this->findMemoryType(memRequirements.memoryTypeBits, properties),
-    };
-
-    if (vkAllocateMemory(this->logicalDevice, &allocInfo, nullptr,
-                         &bufferMemory) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate vertex buffer memory!");
-    }
-
-    /* -- Bind Memory to Buffer -- */
-
-    // vertex buffer bound at offset 0 in allocated memory
-    vkBindBufferMemory(this->logicalDevice, buffer, bufferMemory, 0);
 }
 
 void VulkanEngine::copyBuffer(const VkBuffer& srcBuffer,

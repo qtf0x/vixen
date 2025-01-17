@@ -491,15 +491,6 @@ class VulkanEngine {
                             const VkMemoryPropertyFlags& properties);
 
     /**
-     * Helper function to create a device buffer.
-     */
-    void createBuffer(const VkDeviceSize& size, const VkBufferUsageFlags& usage,
-                      const VkSharingMode& sharingMode,
-                      const std::vector<uint32_t> queueFamilyIndices,
-                      const VkMemoryPropertyFlags& properties, VkBuffer& buffer,
-                      VkDeviceMemory& bufferMemory);
-
-    /**
      * Helper function to copy the contents from one buffer to another.
      */
     void copyBuffer(const VkBuffer& srcBuffer, const VkBuffer& dstBuffer,

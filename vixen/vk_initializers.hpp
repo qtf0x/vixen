@@ -38,4 +38,20 @@ submit_info(const std::span<const VkSemaphoreSubmitInfo> waitSemaphoreInfos,
             const std::span<const VkCommandBufferSubmitInfo> commandBufferInfos,
             const std::span<const VkSemaphoreSubmitInfo> signalSemaphoreInfos);
 
+/* -- Buffers and Memory -- */
+
+struct AllocationCreateInfo {
+  public:
+    VmaAllocationCreateInfo get() const;
+    AllocationCreateInfo& flags(const VmaAllocationCreateFlags flags);
+    AllocationCreateInfo& usage(const VmaMemoryUsage usage);
+    AllocationCreateInfo& requiredFlags(const VkMemoryPropertyFlags flags);
+
+  private:
+    VmaAllocationCreateInfo _allocInfo = {
+        .usage = VMA_MEMORY_USAGE_AUTO,
+        .pool = VK_NULL_HANDLE,
+    };
+};
+
 } // namespace vxn::vkutils

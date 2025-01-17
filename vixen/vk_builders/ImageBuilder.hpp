@@ -17,8 +17,8 @@
 #include "ObjectManager.hpp"
 
 #include <bitset>
-#include <memory>     // for shared_ptr
-#include <stdexcept>  // for invalid_argument
+#include <memory>    // for shared_ptr
+#include <stdexcept> // for invalid_argument
 
 namespace vxn::vkutils {
 
@@ -45,6 +45,11 @@ class ImageBuilder {
      * (i.e., destruction will occur when the manager gets flushed).
      */
     ImageBuilder& managed_by(const std::shared_ptr<ObjectManager> manager);
+
+    /**
+     * Use this if you need custom allocation flags.
+     */
+    ImageBuilder& allocationInfo(const VmaAllocationCreateInfo allocInfo);
 
     /* Image Create Info ---------------------------------------------------- */
 
@@ -78,28 +83,6 @@ class ImageBuilder {
 
     ImageBuilder& initialLayout(const VkImageLayout initialLayout);
 
-    /* Allocation Create Info ----------------------------------------------- */
-
-    ImageBuilder& alloc_flags(const VmaAllocationCreateFlags flags);
-    ImageBuilder& alloc_flag(const VmaAllocationCreateFlagBits flag_bit);
-
-    ImageBuilder& alloc_usage(const VmaMemoryUsage usage);
-
-    ImageBuilder&
-    alloc_requiredFlags(const VkMemoryPropertyFlags requiredFlags);
-    ImageBuilder&
-    alloc_requiredFlag(const VkMemoryPropertyFlagBits requiredFlag_bit);
-    ImageBuilder&
-    alloc_preferredFlags(const VkMemoryPropertyFlags preferredFlags);
-    ImageBuilder&
-    alloc_preferredFlag(const VkMemoryPropertyFlagBits preferredFlag_bit);
-    ImageBuilder& alloc_memoryTypeBits(const uint32_t memoryTypeBits);
-    ImageBuilder& alloc_memoryTypeBit(const uint32_t memoryTypeBit);
-
-    ImageBuilder& alloc_pool(const VmaPool pool);
-    ImageBuilder& alloc_pUserData(void* const pUserData);
-    ImageBuilder& alloc_priority(const float priority);
-
   private:
     /** Allocator to use for object creation/deletion. */
     VmaAllocator _allocator = nullptr;
@@ -107,6 +90,11 @@ class ImageBuilder {
 
     /** Used to track whether the three required options have been set. */
     std::bitset<2> _requiredOptions{false};
+
+    VmaAllocationCreateInfo _allocInfo = {
+        .usage = VMA_MEMORY_USAGE_AUTO,
+        .pool = VK_NULL_HANDLE,
+    };
 
     /**
      * Default values for image creation. Some members are required to be
@@ -144,27 +132,6 @@ class ImageBuilder {
         .pQueueFamilyIndices = VK_NULL_HANDLE,
 
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-    };
-
-    /**
-     * Default values for image memory allocation. All values can be left at
-     * default if the user knows what they're doing.
-     */
-    VmaAllocationCreateInfo _allocInfo = {
-        .flags = 0,
-
-        // good for many use cases, but needs some special flags to allow
-        // mapping (see VMA documentation)
-        .usage = VMA_MEMORY_USAGE_AUTO,
-
-        // these three are Vulkan enums
-        .requiredFlags = 0,
-        .preferredFlags = 0,
-        .memoryTypeBits = 0,
-
-        .pool = nullptr,
-        .pUserData = nullptr,
-        .priority = 0.f,
     };
 };
 

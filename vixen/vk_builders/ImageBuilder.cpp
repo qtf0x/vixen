@@ -46,6 +46,12 @@ ImageBuilder::managed_by(const std::shared_ptr<ObjectManager> manager) {
     return *this;
 }
 
+ImageBuilder&
+ImageBuilder::allocationInfo(const VmaAllocationCreateInfo allocInfo) {
+    this->_allocInfo = allocInfo;
+    return *this;
+}
+
 /* Image Create Info -------------------------------------------------------- */
 
 ImageBuilder& ImageBuilder::pNext(const void* pNext) {
@@ -164,74 +170,6 @@ ImageBuilder& ImageBuilder::queueFamilyIndices(
 
 ImageBuilder& ImageBuilder::initialLayout(const VkImageLayout initialLayout) {
     this->_createInfo.initialLayout = initialLayout;
-    return *this;
-}
-
-/* Allocation Create Info --------------------------------------------------- */
-
-ImageBuilder& ImageBuilder::alloc_flags(const VmaAllocationCreateFlags flags) {
-    this->_allocInfo.flags = flags;
-    return *this;
-}
-
-ImageBuilder&
-ImageBuilder::alloc_flag(const VmaAllocationCreateFlagBits flag_bit) {
-    this->_allocInfo.flags |= flag_bit;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_usage(const VmaMemoryUsage usage) {
-    this->_allocInfo.usage = usage;
-    return *this;
-}
-
-ImageBuilder&
-ImageBuilder::alloc_requiredFlags(const VkMemoryPropertyFlags requiredFlags) {
-    this->_allocInfo.requiredFlags = requiredFlags;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_requiredFlag(
-    const VkMemoryPropertyFlagBits requiredFlag_bit) {
-    this->_allocInfo.requiredFlags |= requiredFlag_bit;
-    return *this;
-}
-
-ImageBuilder&
-ImageBuilder::alloc_preferredFlags(const VkMemoryPropertyFlags preferredFlags) {
-    this->_allocInfo.preferredFlags = preferredFlags;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_preferredFlag(
-    const VkMemoryPropertyFlagBits preferredFlag_bit) {
-    this->_allocInfo.preferredFlags |= preferredFlag_bit;
-    return *this;
-}
-
-ImageBuilder&
-ImageBuilder::alloc_memoryTypeBits(const uint32_t memoryTypeBits) {
-    this->_allocInfo.memoryTypeBits = memoryTypeBits;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_memoryTypeBit(const uint32_t memoryTypeBit) {
-    this->_allocInfo.memoryTypeBits |= memoryTypeBit;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_pool(const VmaPool pool) {
-    this->_allocInfo.pool = pool;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_pUserData(void* const pUserData) {
-    this->_allocInfo.pUserData = pUserData;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_priority(const float priority) {
-    this->_allocInfo.priority = priority;
     return *this;
 }
 
