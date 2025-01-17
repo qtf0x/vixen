@@ -84,6 +84,19 @@ PipelineLayoutBuilder& PipelineLayoutBuilder::push_constant_ranges(
     return *this;
 }
 
+PipelineLayoutBuilder&
+PipelineLayoutBuilder::push_constant(const VkShaderStageFlags stages,
+                                     const uint32_t size,
+                                     const uint32_t offset /*= 0*/) {
+    const VkPushConstantRange range = {
+        .stageFlags = stages,
+        .offset = offset,
+        .size = size,
+    };
+
+    return this->push_constant_range(range);
+}
+
 // private helper
 void PipelineLayoutBuilder::_update_layouts() {
     this->_createInfo.setLayoutCount =

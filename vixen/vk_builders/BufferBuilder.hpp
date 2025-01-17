@@ -90,12 +90,12 @@ class BufferBuilder {
      * reasonable defaults and are thus optional.
      */
     VkBufferCreateInfo _createInfo = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .pNext = nullptr,
         .flags = 0,
 
-        .size = 0,                                   // required
-        .usage = VK_BUFFER_USAGE_FLAG_BITS_MAX_ENUM, // required
+        .size = 0,  // required
+        .usage = 0, // required
 
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .queueFamilyIndexCount = 0,

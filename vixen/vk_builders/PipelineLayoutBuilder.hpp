@@ -65,6 +65,9 @@ class PipelineLayoutBuilder {
     PipelineLayoutBuilder& push_constant_range(const VkPushConstantRange range);
     PipelineLayoutBuilder&
     push_constant_ranges(const std::vector<VkPushConstantRange> ranges);
+    PipelineLayoutBuilder& push_constant(const VkShaderStageFlags stages,
+                                         const uint32_t size,
+                                         const uint32_t offset = 0);
 
   private:
     /** Logical device to use for creation/deletion of object */

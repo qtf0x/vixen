@@ -112,4 +112,61 @@ struct AllocatedImage {
     VkFormat format = VK_FORMAT_UNDEFINED;
 };
 
+struct AllocatedBuffer {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+    VmaAllocationInfo allocationInfo = {};
+
+    VkDeviceAddress get_device_address(const VkDevice device) {
+        const VkBufferDeviceAddressInfo addrInfo = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+            .buffer = this->buffer,
+        };
+
+        return vkGetBufferDeviceAddress(device, &addrInfo);
+    }
+};
+
+struct Vertex {
+    // split tex coords to pack fields
+    glm::vec3 pos;
+    float uv_x;
+    glm::vec3 normal;
+    float uv_y;
+    glm::vec4 color;
+
+    // see hash function below
+    bool operator==(const Vertex& that) const {
+        return this->pos == that.pos && this->uv_x == that.uv_x &&
+               this->normal == that.normal && this->uv_y == that.uv_y &&
+               this->color == that.color;
+    }
+};
+
+// TODO: Hash function for Vertex buffer optimization
+// namespace std {
+// template <>
+// struct hash<Vertex> {
+//     size_t operator()(Vertex const& vertex) const {
+//         return ((hash<glm::vec3>()(vertex.pos) ^
+//                  (hash<glm::vec3>()(vertex.color) << 1)) >>
+//                 1) ^
+//                (hash<glm::vec2>()(vertex.texCoord) << 1);
+//     }
+// };
+//} // namespace std
+
+/** Holds the resources needed for a single mesh. */
+struct GPUMeshBuffers {
+    AllocatedBuffer indexBuffer{};
+    AllocatedBuffer vertexBuffer{};
+    VkDeviceAddress vertexBufferAddress = 0;
+};
+
+/** Push constants for mesh object draws. */
+struct GPUDrawPushConstants {
+    alignas(16) glm::mat4 worldMatrix{};
+    alignas(8) VkDeviceAddress vertexBufferAddress = 0;
+};
+
 } // namespace vxn::vkutils

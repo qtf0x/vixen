@@ -76,6 +76,8 @@ struct VulkanEngine::ComputeEffect {
     ComputePushConstants data;
 };
 
+vkutils::GPUMeshBuffers rectangle;
+
 static constexpr uint32_t WIDTH = 1280, HEIGHT = 720;
 static const std::string VERTEX_SHADER_FILE =
                              "assets/shaders/colored_triangle.vert.spv",
@@ -85,6 +87,8 @@ static const std::string VERTEX_SHADER_FILE =
                              "assets/shaders/gradient_y.comp.spv",
                          COMPUTE_GRADIENT_2_SHADER_FILE =
                              "assets/shaders/gradient_x.comp.spv",
+                         MESH_VTX_SHADER_FILE =
+                             "assets/shaders/colored_triangle_mesh.vert.spv",
                          TEXTURE_IMAGE_FILE = "assets/textures/skull.jpg",
                          MODEL_OBJ_FILE = "assets/models/skull.obj";
 
@@ -127,8 +131,8 @@ uint32_t VulkanEngine::get_current_frame() const {
 }
 
 void VulkanEngine::immediate_submit(
-    std::function<void(VkCommandBuffer)>&& recordCommands,
-    const CommandType type) {
+    const CommandType type,
+    std::function<void(VkCommandBuffer)>&& recordCommands) {
     /* -- Allocate Temporary Command Buffer -- */
 
     VkCommandPool commandPool = VK_NULL_HANDLE;
@@ -188,6 +192,83 @@ void VulkanEngine::immediate_submit(
     vkFreeCommandBuffers(this->logicalDevice, commandPool, 1, &commandBuffer);
 }
 
+vkutils::GPUMeshBuffers
+VulkanEngine::upload_mesh(const std::span<const uint32_t> indices,
+                          const std::span<const vkutils::Vertex> vertices) {
+    vkutils::GPUMeshBuffers mesh{};
+
+    /* -- Create index buffer -- */
+
+    const VkDeviceSize idxBufferSize = indices.size() * sizeof(uint32_t);
+
+    mesh.indexBuffer = vkutils::BufferBuilder(this->allocator)
+                           .size(idxBufferSize)
+                           .usage(VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                                  VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+                           .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
+                           .managed_by(this->_globalObjects)
+                           .build();
+
+    /* -- Create vertex buffer -- */
+
+    const VkDeviceSize vtxBufferSize =
+        vertices.size() * sizeof(vkutils::Vertex);
+
+    mesh.vertexBuffer = vkutils::BufferBuilder(this->allocator)
+                            .size(vtxBufferSize)
+                            // using SSBO to do vertex pulling
+                            .usage(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                   VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                   VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)
+                            .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+                            .managed_by(this->_globalObjects)
+                            .build();
+
+    // grab device address
+    mesh.vertexBufferAddress =
+        mesh.vertexBuffer.get_device_address(this->logicalDevice);
+
+    /* -- Copy to staging buffer and upload -- */
+
+    const vkutils::AllocatedBuffer stagingBuffer =
+        vkutils::BufferBuilder(this->allocator)
+            .size(vtxBufferSize + idxBufferSize)
+            .usage(VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
+            .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
+            .memory_usage(VMA_MEMORY_USAGE_CPU_ONLY)
+            .build();
+
+    auto data = stagingBuffer.allocation->GetMappedData();
+
+    // copy both vtx + idx into one staging buffer
+    memcpy(data, vertices.data(), vtxBufferSize);
+    memcpy(reinterpret_cast<char*>(data) +
+               static_cast<std::size_t>(vtxBufferSize),
+           indices.data(), idxBufferSize);
+
+    // TODO: Mesh uploads should probably happen on a background thread
+    this->immediate_submit(TRANSFER_CMD, [&](VkCommandBuffer commandBuffer) {
+        VkBufferCopy copyRegion = {
+            .size = vtxBufferSize,
+        };
+
+        vkCmdCopyBuffer(commandBuffer, stagingBuffer.buffer,
+                        mesh.vertexBuffer.buffer, 1, &copyRegion);
+
+        copyRegion.size = idxBufferSize;
+        copyRegion.srcOffset = vtxBufferSize;
+
+        vkCmdCopyBuffer(commandBuffer, stagingBuffer.buffer,
+                        mesh.indexBuffer.buffer, 1, &copyRegion);
+    });
+
+    // immediate submit blocks; safe to destroy staging buffer
+    vmaDestroyBuffer(this->allocator, stagingBuffer.buffer,
+                     stagingBuffer.allocation);
+
+    return mesh;
+}
+
 void VulkanEngine::initWindow(void) {
     glfwInit(); // initializes the library (big suprise)
 
@@ -238,6 +319,8 @@ void VulkanEngine::initVulkan(void) {
     // this->createDescriptorSets();
     this->createCommandBuffers();
     this->createSyncObjects();
+
+    this->_init_default_data();
 }
 
 void VulkanEngine::initDescriptors() {
@@ -269,6 +352,19 @@ void VulkanEngine::initDescriptors() {
     this->_configureDescriptors();
 }
 
+void VulkanEngine::_init_default_data() {
+    constexpr vkutils::Vertex rect_vertices[] = {
+        {.pos = {0.5f, -0.5f, 0.f}, .color = {0.f, 0.f, 0.f, 1.f}},
+        {.pos = {0.5f, 0.5f, 0.f}, .color = {0.5f, 0.5f, 0.5f, 1.f}},
+        {.pos = {-0.5f, -0.5f, 0.f}, .color = {1.f, 0.f, 0.f, 1.f}},
+        {.pos = {-0.5f, 0.5f, 0.f}, .color = {0.f, 1.f, 0.f, 1.f}},
+    };
+
+    constexpr uint32_t rect_indices[] = {0, 1, 2, 2, 1, 3};
+
+    rectangle = this->upload_mesh(rect_indices, rect_vertices);
+}
+
 void VulkanEngine::_configureDescriptors() {
     // single staging image for compute draw
     VkDescriptorImageInfo imageInfo{};
@@ -295,8 +391,12 @@ void VulkanEngine::_configureDescriptors() {
 }
 
 void VulkanEngine::_initPipelines() {
+    // COMPUTE PIPELINES
     this->_initBackgroundPipelines();
+
+    // GRAPHICS PIPELINES
     this->_initTrianglePipeline();
+    this->_initMeshPipeline();
 }
 
 void VulkanEngine::_initBackgroundPipelines() {
@@ -388,6 +488,43 @@ void VulkanEngine::_initTrianglePipeline() {
     vkDestroyShaderModule(this->logicalDevice, fragmentShader, nullptr);
     vkDestroyShaderModule(this->logicalDevice, vertexShader, nullptr);
 } // VulkanEngine::_initTrianglePipeline
+
+void VulkanEngine::_initMeshPipeline() {
+    /* -- Pipeline Layout -- */
+
+    this->_meshPipelineLayout =
+        vkutils::PipelineLayoutBuilder(this->logicalDevice)
+            .push_constant(VK_SHADER_STAGE_VERTEX_BIT,
+                           sizeof(vkutils::GPUDrawPushConstants))
+            .managed_by(this->_globalObjects)
+            .build();
+
+    /* -- Shader Modules -- */
+
+    const auto vertexShader =
+        vkutils::ShaderModuleBuilder(this->logicalDevice, MESH_VTX_SHADER_FILE)
+            .build();
+
+    const auto fragmentShader =
+        vkutils::ShaderModuleBuilder(this->logicalDevice, FRAGMENT_SHADER_FILE)
+            .build();
+
+    /* -- Graphics Pipeline -- */
+
+    this->_meshPipeline =
+        vkutils::GraphicsPipelineBuilder(this->logicalDevice)
+            .layout(this->_meshPipelineLayout)
+            .shader_stage(VK_SHADER_STAGE_VERTEX_BIT, vertexShader)
+            .shader_stage(VK_SHADER_STAGE_FRAGMENT_BIT, fragmentShader)
+            .dynamic_state(VK_DYNAMIC_STATE_VIEWPORT)
+            .dynamic_state(VK_DYNAMIC_STATE_SCISSOR)
+            .color_format(this->stagingImage.format)
+            .managed_by(this->_globalObjects)
+            .build();
+
+    vkDestroyShaderModule(this->logicalDevice, fragmentShader, nullptr);
+    vkDestroyShaderModule(this->logicalDevice, vertexShader, nullptr);
+} // VulkanEngine::_initMeshPipeline
 
 void VulkanEngine::_init_imgui() {
     assert(this->logicalDevice);
@@ -1802,350 +1939,379 @@ void VulkanEngine::createDescriptorSetLayout(void) {
 }
 
 void VulkanEngine::createGraphicsPipeline(void) {
-    /* ---------------------------- */
-    /* Programmable Pipeline Stages */
-    /* ---------------------------- */
-
-    // load the bytecode of the two shaders
-    const auto vertShaderCode = vxn::utils::slurp_bytes(VERTEX_SHADER_FILE),
-               fragShaderCode = vxn::utils::slurp_bytes(FRAGMENT_SHADER_FILE);
-
-    std::cout << "\nSize of vertex shader:\t" << vertShaderCode.size() << "B\n"
-              << "Size of fragment shader:\t" << fragShaderCode.size() << "B\n";
-
-    // wrap bytecode in shader modules
-    const auto vertShaderModule = this->createShaderModule(vertShaderCode),
-               fragShaderModule = this->createShaderModule(fragShaderCode);
-
-    // configure shader pipeline stages
-    VkPipelineShaderStageCreateInfo shaderStages[] = {
-        VkPipelineShaderStageCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .pNext = VK_NULL_HANDLE,
-            .flags = 0,
-
-            .stage = VK_SHADER_STAGE_VERTEX_BIT,
-
-            // shader module and entry point
-            .module = vertShaderModule,
-            .pName = "main",
-
-            .pSpecializationInfo = VK_NULL_HANDLE,
-        },
-
-        VkPipelineShaderStageCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .pNext = VK_NULL_HANDLE,
-            .flags = 0,
-
-            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-
-            // shader module and entry point
-            .module = fragShaderModule,
-            .pName = "main",
-
-            .pSpecializationInfo = VK_NULL_HANDLE,
-        },
-    };
-
-    /* ------------------------------ */
-    /* Fixed-Function Pipeline Stages */
-    /* ------------------------------ */
-
-    // Dynamic State
-    // these config values will be ignored, and we're required to set them at
-    // drawing time
-    const std::array<VkDynamicState, 2> dynamicStates = {
-        VK_DYNAMIC_STATE_VIEWPORT,
-        VK_DYNAMIC_STATE_SCISSOR,
-    };
-
-    VkPipelineDynamicStateCreateInfo dynamicState{};
-    dynamicState = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-        .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
-        .pDynamicStates = dynamicStates.data(),
-    };
-
-    // Vertex Input
-    // describes the format of vertex data
-    auto bindingDescription = Vertex::getBindingDescription();
-    auto attributeDescriptions = Vertex::getAttributeDescriptions();
-
-    VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
-    vertexInputInfo = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-
-        // Bindings: spacing between data and whether the data is per-vertex or
-        // per-instance
-        .vertexBindingDescriptionCount = 1,
-        .pVertexBindingDescriptions = &bindingDescription,
-
-        // Attribute descriptions: types of attributes, which bindings to load
-        // them from and at what offset
-        .vertexAttributeDescriptionCount =
-            static_cast<uint32_t>(attributeDescriptions.size()),
-        .pVertexAttributeDescriptions = attributeDescriptions.data(),
-    };
-
-    // Input Assembly
-    // describes what kind of geometry will be drawn
-    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-    inputAssembly = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-
-        // every three vertices is a separate triangle
-        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-
-        // would allow splitting _STRIP topologies w/ special index 0xFFFF, etc.
-        .primitiveRestartEnable = VK_FALSE,
-    };
-
-    // Viewports and Scissors
-    // describes the region of the framebuffer output will be rendered to
-    /* VkViewport viewport{};
- viewport = {
-        // viewport is usually just the entire framebuffer
-        .x = 0.f,
-        .y = 0.f,
-        .width = static_cast<float>(this->swapChainExtent.width),
-        .height = static_cast<float>(this->swapChainExtent.height),
-
-        .minDepth = 0.f,
-        .maxDepth = 1.f,
-    };
-
-    VkRect2D scissor{};
- scissor = {
-        .offset = {0, 0},
-        .extent = this->swapChainExtent,
-    }; */
-
-    VkPipelineViewportStateCreateInfo viewportState{};
-    viewportState = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-        // w/ dynamic state, we ~only~ need to set counts, actual setup would
-        // occur at drawing time
-        // note: some GPUs allow multiple viewports/scissors, so those members
-        // accept arrays
-        .viewportCount = 1,
-        //.pViewports = &viewport,
-        .scissorCount = 1,
-        //.pScissors = &scissor,
-    };
-
-    // Rasterizer
-    // creates fragments and performs depth testing, face culling, and the
-    // scissor test
-    VkPipelineRasterizationStateCreateInfo rasterizer{};
-    rasterizer = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-
-        // would clamp fragments to near/far clip plane instead of discarding
-        // them
-        .depthClampEnable = VK_FALSE,
-
-        // would disable the rasterizer stage entirely
-        .rasterizerDiscardEnable = VK_FALSE,
-
-        // fill polygon areas with fragments, as opposed to just edges or
-        // vertices
-        .polygonMode = VK_POLYGON_MODE_LINE,
-
-        // which faces are fronts, which to cull
-        .cullMode = VK_CULL_MODE_BACK_BIT,
-        // had to flip y-axis in projection matrix, vertices drawn anticlockwise
-        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-
-        // depth-biasing is built-in now!!
-        .depthBiasEnable = VK_FALSE,
-        .depthBiasConstantFactor = 0.f, // optional
-        .depthBiasClamp = 0.f,          // optional
-        .depthBiasSlopeFactor = 0.f,    // optional
-
-        // thickness of lines in terms of fragments
-        .lineWidth = 1.f,
-    };
-
-    // Multisampling
-    // combines fragment shader results (colors) of multiple triangles that
-    // rasterize to the same pixel
-    // Note: Requires enabling a GPU feature
-    VkPipelineMultisampleStateCreateInfo multisampling{};
-    multisampling = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-
-        .rasterizationSamples = this->msaaSamples,
-        //.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-        .sampleShadingEnable = VK_TRUE,
-        // min fraction for sample-rate shading (closer to 1 is smoother)
-        .minSampleShading = .2f,
-        .pSampleMask = nullptr,            // optional
-        .alphaToCoverageEnable = VK_FALSE, // optional
-        .alphaToOneEnable = VK_FALSE,      // optional
-    };
-
-    // Depth and Stencil Testing
-    // if using a depth and/or stencil buffer, need to configure it here
-    VkPipelineDepthStencilStateCreateInfo depthStencilTest{};
-    depthStencilTest = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-
-        // compare fragments to contents of depth buffer
-        .depthTestEnable = VK_TRUE,
-        // update depth buffer contents after performing depth test
-        .depthWriteEnable = VK_TRUE,
-
-        // conventional depth test (lower == closer)
-        .depthCompareOp = VK_COMPARE_OP_LESS,
-
-        // would let you only keep a sub-range of the full [0, 1] depth range
-        .depthBoundsTestEnable = VK_FALSE,
-
-        .stencilTestEnable = VK_FALSE,
-        .front = {}, // optional
-        .back = {},  // optional
-
-        // see depth bounds test above
-        .minDepthBounds = 0.f, // optional
-        .maxDepthBounds = 1.f, // optional
-    };
-
-    // Color Blending
-    // determines how colors output by the fragment shader are combined with the
-    // color already in the framebuffer (fragments map to the same pixel)
-
-    // this one contains the configuration per-framebuffer
-    VkPipelineColorBlendAttachmentState colorBlendAttachment{};
-    colorBlendAttachment = {
-        // pass fragment shader result through unmodified (overwrite)
-        .blendEnable = VK_FALSE,
-
-        // parameters for blend operation
-        // (src factor * src color) <blend op> (dst factor * dst color)
-        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,  // optional
-        .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO, // optional
-        .colorBlendOp = VK_BLEND_OP_ADD,             // optional
-
-        // parameters for alpha blend
-        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,  // optional
-        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, // optional
-        .alphaBlendOp = VK_BLEND_OP_ADD,             // optional
-
-        // regardless of whether blending is turned on, the final color is AND'd
-        // with this color mask channel as a final step
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                          VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
-    };
-
-    // for alpha blending
-    /* VkPipelineColorBlendAttachmentState colorBlendAttachment{};
- colorBlendAttachment = {
-        // perform blending operation described above
-        .blendEnable = VK_TRUE,
-
-        .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
-        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .colorBlendOp = VK_BLEND_OP_ADD,
-
-        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
-        .alphaBlendOp = VK_BLEND_OP_ADD,
-
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                          VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
-    }; */
-
-    // this one reference the entire AoS for all the framebuffers
-    VkPipelineColorBlendStateCreateInfo colorBlending{};
-    colorBlending = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-
-        // combine old + new color using bitwise op
-        // Note: This automatically DISABLES blending!
-        .logicOpEnable = VK_FALSE,
-        .logicOp = VK_LOGIC_OP_COPY, // optional
-
-        .attachmentCount = 1,
-        .pAttachments = &colorBlendAttachment,
-
-        // these constants can be accessed from the color blend attachment via
-        // certain values of the VkBlendFactor enum (e.g.,
-        // VK_BLEND_FACTOR_CONSTANT_COLOR)
-        .blendConstants = {0.f},
-        // designated initializers don't really work in C++ D:
-        //.blendConstants[0] = 0.f, // R_c (optional)
-        //.blendConstants[1] = 0.f, // G_c (optional)
-        //.blendConstants[2] = 0.f, // B_c (optional)
-        //.blendConstants[3] = 0.f, // A_c (optional)
-    };
-
-    // Pipeline Layout
-    // describes uniforms, push constants that will be passed to shaders
-    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
-    pipelineLayoutInfo = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-
-        .setLayoutCount = 1,
-        .pSetLayouts = &this->descriptorSetLayout,
-
-        // no push constants for now
-        .pushConstantRangeCount = 0,    // optional
-        .pPushConstantRanges = nullptr, // optional
-    };
-
-    if (vkCreatePipelineLayout(this->logicalDevice, &pipelineLayoutInfo,
-                               nullptr, &this->pipelineLayout) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create pipeline layout!");
-    }
-
-    /* ----------------- */
-    /* The Full Pipeline */
-    /* ----------------- */
-
-    VkGraphicsPipelineCreateInfo pipelineInfo{};
-    pipelineInfo = {
-        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-
-        // programmable stages
-        .stageCount = 2,
-        .pStages = shaderStages,
-
-        // fixed-function stages
-        .pVertexInputState = &vertexInputInfo,
-        .pInputAssemblyState = &inputAssembly,
-        .pViewportState = &viewportState,
-        .pRasterizationState = &rasterizer,
-        .pMultisampleState = &multisampling,
-        .pDepthStencilState = &depthStencilTest,
-        .pColorBlendState = &colorBlending,
-        .pDynamicState = &dynamicState,
-
-        // pipeline layout
-        .layout = this->pipelineLayout,
-
-        // render passes / subpasses
-        .renderPass = this->renderPass,
-        .subpass = 0, // index
-
-        // can create new pipeline as derivative of existing one
-        .basePipelineHandle = VK_NULL_HANDLE, // optional
-        .basePipelineIndex = -1,              // optional
-    };
-
-    if (vkCreateGraphicsPipelines(this->logicalDevice, VK_NULL_HANDLE, 1,
-                                  &pipelineInfo, nullptr,
-                                  &this->graphicsPipeline) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create graphics pipeline!");
-    }
-
-    // this->register_deletor(std::bind(vkDestroyPipeline, this->logicalDevice,
-    //                                  this->graphicsPipeline, VK_NULL_HANDLE),
-    //                        this->deletors);
-
-    // we're allowed to delete the shader modules once the pipeline is created
-    vkDestroyShaderModule(this->logicalDevice, fragShaderModule, nullptr);
-    vkDestroyShaderModule(this->logicalDevice, vertShaderModule, nullptr);
+    //    /* ---------------------------- */
+    //    /* Programmable Pipeline Stages */
+    //    /* ---------------------------- */
+    //
+    //    // load the bytecode of the two shaders
+    //    const auto vertShaderCode =
+    //    vxn::utils::slurp_bytes(VERTEX_SHADER_FILE),
+    //               fragShaderCode =
+    //               vxn::utils::slurp_bytes(FRAGMENT_SHADER_FILE);
+    //
+    //    std::cout << "\nSize of vertex shader:\t" << vertShaderCode.size() <<
+    //    "B\n"
+    //              << "Size of fragment shader:\t" << fragShaderCode.size() <<
+    //              "B\n";
+    //
+    //    // wrap bytecode in shader modules
+    //    const auto vertShaderModule =
+    //    this->createShaderModule(vertShaderCode),
+    //               fragShaderModule =
+    //               this->createShaderModule(fragShaderCode);
+    //
+    //    // configure shader pipeline stages
+    //    VkPipelineShaderStageCreateInfo shaderStages[] = {
+    //        VkPipelineShaderStageCreateInfo{
+    //            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+    //            .pNext = VK_NULL_HANDLE,
+    //            .flags = 0,
+    //
+    //            .stage = VK_SHADER_STAGE_VERTEX_BIT,
+    //
+    //            // shader module and entry point
+    //            .module = vertShaderModule,
+    //            .pName = "main",
+    //
+    //            .pSpecializationInfo = VK_NULL_HANDLE,
+    //        },
+    //
+    //        VkPipelineShaderStageCreateInfo{
+    //            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+    //            .pNext = VK_NULL_HANDLE,
+    //            .flags = 0,
+    //
+    //            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+    //
+    //            // shader module and entry point
+    //            .module = fragShaderModule,
+    //            .pName = "main",
+    //
+    //            .pSpecializationInfo = VK_NULL_HANDLE,
+    //        },
+    //    };
+    //
+    //    /* ------------------------------ */
+    //    /* Fixed-Function Pipeline Stages */
+    //    /* ------------------------------ */
+    //
+    //    // Dynamic State
+    //    // these config values will be ignored, and we're required to set them
+    //    at
+    //    // drawing time
+    //    const std::array<VkDynamicState, 2> dynamicStates = {
+    //        VK_DYNAMIC_STATE_VIEWPORT,
+    //        VK_DYNAMIC_STATE_SCISSOR,
+    //    };
+    //
+    //    VkPipelineDynamicStateCreateInfo dynamicState{};
+    //    dynamicState = {
+    //        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+    //        .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
+    //        .pDynamicStates = dynamicStates.data(),
+    //    };
+    //
+    //    // Vertex Input
+    //    // describes the format of vertex data
+    //    auto bindingDescription = Vertex::getBindingDescription();
+    //    auto attributeDescriptions = Vertex::getAttributeDescriptions();
+    //
+    //    VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
+    //    vertexInputInfo = {
+    //        .sType =
+    //        VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+    //
+    //        // Bindings: spacing between data and whether the data is
+    //        per-vertex or
+    //        // per-instance
+    //        .vertexBindingDescriptionCount = 1,
+    //        .pVertexBindingDescriptions = &bindingDescription,
+    //
+    //        // Attribute descriptions: types of attributes, which bindings to
+    //        load
+    //        // them from and at what offset
+    //        .vertexAttributeDescriptionCount =
+    //            static_cast<uint32_t>(attributeDescriptions.size()),
+    //        .pVertexAttributeDescriptions = attributeDescriptions.data(),
+    //    };
+    //
+    //    // Input Assembly
+    //    // describes what kind of geometry will be drawn
+    //    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    //    inputAssembly = {
+    //        .sType =
+    //        VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+    //
+    //        // every three vertices is a separate triangle
+    //        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+    //
+    //        // would allow splitting _STRIP topologies w/ special index
+    //        0xFFFF, etc. .primitiveRestartEnable = VK_FALSE,
+    //    };
+    //
+    //    // Viewports and Scissors
+    //    // describes the region of the framebuffer output will be rendered to
+    //    /* VkViewport viewport{};
+    // viewport = {
+    //        // viewport is usually just the entire framebuffer
+    //        .x = 0.f,
+    //        .y = 0.f,
+    //        .width = static_cast<float>(this->swapChainExtent.width),
+    //        .height = static_cast<float>(this->swapChainExtent.height),
+    //
+    //        .minDepth = 0.f,
+    //        .maxDepth = 1.f,
+    //    };
+    //
+    //    VkRect2D scissor{};
+    // scissor = {
+    //        .offset = {0, 0},
+    //        .extent = this->swapChainExtent,
+    //    }; */
+    //
+    //    VkPipelineViewportStateCreateInfo viewportState{};
+    //    viewportState = {
+    //        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+    //        // w/ dynamic state, we ~only~ need to set counts, actual setup
+    //        would
+    //        // occur at drawing time
+    //        // note: some GPUs allow multiple viewports/scissors, so those
+    //        members
+    //        // accept arrays
+    //        .viewportCount = 1,
+    //        //.pViewports = &viewport,
+    //        .scissorCount = 1,
+    //        //.pScissors = &scissor,
+    //    };
+    //
+    //    // Rasterizer
+    //    // creates fragments and performs depth testing, face culling, and the
+    //    // scissor test
+    //    VkPipelineRasterizationStateCreateInfo rasterizer{};
+    //    rasterizer = {
+    //        .sType =
+    //        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+    //
+    //        // would clamp fragments to near/far clip plane instead of
+    //        discarding
+    //        // them
+    //        .depthClampEnable = VK_FALSE,
+    //
+    //        // would disable the rasterizer stage entirely
+    //        .rasterizerDiscardEnable = VK_FALSE,
+    //
+    //        // fill polygon areas with fragments, as opposed to just edges or
+    //        // vertices
+    //        .polygonMode = VK_POLYGON_MODE_LINE,
+    //
+    //        // which faces are fronts, which to cull
+    //        .cullMode = VK_CULL_MODE_BACK_BIT,
+    //        // had to flip y-axis in projection matrix, vertices drawn
+    //        anticlockwise .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+    //
+    //        // depth-biasing is built-in now!!
+    //        .depthBiasEnable = VK_FALSE,
+    //        .depthBiasConstantFactor = 0.f, // optional
+    //        .depthBiasClamp = 0.f,          // optional
+    //        .depthBiasSlopeFactor = 0.f,    // optional
+    //
+    //        // thickness of lines in terms of fragments
+    //        .lineWidth = 1.f,
+    //    };
+    //
+    //    // Multisampling
+    //    // combines fragment shader results (colors) of multiple triangles
+    //    that
+    //    // rasterize to the same pixel
+    //    // Note: Requires enabling a GPU feature
+    //    VkPipelineMultisampleStateCreateInfo multisampling{};
+    //    multisampling = {
+    //        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+    //
+    //        .rasterizationSamples = this->msaaSamples,
+    //        //.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+    //        .sampleShadingEnable = VK_TRUE,
+    //        // min fraction for sample-rate shading (closer to 1 is smoother)
+    //        .minSampleShading = .2f,
+    //        .pSampleMask = nullptr,            // optional
+    //        .alphaToCoverageEnable = VK_FALSE, // optional
+    //        .alphaToOneEnable = VK_FALSE,      // optional
+    //    };
+    //
+    //    // Depth and Stencil Testing
+    //    // if using a depth and/or stencil buffer, need to configure it here
+    //    VkPipelineDepthStencilStateCreateInfo depthStencilTest{};
+    //    depthStencilTest = {
+    //        .sType =
+    //        VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+    //
+    //        // compare fragments to contents of depth buffer
+    //        .depthTestEnable = VK_TRUE,
+    //        // update depth buffer contents after performing depth test
+    //        .depthWriteEnable = VK_TRUE,
+    //
+    //        // conventional depth test (lower == closer)
+    //        .depthCompareOp = VK_COMPARE_OP_LESS,
+    //
+    //        // would let you only keep a sub-range of the full [0, 1] depth
+    //        range .depthBoundsTestEnable = VK_FALSE,
+    //
+    //        .stencilTestEnable = VK_FALSE,
+    //        .front = {}, // optional
+    //        .back = {},  // optional
+    //
+    //        // see depth bounds test above
+    //        .minDepthBounds = 0.f, // optional
+    //        .maxDepthBounds = 1.f, // optional
+    //    };
+    //
+    //    // Color Blending
+    //    // determines how colors output by the fragment shader are combined
+    //    with the
+    //    // color already in the framebuffer (fragments map to the same pixel)
+    //
+    //    // this one contains the configuration per-framebuffer
+    //    VkPipelineColorBlendAttachmentState colorBlendAttachment{};
+    //    colorBlendAttachment = {
+    //        // pass fragment shader result through unmodified (overwrite)
+    //        .blendEnable = VK_FALSE,
+    //
+    //        // parameters for blend operation
+    //        // (src factor * src color) <blend op> (dst factor * dst color)
+    //        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,  // optional
+    //        .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO, // optional
+    //        .colorBlendOp = VK_BLEND_OP_ADD,             // optional
+    //
+    //        // parameters for alpha blend
+    //        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,  // optional
+    //        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, // optional
+    //        .alphaBlendOp = VK_BLEND_OP_ADD,             // optional
+    //
+    //        // regardless of whether blending is turned on, the final color is
+    //        AND'd
+    //        // with this color mask channel as a final step
+    //        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
+    //        VK_COLOR_COMPONENT_G_BIT |
+    //                          VK_COLOR_COMPONENT_B_BIT |
+    //                          VK_COLOR_COMPONENT_A_BIT,
+    //    };
+    //
+    //    // for alpha blending
+    //    /* VkPipelineColorBlendAttachmentState colorBlendAttachment{};
+    // colorBlendAttachment = {
+    //        // perform blending operation described above
+    //        .blendEnable = VK_TRUE,
+    //
+    //        .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+    //        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+    //        .colorBlendOp = VK_BLEND_OP_ADD,
+    //
+    //        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+    //        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+    //        .alphaBlendOp = VK_BLEND_OP_ADD,
+    //
+    //        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
+    //        VK_COLOR_COMPONENT_G_BIT |
+    //                          VK_COLOR_COMPONENT_B_BIT |
+    //                          VK_COLOR_COMPONENT_A_BIT,
+    //    }; */
+    //
+    //    // this one reference the entire AoS for all the framebuffers
+    //    VkPipelineColorBlendStateCreateInfo colorBlending{};
+    //    colorBlending = {
+    //        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+    //
+    //        // combine old + new color using bitwise op
+    //        // Note: This automatically DISABLES blending!
+    //        .logicOpEnable = VK_FALSE,
+    //        .logicOp = VK_LOGIC_OP_COPY, // optional
+    //
+    //        .attachmentCount = 1,
+    //        .pAttachments = &colorBlendAttachment,
+    //
+    //        // these constants can be accessed from the color blend attachment
+    //        via
+    //        // certain values of the VkBlendFactor enum (e.g.,
+    //        // VK_BLEND_FACTOR_CONSTANT_COLOR)
+    //        .blendConstants = {0.f},
+    //        // designated initializers don't really work in C++ D:
+    //        //.blendConstants[0] = 0.f, // R_c (optional)
+    //        //.blendConstants[1] = 0.f, // G_c (optional)
+    //        //.blendConstants[2] = 0.f, // B_c (optional)
+    //        //.blendConstants[3] = 0.f, // A_c (optional)
+    //    };
+    //
+    //    // Pipeline Layout
+    //    // describes uniforms, push constants that will be passed to shaders
+    //    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+    //    pipelineLayoutInfo = {
+    //        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+    //
+    //        .setLayoutCount = 1,
+    //        .pSetLayouts = &this->descriptorSetLayout,
+    //
+    //        // no push constants for now
+    //        .pushConstantRangeCount = 0,    // optional
+    //        .pPushConstantRanges = nullptr, // optional
+    //    };
+    //
+    //    if (vkCreatePipelineLayout(this->logicalDevice, &pipelineLayoutInfo,
+    //                               nullptr, &this->pipelineLayout) !=
+    //                               VK_SUCCESS) {
+    //        throw std::runtime_error("failed to create pipeline layout!");
+    //    }
+    //
+    //    /* ----------------- */
+    //    /* The Full Pipeline */
+    //    /* ----------------- */
+    //
+    //    VkGraphicsPipelineCreateInfo pipelineInfo{};
+    //    pipelineInfo = {
+    //        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+    //
+    //        // programmable stages
+    //        .stageCount = 2,
+    //        .pStages = shaderStages,
+    //
+    //        // fixed-function stages
+    //        .pVertexInputState = &vertexInputInfo,
+    //        .pInputAssemblyState = &inputAssembly,
+    //        .pViewportState = &viewportState,
+    //        .pRasterizationState = &rasterizer,
+    //        .pMultisampleState = &multisampling,
+    //        .pDepthStencilState = &depthStencilTest,
+    //        .pColorBlendState = &colorBlending,
+    //        .pDynamicState = &dynamicState,
+    //
+    //        // pipeline layout
+    //        .layout = this->pipelineLayout,
+    //
+    //        // render passes / subpasses
+    //        .renderPass = this->renderPass,
+    //        .subpass = 0, // index
+    //
+    //        // can create new pipeline as derivative of existing one
+    //        .basePipelineHandle = VK_NULL_HANDLE, // optional
+    //        .basePipelineIndex = -1,              // optional
+    //    };
+    //
+    //    if (vkCreateGraphicsPipelines(this->logicalDevice, VK_NULL_HANDLE, 1,
+    //                                  &pipelineInfo, nullptr,
+    //                                  &this->graphicsPipeline) != VK_SUCCESS)
+    //                                  {
+    //        throw std::runtime_error("failed to create graphics pipeline!");
+    //    }
+    //
+    //    // this->register_deletor(std::bind(vkDestroyPipeline,
+    //    this->logicalDevice,
+    //    //                                  this->graphicsPipeline,
+    //    VK_NULL_HANDLE),
+    //    //                        this->deletors);
+    //
+    //    // we're allowed to delete the shader modules once the pipeline is
+    //    created vkDestroyShaderModule(this->logicalDevice, fragShaderModule,
+    //    nullptr); vkDestroyShaderModule(this->logicalDevice, vertShaderModule,
+    //    nullptr);
 }
 
 void VulkanEngine::createFramebuffers(void) {
@@ -2755,23 +2921,20 @@ uint32_t VulkanEngine::findMemoryType(const uint32_t typeFilter,
     throw std::runtime_error("failed to find suitable memory type!");
 }
 
-void VulkanEngine::copyBuffer(const VkBuffer& srcBuffer,
-                              const VkBuffer& dstBuffer,
-                              const VkDeviceSize& size) {
-    //    auto commandBuffer =
-    //        this->beginSingleTimeCommands(this->transferCommandPool);
-    //
-    //    VkBufferCopy copyRegion{};
-    //    copyRegion = {
-    //        .srcOffset = 0, // optional
-    //        .dstOffset = 0, // optional
-    //        .size = size,
-    //    };
-    //
-    //    vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &copyRegion);
-    //
-    //    this->endSingleTimeCommands(commandBuffer, this->transferCommandPool,
-    //                                this->transferQueue);
+void VulkanEngine::copy_buffer_to_buffer(const VkCommandBuffer commandBuffer,
+                                         const VkBuffer dstBuffer,
+                                         const VkBuffer srcBuffer,
+                                         const VkDeviceSize size,
+                                         const VkDeviceSize srcOffset /*= 0*/,
+                                         const VkDeviceSize dstOffset /*= 0*/) {
+    VkBufferCopy copyRegion{};
+    copyRegion = {
+        .srcOffset = srcOffset,
+        .dstOffset = dstOffset,
+        .size = size,
+    };
+
+    vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &copyRegion);
 }
 
 void VulkanEngine::copyBufferToImage(const VkBuffer& buffer,
@@ -2809,164 +2972,171 @@ void VulkanEngine::copyBufferToImage(const VkBuffer& buffer,
 }
 
 void VulkanEngine::loadModel(void) {
-    /* -- Load Data From File -- */
-
-    tinyobj::attrib_t attrib;
-    std::vector<tinyobj::shape_t> shapes;
-    std::vector<tinyobj::material_t> materials;
-    std::string warn, err;
-
-    // this function automatically triangulates all faces
-    if (!tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err,
-                          MODEL_OBJ_FILE.c_str())) {
-        throw std::runtime_error(warn + err);
-    }
-
-    /* -- Combine All Faces Into a Single Model -- */
-
-    // this->vertices.reserve(shapes.size() * 3);
-    this->indices.reserve(shapes.size() * 3);
-
-    // use hash map to optimize vertex/index buffer
-    std::unordered_map<Vertex, uint32_t> uniqueVertices;
-
-    for (const auto& shape : shapes) {
-        for (const auto& index : shape.mesh.indices) {
-            Vertex vtx = {
-                .pos =
-                    {
-                        // vertex array given as flat array, multiply index by 3
-                        attrib.vertices.at(3 * index.vertex_index + 0),
-                        attrib.vertices.at(3 * index.vertex_index + 1),
-                        attrib.vertices.at(3 * index.vertex_index + 2),
-                    },
-                .color = {1.f, 1.f, 1.f},
-                .texCoord =
-                    {
-                        attrib.texcoords.at(2 * index.texcoord_index + 0),
-                        // OBJ assumes 0 is bottom of image, Vulkan assumes
-                        // opposite; flip vertical component
-                        1.f - attrib.texcoords.at(2 * index.texcoord_index + 1),
-                    },
-            };
-
-            // only store unique vertices
-            if (!uniqueVertices.contains(vtx)) {
-                uniqueVertices[vtx] = static_cast<uint32_t>(vertices.size());
-                vertices.push_back(vtx);
-            }
-
-            this->indices.push_back(uniqueVertices.at(vtx));
-        }
-    }
+    //    /* -- Load Data From File -- */
+    //
+    //    tinyobj::attrib_t attrib;
+    //    std::vector<tinyobj::shape_t> shapes;
+    //    std::vector<tinyobj::material_t> materials;
+    //    std::string warn, err;
+    //
+    //    // this function automatically triangulates all faces
+    //    if (!tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err,
+    //                          MODEL_OBJ_FILE.c_str())) {
+    //        throw std::runtime_error(warn + err);
+    //    }
+    //
+    //    /* -- Combine All Faces Into a Single Model -- */
+    //
+    //    // this->vertices.reserve(shapes.size() * 3);
+    //    this->indices.reserve(shapes.size() * 3);
+    //
+    //    // use hash map to optimize vertex/index buffer
+    //    std::unordered_map<Vertex, uint32_t> uniqueVertices;
+    //
+    //    for (const auto& shape : shapes) {
+    //        for (const auto& index : shape.mesh.indices) {
+    //            Vertex vtx = {
+    //                .pos =
+    //                    {
+    //                        // vertex array given as flat array, multiply
+    //                        index by 3 attrib.vertices.at(3 *
+    //                        index.vertex_index + 0), attrib.vertices.at(3 *
+    //                        index.vertex_index + 1), attrib.vertices.at(3 *
+    //                        index.vertex_index + 2),
+    //                    },
+    //                .color = {1.f, 1.f, 1.f},
+    //                .texCoord =
+    //                    {
+    //                        attrib.texcoords.at(2 * index.texcoord_index + 0),
+    //                        // OBJ assumes 0 is bottom of image, Vulkan
+    //                        assumes
+    //                        // opposite; flip vertical component
+    //                        1.f - attrib.texcoords.at(2 * index.texcoord_index
+    //                        + 1),
+    //                    },
+    //            };
+    //
+    //            // only store unique vertices
+    //            if (!uniqueVertices.contains(vtx)) {
+    //                uniqueVertices[vtx] =
+    //                static_cast<uint32_t>(vertices.size());
+    //                vertices.push_back(vtx);
+    //            }
+    //
+    //            this->indices.push_back(uniqueVertices.at(vtx));
+    //        }
+    //    }
 }
 
 void VulkanEngine::createVertexBuffer(void) {
-    VkDeviceSize bufferSize = sizeof(vertices.at(0)) * vertices.size();
-
-    /* -- Use Host-Visible Buffer for Staging -- */
-
-    VkBuffer stagingBuffer;
-    VkDeviceMemory stagingBufferMemory;
-    this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                       VK_SHARING_MODE_EXCLUSIVE,
-                       {this->queueFamilies.transferFamily.value()},
-                       // w/o coherent memory, would need to flush after write
-                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                       stagingBuffer, stagingBufferMemory);
-
-    /* -- Map and Fill Staging Buffer Memory -- */
-
-    void* data;
-    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, bufferSize, 0,
-                &data);
-    memcpy(data, vertices.data(), static_cast<std::size_t>(bufferSize));
-    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
-
-    /* -- Use Device-Local Buffer for Vertices -- */
-
-    this->createBuffer(bufferSize,
-                       VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                           VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                       VK_SHARING_MODE_CONCURRENT,
-                       {this->queueFamilies.transferFamily.value(),
-                        this->queueFamilies.graphicsFamily.value()},
-                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->vertexBuffer,
-                       this->vertexBufferMemory);
-
-    copyBuffer(stagingBuffer, this->vertexBuffer, bufferSize);
-
-    /* -- Clean Up Staging Buffer -- */
-
-    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
-    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
+    //    VkDeviceSize bufferSize = sizeof(vertices.at(0)) * vertices.size();
+    //
+    //    /* -- Use Host-Visible Buffer for Staging -- */
+    //
+    //    VkBuffer stagingBuffer;
+    //    VkDeviceMemory stagingBufferMemory;
+    //    this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+    //                       VK_SHARING_MODE_EXCLUSIVE,
+    //                       {this->queueFamilies.transferFamily.value()},
+    //                       // w/o coherent memory, would need to flush after
+    //                       write VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+    //                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+    //                       stagingBuffer, stagingBufferMemory);
+    //
+    //    /* -- Map and Fill Staging Buffer Memory -- */
+    //
+    //    void* data;
+    //    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, bufferSize,
+    //    0,
+    //                &data);
+    //    memcpy(data, vertices.data(), static_cast<std::size_t>(bufferSize));
+    //    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
+    //
+    //    /* -- Use Device-Local Buffer for Vertices -- */
+    //
+    //    this->createBuffer(bufferSize,
+    //                       VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+    //                           VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+    //                       VK_SHARING_MODE_CONCURRENT,
+    //                       {this->queueFamilies.transferFamily.value(),
+    //                        this->queueFamilies.graphicsFamily.value()},
+    //                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+    //                       this->vertexBuffer, this->vertexBufferMemory);
+    //
+    //    copyBuffer(stagingBuffer, this->vertexBuffer, bufferSize);
+    //
+    //    /* -- Clean Up Staging Buffer -- */
+    //
+    //    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
+    //    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
 }
 
 void VulkanEngine::createIndexBuffer(void) {
-    VkDeviceSize bufferSize = sizeof(indices.at(0)) * indices.size();
-
-    /* -- Use Host-Visible Buffer for Staging -- */
-
-    VkBuffer stagingBuffer;
-    VkDeviceMemory stagingBufferMemory;
-    this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                       VK_SHARING_MODE_EXCLUSIVE,
-                       {this->queueFamilies.transferFamily.value()},
-                       // w/o coherent memory, would need to flush after write
-                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                       stagingBuffer, stagingBufferMemory);
-
-    /* -- Map and Fill Staging Buffer Memory -- */
-
-    void* data;
-    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, bufferSize, 0,
-                &data);
-    memcpy(data, indices.data(), static_cast<std::size_t>(bufferSize));
-    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
-
-    /* -- Use Device-Local Buffer for Vertices -- */
-
-    this->createBuffer(bufferSize,
-                       VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                       VK_SHARING_MODE_CONCURRENT,
-                       {this->queueFamilies.transferFamily.value(),
-                        this->queueFamilies.graphicsFamily.value()},
-                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, this->indexBuffer,
-                       this->indexBufferMemory);
-
-    copyBuffer(stagingBuffer, this->indexBuffer, bufferSize);
-
-    /* -- Clean Up Staging Buffer -- */
-
-    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
-    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
+    //    VkDeviceSize bufferSize = sizeof(indices.at(0)) * indices.size();
+    //
+    //    /* -- Use Host-Visible Buffer for Staging -- */
+    //
+    //    VkBuffer stagingBuffer;
+    //    VkDeviceMemory stagingBufferMemory;
+    //    this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+    //                       VK_SHARING_MODE_EXCLUSIVE,
+    //                       {this->queueFamilies.transferFamily.value()},
+    //                       // w/o coherent memory, would need to flush after
+    //                       write VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+    //                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+    //                       stagingBuffer, stagingBufferMemory);
+    //
+    //    /* -- Map and Fill Staging Buffer Memory -- */
+    //
+    //    void* data;
+    //    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0, bufferSize,
+    //    0,
+    //                &data);
+    //    memcpy(data, indices.data(), static_cast<std::size_t>(bufferSize));
+    //    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
+    //
+    //    /* -- Use Device-Local Buffer for Vertices -- */
+    //
+    //    this->createBuffer(bufferSize,
+    //                       VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+    //                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+    //                       VK_SHARING_MODE_CONCURRENT,
+    //                       {this->queueFamilies.transferFamily.value(),
+    //                        this->queueFamilies.graphicsFamily.value()},
+    //                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+    //                       this->indexBuffer, this->indexBufferMemory);
+    //
+    //    copyBuffer(stagingBuffer, this->indexBuffer, bufferSize);
+    //
+    //    /* -- Clean Up Staging Buffer -- */
+    //
+    //    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
+    //    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
 }
 
 void VulkanEngine::createUniformBuffers(void) {
-    VkDeviceSize bufferSize = sizeof(UniformBufferObject);
-
-    // one buffer per frame in flight
-    // this->uniformBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-    // this->uniformBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
-    // this->uniformBuffersMapped.resize(MAX_FRAMES_IN_FLIGHT);
-
-    // create, map buffer memory
-    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
-        this->createBuffer(bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                           VK_SHARING_MODE_EXCLUSIVE,
-                           {this->queueFamilies.graphicsFamily.value()},
-                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                           this->uniformBuffers.at(i),
-                           this->uniformBuffersMemory.at(i));
-
-        // buffers use persistent mapping (stay mapped for program lifetime)
-        vkMapMemory(this->logicalDevice, this->uniformBuffersMemory.at(i), 0,
-                    bufferSize, 0, &this->uniformBuffersMapped.at(i));
-    }
+    //    VkDeviceSize bufferSize = sizeof(UniformBufferObject);
+    //
+    //    // one buffer per frame in flight
+    //    // this->uniformBuffers.resize(MAX_FRAMES_IN_FLIGHT);
+    //    // this->uniformBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
+    //    // this->uniformBuffersMapped.resize(MAX_FRAMES_IN_FLIGHT);
+    //
+    //    // create, map buffer memory
+    //    for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+    //        this->createBuffer(bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+    //                           VK_SHARING_MODE_EXCLUSIVE,
+    //                           {this->queueFamilies.graphicsFamily.value()},
+    //                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+    //                               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+    //                           this->uniformBuffers.at(i),
+    //                           this->uniformBuffersMemory.at(i));
+    //
+    //        // buffers use persistent mapping (stay mapped for program
+    //        lifetime) vkMapMemory(this->logicalDevice,
+    //        this->uniformBuffersMemory.at(i), 0,
+    //                    bufferSize, 0, &this->uniformBuffersMapped.at(i));
+    //    }
 }
 
 void VulkanEngine::createDescriptorPool(void) {
@@ -3490,8 +3660,28 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
     // record draw command for the 3 hard-coded triangle vertices
     vkCmdDraw(commandBuffer, 3, 1, 0, 0);
 
+    /* -- Rectangle -- */
+
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      this->_meshPipeline);
+
+    // push the GPU its own pointer lol
+    const vkutils::GPUDrawPushConstants push_constants = {
+        .worldMatrix = glm::mat4(1.f),
+        .vertexBufferAddress = rectangle.vertexBufferAddress,
+    };
+
+    vkCmdPushConstants(commandBuffer, this->_meshPipelineLayout,
+                       VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push_constants),
+                       &push_constants);
+    // still need IBO, even with vertex pulling D:
+    vkCmdBindIndexBuffer(commandBuffer, rectangle.indexBuffer.buffer, 0,
+                         VK_INDEX_TYPE_UINT32);
+
+    vkCmdDrawIndexed(commandBuffer, 6, 1, 0, 0, 0);
+
     vkCmdEndRendering(commandBuffer);
-}
+} // namespace vxn
 
 void VulkanEngine::drawFrame(void) {
     /* -- Wait until previous frame has finished -- */

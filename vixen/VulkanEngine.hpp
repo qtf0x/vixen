@@ -8,7 +8,6 @@
 
 #include "ArcballCam.hpp"
 #include "DescriptorAllocator.hpp"
-#include "Vertex.hpp"
 #include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
 
@@ -34,8 +33,18 @@ class VulkanEngine {
      * Provides a temporary command buffer for recording commands that should be
      * submitted to the device immediately. Blocks until commands are executed.
      */
-    void immediate_submit(std::function<void(VkCommandBuffer)>&& recordCommands,
-                          const CommandType type);
+    void
+    immediate_submit(const CommandType type,
+                     std::function<void(VkCommandBuffer)>&& recordCommands);
+
+    /**
+     * Creates, fills, and uploads index/vertex buffers for a mesh to the
+     * device. Blocks until upload is complete. Returns buffer/memory handles
+     * for both, and device address for vertex buffer.
+     */
+    vkutils::GPUMeshBuffers
+    upload_mesh(const std::span<const uint32_t> indices,
+                const std::span<const vkutils::Vertex> vertices);
 
   private:
     // for managing object lifetimes
@@ -58,9 +67,13 @@ class VulkanEngine {
     VkPipelineLayout _trianglePipelineLayout = VK_NULL_HANDLE;
     VkPipeline _trianglePipeline = VK_NULL_HANDLE;
 
+    VkPipelineLayout _meshPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline _meshPipeline = VK_NULL_HANDLE;
+
     void _initPipelines();
     void _initBackgroundPipelines();
     void _initTrianglePipeline();
+    void _initMeshPipeline();
 
     // Compute Effects and Push Constants
     struct ComputeEffect;
@@ -159,7 +172,7 @@ class VulkanEngine {
 
     /* -- Assets and Data -- */
 
-    std::vector<Vertex> vertices;
+    std::vector<vkutils::Vertex> vertices;
     std::vector<uint32_t> indices;
 
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -186,6 +199,8 @@ class VulkanEngine {
      * sets from them.
      */
     void initDescriptors();
+
+    void _init_default_data();
 
     /**
      * Write descriptor handles to descriptor sets. Can be called again if
@@ -493,8 +508,12 @@ class VulkanEngine {
     /**
      * Helper function to copy the contents from one buffer to another.
      */
-    void copyBuffer(const VkBuffer& srcBuffer, const VkBuffer& dstBuffer,
-                    const VkDeviceSize& size);
+    void copy_buffer_to_buffer(const VkCommandBuffer commandBuffer,
+                               const VkBuffer dstBuffer,
+                               const VkBuffer srcBuffer,
+                               const VkDeviceSize size,
+                               const VkDeviceSize srcOffset = 0,
+                               const VkDeviceSize dstOffset = 0);
 
     /**
      * Helper function to copy VkBuffer data to a VkImage.

@@ -63,18 +63,24 @@ BufferBuilder& BufferBuilder::flags(const VkBufferCreateFlags flags) {
 
 BufferBuilder& BufferBuilder::size(const VkDeviceSize size) {
     this->_createInfo.size = size;
+    this->_requiredOptions.set(OPTION_SIZE);
+
     return *this;
 }
 
 BufferBuilder& BufferBuilder::usage(const VkBufferUsageFlags usage) {
     this->_createInfo.usage |= usage;
+    this->_requiredOptions.set(OPTION_USAGE);
+
     return *this;
 }
 
 BufferBuilder& BufferBuilder::share_concurrent(
     const std::span<const uint32_t> queueFamilyIndices) {
     this->_createInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
-    this->_queueFamilyIndices.append_range(queueFamilyIndices);
+    this->_queueFamilyIndices.insert(this->_queueFamilyIndices.begin(),
+                                     queueFamilyIndices.cbegin(),
+                                     queueFamilyIndices.cend());
     this->_update_indices();
 
     return *this;
