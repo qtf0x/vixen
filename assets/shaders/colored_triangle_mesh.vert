@@ -2,8 +2,8 @@
 // need this extension to do buffer_reference
 #extension GL_EXT_buffer_reference : require
 
-layout (location = 0) out vec3 outColor;
-layout (location = 1) out vec2 outUV;
+layout (location = 0) out vec3 fragColor;
+layout (location = 1) out vec2 fragUV;
 
 struct Vertex {
     vec3 position;
@@ -30,6 +30,6 @@ void main() {
 
     // transform to NDC, pass color/uv through
     gl_Position = registers.render_matrix * vec4(vtx.position, 1.f);
-    outColor = vtx.color.xyz;
-    outUV = vec2(vtx.uv_x, vtx.uv_y);
+    fragColor = vtx.color.xyz;
+    fragUV = vec2(vtx.uv_x, vtx.uv_y);
 }

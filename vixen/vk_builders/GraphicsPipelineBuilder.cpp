@@ -155,6 +155,16 @@ GraphicsPipelineBuilder::culling(const VkCullModeFlags mode,
     return *this;
 }
 
+GraphicsPipelineBuilder&
+GraphicsPipelineBuilder::enable_depth_test(const VkBool32 depthWriteEnable,
+                                           const VkCompareOp op) {
+    this->_depthStencilState.depthTestEnable = VK_TRUE;
+    this->_depthStencilState.depthWriteEnable = depthWriteEnable;
+    this->_depthStencilState.depthCompareOp = op;
+
+    return *this;
+}
+
 /* Private Helpers ---------------------------------------------------------- */
 
 void GraphicsPipelineBuilder::_update_shader_stages() {

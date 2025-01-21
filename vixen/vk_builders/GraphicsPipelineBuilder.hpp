@@ -81,6 +81,9 @@ class GraphicsPipelineBuilder {
     GraphicsPipelineBuilder& culling(const VkCullModeFlags mode,
                                      const VkFrontFace face);
 
+    GraphicsPipelineBuilder& enable_depth_test(const VkBool32 depthWriteEnable,
+                                               const VkCompareOp op);
+
   private:
     /** Logical device to use for creation/deletion of object */
     VkDevice _device = VK_NULL_HANDLE;
@@ -230,7 +233,7 @@ class GraphicsPipelineBuilder {
         .polygonMode = VK_POLYGON_MODE_FILL,
 
         // which faces are fronts, which to cull
-        .cullMode = VK_CULL_MODE_NONE,
+        .cullMode = VK_CULL_MODE_BACK_BIT,
         // had to flip y-axis in projection matrix, vertices drawn anticlockwise
         .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
 

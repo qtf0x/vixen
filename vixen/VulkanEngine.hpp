@@ -57,18 +57,21 @@ class VulkanEngine {
 
     // draw resources
     vxn::vkutils::AllocatedImage stagingImage;
+    vxn::vkutils::AllocatedImage depthImage;
 
     // descriptor sets
     vxn::vkutils::DescriptorAllocator _globalDescriptorAllocator;
+
     VkDescriptorSetLayout _stagingImageDescriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet _stagingImageDescriptorSet = VK_NULL_HANDLE;
 
-    // pipelines
-    VkPipelineLayout _trianglePipelineLayout = VK_NULL_HANDLE;
-    VkPipeline _trianglePipeline = VK_NULL_HANDLE;
+    VkDescriptorSetLayout _meshDescriptorSetLayout = VK_NULL_HANDLE;
 
+    // pipelines
     VkPipelineLayout _meshPipelineLayout = VK_NULL_HANDLE;
     VkPipeline _meshPipeline = VK_NULL_HANDLE;
+
+    vkutils::GPUMeshBuffers _loadedModel = {};
 
     void _initPipelines();
     void _initBackgroundPipelines();
@@ -161,10 +164,6 @@ class VulkanEngine {
     VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
     VkBuffer indexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory indexBufferMemory = VK_NULL_HANDLE;
-
-    VkImage depthImage = VK_NULL_HANDLE;
-    VkDeviceMemory depthImageMemory = VK_NULL_HANDLE;
-    VkImageView depthImageView = VK_NULL_HANDLE;
 
     VkImage colorImage = VK_NULL_HANDLE;
     VkDeviceMemory colorImageMemory = VK_NULL_HANDLE;
@@ -518,7 +517,8 @@ class VulkanEngine {
     /**
      * Helper function to copy VkBuffer data to a VkImage.
      */
-    void copyBufferToImage(const VkBuffer& buffer, const VkImage& image,
+    void copyBufferToImage(const VkCommandBuffer commandBuffer,
+                           const VkBuffer& buffer, const VkImage& image,
                            const uint32_t width, const uint32_t height);
 
     /**
@@ -581,6 +581,8 @@ class VulkanEngine {
      * around.
      */
     void updateUniformBuffer(const uint32_t currentimage);
+
+    vkutils::GPUDrawPushConstants _update_push_constants() const;
 
     /**
      * Draws Dear ImGui elements to the specified target image.

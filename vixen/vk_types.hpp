@@ -28,6 +28,8 @@
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
+#define GLM_ENABLE_EXPERIMENTAL
+#include <glm/gtx/hash.hpp>
 
 #define VK_CHECK(call, name)                                                   \
     do {                                                                       \
@@ -136,25 +138,8 @@ struct Vertex {
     glm::vec4 color;
 
     // see hash function below
-    bool operator==(const Vertex& that) const {
-        return this->pos == that.pos && this->uv_x == that.uv_x &&
-               this->normal == that.normal && this->uv_y == that.uv_y &&
-               this->color == that.color;
-    }
+    bool operator==(const Vertex& that) const = default;
 };
-
-// TODO: Hash function for Vertex buffer optimization
-// namespace std {
-// template <>
-// struct hash<Vertex> {
-//     size_t operator()(Vertex const& vertex) const {
-//         return ((hash<glm::vec3>()(vertex.pos) ^
-//                  (hash<glm::vec3>()(vertex.color) << 1)) >>
-//                 1) ^
-//                (hash<glm::vec2>()(vertex.texCoord) << 1);
-//     }
-// };
-//} // namespace std
 
 /** Holds the resources needed for a single mesh. */
 struct GPUMeshBuffers {
@@ -166,7 +151,18 @@ struct GPUMeshBuffers {
 /** Push constants for mesh object draws. */
 struct GPUDrawPushConstants {
     alignas(16) glm::mat4 worldMatrix{};
-    alignas(8) VkDeviceAddress vertexBufferAddress = 0;
+    // assuming same alignment as mat4/vec4
+    alignas(16) VkDeviceAddress vertexBufferAddress = 0;
 };
 
 } // namespace vxn::vkutils
+
+// TODO: Hash function for Vertex buffer optimization
+template <>
+struct std::hash<vxn::vkutils::Vertex> {
+    std::size_t operator()(const vxn::vkutils::Vertex& vtx) const {
+        std::size_t h1 = std::hash<glm::vec3>{}(vtx.pos);
+        std::size_t h2 = std::hash<glm::vec4>{}(vtx.color);
+        return h1 ^ (h2 << 1);
+    }
+};
