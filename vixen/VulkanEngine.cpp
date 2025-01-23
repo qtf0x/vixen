@@ -80,8 +80,6 @@ struct VulkanEngine::ComputeEffect {
     ComputePushConstants data;
 };
 
-vkutils::GPUMeshBuffers rectangle;
-
 static constexpr uint32_t WIDTH = 1280, HEIGHT = 720;
 static const std::string VERTEX_SHADER_FILE =
                              "assets/shaders/colored_triangle.vert.spv",
@@ -326,8 +324,8 @@ void VulkanEngine::initVulkan(void) {
     // this->createDescriptorPool();
     // this->createDescriptorSets();
 
-    // this->_init_default_data();
-    this->loadModel();
+    this->_init_default_data();
+    // this->loadModel();
 }
 
 void VulkanEngine::initDescriptors() {
@@ -374,16 +372,18 @@ void VulkanEngine::initDescriptors() {
 }
 
 void VulkanEngine::_init_default_data() {
-    constexpr vkutils::Vertex rect_vertices[] = {
-        {.pos = {0.5f, -0.5f, 0.f}, .color = {0.f, 0.f, 0.f, 1.f}},
-        {.pos = {0.5f, 0.5f, 0.f}, .color = {0.5f, 0.5f, 0.5f, 1.f}},
-        {.pos = {-0.5f, -0.5f, 0.f}, .color = {1.f, 0.f, 0.f, 1.f}},
-        {.pos = {-0.5f, 0.5f, 0.f}, .color = {0.f, 1.f, 0.f, 1.f}},
-    };
+    const auto meshes = SceneLoader::load_gltf_from_file(
+        "assets/models/house.glb",
+        [this](const std::span<const uint32_t> indices,
+               const std::span<const vkutils::Vertex> vertices)
+            -> vkutils::GPUMeshBuffers {
+            return this->upload_mesh(indices, vertices);
+        });
+    if (!meshes.has_value()) {
+        throw std::runtime_error("Failed to load glTF meshes!");
+    }
 
-    constexpr uint32_t rect_indices[] = {0, 1, 2, 2, 1, 3};
-
-    rectangle = this->upload_mesh(rect_indices, rect_vertices);
+    this->_testMeshes = meshes.value();
 }
 
 void VulkanEngine::_configureDescriptors() {
@@ -532,7 +532,7 @@ void VulkanEngine::_initMeshPipeline() {
             .dynamic_state(VK_DYNAMIC_STATE_SCISSOR)
             .color_format(this->stagingImage.format)
             .depth_format(this->depthImage.format)
-            .enable_depth_test(VK_TRUE, VK_COMPARE_OP_LESS)
+            .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
             .managed_by(this->_globalObjects)
             .build();
 
@@ -3644,22 +3644,29 @@ void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
 }
 
 vkutils::GPUDrawPushConstants VulkanEngine::_update_push_constants() const {
-    const auto model = glm::mat4(1.f);
-    const auto view = this->camera.getViewMatrix();
-    const auto proj = glm::perspective(
+    const auto model = glm::scale(glm::mat4(1.f), glm::vec3(1.f));
+    // const auto view = this->camera.getViewMatrix();
+    const auto view =
+        glm::lookAt(glm::vec3(35.f, 20.f, -35.f), glm::vec3(0.f, 1.f, 0.f),
+                    glm::vec3(0.f, 1.f, 0.f));
+    auto proj = glm::perspective(
         glm::radians(45.f),
         this->stagingImage.extent.width /
             static_cast<float>(this->stagingImage.extent.height),
-        0.1f, 1'000.f);
+        1e4f, 1e-1f);
+
+    proj[1][1] *= -1;
 
     // Vulkan clip space has inverted Y and half Z
     // compensate for flipped y-coordinate from OpenGL -> Vulkan
-    const auto clip = glm::mat4(1.f, 0.f, 0.f, 0.f, 0.f, -1.f, 0.f, 0.f, 0.f,
-                                0.f, 0.5f, 0.f, 0.f, 0.f, 0.5f, 1.f);
+    // const auto clip = glm::mat4(1.f, 0.f, 0.f, 0.f, 0.f, -1.f, 0.f, 0.f, 0.f,
+    // 0.f, 0.5f, 0.f, 0.f, 0.f, 0.5f, 1.f);
 
     return {
-        .worldMatrix = clip * proj * view * model,
-        .vertexBufferAddress = this->_loadedModel.vertexBufferAddress,
+        .worldMatrix = proj * view * model,
+        // .vertexBufferAddress = this->_loadedModel.vertexBufferAddress,
+        .vertexBufferAddress =
+            this->_testMeshes.at(0)->buffers.vertexBufferAddress,
     };
 }
 
@@ -3748,7 +3755,10 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
         .clearValue =
             {
-                .depthStencil = {.depth = 1.f},
+                .depthStencil =
+                    {
+                        .depth = 0.f,
+                    },
             },
     };
 
@@ -3811,11 +3821,14 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
                        VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push_constants),
                        &push_constants);
     // still need IBO, even with vertex pulling D:
-    vkCmdBindIndexBuffer(commandBuffer, this->_loadedModel.indexBuffer.buffer,
-                         0, VK_INDEX_TYPE_UINT32);
+    vkCmdBindIndexBuffer(commandBuffer,
+                         this->_testMeshes.at(0)->buffers.indexBuffer.buffer, 0,
+                         VK_INDEX_TYPE_UINT32);
 
-    vkCmdDrawIndexed(commandBuffer, static_cast<uint32_t>(this->indices.size()),
-                     1, 0, 0, 0);
+    vkCmdDrawIndexed(
+        commandBuffer,
+        static_cast<uint32_t>(this->_testMeshes.at(0)->surfaces.at(0).count), 1,
+        this->_testMeshes.at(0)->surfaces.at(0).startIdx, 0, 0);
 
     vkCmdEndRendering(commandBuffer);
 } // namespace vxn

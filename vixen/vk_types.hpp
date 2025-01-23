@@ -30,6 +30,7 @@
 #include <glm/vec4.hpp>
 #define GLM_ENABLE_EXPERIMENTAL
 #include <glm/gtx/hash.hpp>
+#include <glm/gtx/quaternion.hpp>
 
 #define VK_CHECK(call, name)                                                   \
     do {                                                                       \
@@ -131,11 +132,11 @@ struct AllocatedBuffer {
 
 struct Vertex {
     // split tex coords to pack fields
-    glm::vec3 pos;
-    float uv_x;
-    glm::vec3 normal;
-    float uv_y;
-    glm::vec4 color;
+    glm::vec3 pos = glm::vec3(0.f);
+    float uv_x = 0.f;
+    glm::vec3 normal = {0, -1.f, 0.f}; // "up" in Vulkan NDC
+    float uv_y = 0.f;
+    glm::vec4 color = glm::vec4(1.f);
 
     // see hash function below
     bool operator==(const Vertex& that) const = default;

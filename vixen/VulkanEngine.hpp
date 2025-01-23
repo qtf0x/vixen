@@ -10,6 +10,7 @@
 #include "DescriptorAllocator.hpp"
 #include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
+#include "SceneLoader.hpp"
 
 #include <functional>
 #include <memory> // for shared_ptr
@@ -47,6 +48,10 @@ class VulkanEngine {
                 const std::span<const vkutils::Vertex> vertices);
 
   private:
+    SceneLoader _sceneLoader;
+
+    std::vector<std::shared_ptr<SceneLoader::Mesh>> _testMeshes;
+
     // for managing object lifetimes
     std::shared_ptr<vkutils::ObjectManager> _globalObjects =
         std::make_shared<vkutils::ObjectManager>();
@@ -75,7 +80,6 @@ class VulkanEngine {
 
     void _initPipelines();
     void _initBackgroundPipelines();
-    void _initTrianglePipeline();
     void _initMeshPipeline();
 
     // Compute Effects and Push Constants
