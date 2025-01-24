@@ -23,10 +23,9 @@ namespace vxn {
 std::optional<std::vector<std::shared_ptr<SceneLoader::Mesh>>>
 SceneLoader::load_gltf_from_file(
     const std::filesystem::path& file,
-    std::function<vkutils::GPUMeshBuffers(
+    const std::function<vkutils::GPUMeshBuffers(
         const std::span<const uint32_t> indices,
-        const std::span<const vkutils::Vertex> vertices)>
-        upload_mesh) {
+        const std::span<const vkutils::Vertex> vertices)>& upload_mesh) {
     /* -- Load the file -- */
 
     std::clog << "Loading binary glTF " << std::quoted(file.string()) << "\n";
