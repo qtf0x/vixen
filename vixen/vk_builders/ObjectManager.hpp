@@ -24,7 +24,7 @@ class ObjectManager {
     /**
      * Registers a functor to be called for object deletion.
      */
-    void register_deletor(std::function<void()> deletor);
+    void register_deletor(std::function<void()>&& deletor);
 
     /**
      * Deletes all tracked objects.

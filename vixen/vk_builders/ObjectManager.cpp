@@ -4,8 +4,8 @@ namespace vxn::vkutils {
 
 ObjectManager::~ObjectManager() { this->flush(); }
 
-void ObjectManager::register_deletor(std::function<void()> deletor) {
-    this->_objectDeletors.push(deletor);
+void ObjectManager::register_deletor(std::function<void()>&& deletor) {
+    this->_objectDeletors.emplace(std::move(deletor));
 } // ObjectManager::register_deletor
 
 void ObjectManager::flush() {
