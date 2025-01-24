@@ -210,6 +210,8 @@ void copy_image_to_image(const VkCommandBuffer cmdBuffer,
 
     // record the blit command!
     vkCmdBlitImage2(cmdBuffer, &blitInfo);
+
+    // TODO: Use VkCmdCopyImage for better performance if the extents match.
 }
 
 } // namespace vxn::vkutils

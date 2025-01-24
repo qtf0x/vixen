@@ -146,9 +146,9 @@ GraphicsPipelineBuilder::polygon_mode(const VkPolygonMode mode) {
     return *this;
 }
 
-GraphicsPipelineBuilder&
-GraphicsPipelineBuilder::culling(const VkCullModeFlags mode,
-                                 const VkFrontFace face) {
+GraphicsPipelineBuilder& GraphicsPipelineBuilder::culling(
+    const VkCullModeFlags mode,
+    const VkFrontFace face /*= VK_FRONT_FACE_COUNTER_CLOCKWISE*/) {
     this->_rasterizationState.cullMode = mode;
     this->_rasterizationState.frontFace = face;
 
@@ -161,6 +161,51 @@ GraphicsPipelineBuilder::enable_depth_test(const VkBool32 depthWriteEnable,
     this->_depthStencilState.depthTestEnable = VK_TRUE;
     this->_depthStencilState.depthWriteEnable = depthWriteEnable;
     this->_depthStencilState.depthCompareOp = op;
+
+    return *this;
+}
+GraphicsPipelineBuilder& GraphicsPipelineBuilder::disable_blending() {
+    this->_colorBlendAttachment.blendEnable = VK_FALSE;
+    return *this;
+}
+
+GraphicsPipelineBuilder& GraphicsPipelineBuilder::enable_additive_blending() {
+    this->_colorBlendAttachment.blendEnable = VK_TRUE;
+
+    // RBG
+    this->_colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    this->_colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    this->_colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+
+    // alpha
+    this->_colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    this->_colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    this->_colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+
+    this->_colorBlendAttachment.colorWriteMask =
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+
+    return *this;
+}
+
+GraphicsPipelineBuilder& GraphicsPipelineBuilder::enable_alpha_blending() {
+    this->_colorBlendAttachment.blendEnable = VK_TRUE;
+
+    // RBG
+    this->_colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    this->_colorBlendAttachment.dstColorBlendFactor =
+        VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    this->_colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+
+    // alpha
+    this->_colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    this->_colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    this->_colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+
+    this->_colorBlendAttachment.colorWriteMask =
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
 
     return *this;
 }

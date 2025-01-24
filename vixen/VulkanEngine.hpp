@@ -8,9 +8,9 @@
 
 #include "ArcballCam.hpp"
 #include "DescriptorAllocator.hpp"
+#include "SceneLoader.hpp"
 #include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
-#include "SceneLoader.hpp"
 
 #include <functional>
 #include <memory> // for shared_ptr
@@ -44,12 +44,10 @@ class VulkanEngine {
      * for both, and device address for vertex buffer.
      */
     vkutils::GPUMeshBuffers
-    upload_mesh(const std::span<const uint32_t> indices,
-                const std::span<const vkutils::Vertex> vertices);
+    upload_mesh(std::span<const uint32_t> indices,
+                std::span<const vkutils::Vertex> vertices);
 
   private:
-    SceneLoader _sceneLoader;
-
     std::vector<std::shared_ptr<SceneLoader::Mesh>> _testMeshes;
 
     // for managing object lifetimes
@@ -61,8 +59,20 @@ class VulkanEngine {
     VmaAllocator allocator;
 
     // draw resources
-    vxn::vkutils::AllocatedImage stagingImage;
-    vxn::vkutils::AllocatedImage depthImage;
+    vkutils::AllocatedImage stagingImage;
+    vkutils::AllocatedImage depthImage;
+    VkExtent2D _drawExtent = {0U, 0U}; // area of staging image to draw into
+    float _renderScale = 1.f;          // ratio internal/external resolution
+
+    /**
+     * @brief Choose new internal render resolution. Canvas stays fixed size,
+     * then: If swapchain images are smaller than the canvas, render into a
+     * corner of it and copy directly over. If swapchain images are larger,
+     * render onto the whole canvas and let blit perform low-quality upscaling
+     * during the copy.
+     * @note The choice made is scaled by VulkanEngine::_resolutionScale.
+     */
+    void _recalculateInternalResolution();
 
     // descriptor sets
     vxn::vkutils::DescriptorAllocator _globalDescriptorAllocator;
@@ -390,6 +400,11 @@ class VulkanEngine {
     void recreateSwapChain(void);
 
     /**
+     * Create fixed-size color and depth attachments for rendering into.
+     */
+    void _createRenderAttachments();
+
+    /**
      * Helper function to create an image view to reference a given image.
      */
     // VkImageView createImageView(const VkImage image, const VkFormat format,
@@ -596,7 +611,7 @@ class VulkanEngine {
 
     void _draw_background(const VkCommandBuffer commandBuffer);
 
-    void _draw_geometry(const VkCommandBuffer commandBuffer);
+    void _draw_geometry(const VkCommandBuffer commandBuffer) const;
 
     /**
      * Acquire an image from the swap chain, record and execute a command

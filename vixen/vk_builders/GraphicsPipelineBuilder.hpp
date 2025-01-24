@@ -78,11 +78,16 @@ class GraphicsPipelineBuilder {
     GraphicsPipelineBuilder& static_scissor(const VkRect2D scissor);
 
     GraphicsPipelineBuilder& polygon_mode(const VkPolygonMode mode);
-    GraphicsPipelineBuilder& culling(const VkCullModeFlags mode,
-                                     const VkFrontFace face);
+    GraphicsPipelineBuilder&
+    culling(const VkCullModeFlags mode,
+            const VkFrontFace face = VK_FRONT_FACE_COUNTER_CLOCKWISE);
 
     GraphicsPipelineBuilder& enable_depth_test(const VkBool32 depthWriteEnable,
                                                const VkCompareOp op);
+
+    GraphicsPipelineBuilder& disable_blending();
+    GraphicsPipelineBuilder& enable_additive_blending();
+    GraphicsPipelineBuilder& enable_alpha_blending();
 
   private:
     /** Logical device to use for creation/deletion of object */
@@ -94,9 +99,9 @@ class GraphicsPipelineBuilder {
     /** Used to track whether the three required options have been set. */
     std::bitset<9> _requiredOptions{false};
 
-    /* ------------------ */
-    /* Dynamnic Rendering */
-    /* ------------------ */
+    /* ----------------- */
+    /* Dynamic Rendering */
+    /* ----------------- */
 
     std::array<VkFormat, 1> _colorFormats = {VK_FORMAT_UNDEFINED};
 

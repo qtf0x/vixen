@@ -11,6 +11,7 @@
 #include "vk_builders/ShaderModuleBuilder.hpp"
 #include "vk_images.hpp"
 #include "vk_initializers.hpp"
+
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
 
@@ -278,7 +279,7 @@ void VulkanEngine::initWindow(void) {
                    GLFW_NO_API); // don't create OpenGL context
 
     this->window =
-        glfwCreateWindow(WIDTH, HEIGHT, "Hello, ImGui!", nullptr, nullptr);
+        glfwCreateWindow(WIDTH, HEIGHT, "Hello, glTF!", nullptr, nullptr);
 
     // this->_globalObjects->register_deletor(
     //     std::bind(glfwDestroyWindow, this->window));
@@ -299,7 +300,11 @@ void VulkanEngine::initVulkan(void) {
     this->pickPhysicalDevice();
     this->createLogicalDevice();
     this->createMemoryAllocator();
+
     this->createSwapChain();
+    this->_createRenderAttachments();
+    this->_recalculateInternalResolution();
+
     this->createCommandPools();
     this->createCommandBuffers();
     this->createSyncObjects();
@@ -373,7 +378,7 @@ void VulkanEngine::initDescriptors() {
 
 void VulkanEngine::_init_default_data() {
     const auto meshes = SceneLoader::load_gltf_from_file(
-        "assets/models/house.glb",
+        "assets/models/Duck.glb",
         [this](const std::span<const uint32_t> indices,
                const std::span<const vkutils::Vertex> vertices)
             -> vkutils::GPUMeshBuffers {
@@ -435,6 +440,15 @@ void VulkanEngine::_configureDescriptors() {
     vkUpdateDescriptorSets(this->logicalDevice,
                            static_cast<uint32_t>(writes.size()), writes.data(),
                            0, nullptr);
+}
+
+void VulkanEngine::_recalculateInternalResolution() {
+    this->_drawExtent.width =
+        std::min(this->swapChainExtent.width, this->stagingImage.extent.width) *
+        this->_renderScale;
+    this->_drawExtent.height = std::min(this->swapChainExtent.height,
+                                        this->stagingImage.extent.height) *
+                               this->_renderScale;
 }
 
 void VulkanEngine::_initPipelines() {
@@ -533,6 +547,7 @@ void VulkanEngine::_initMeshPipeline() {
             .color_format(this->stagingImage.format)
             .depth_format(this->depthImage.format)
             .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
+            .enable_alpha_blending()
             .managed_by(this->_globalObjects)
             .build();
 
@@ -631,7 +646,9 @@ void VulkanEngine::mainLoop(void) {
         ImGui::NewFrame();
 
         // ImGui window to control push constants
-        if (ImGui::Begin("background")) {
+        if (ImGui::Begin("Controls")) {
+            ImGui::SliderFloat("Render Scale", &this->_renderScale, 0.3f, 1.f);
+
             auto& selected =
                 this->_backgroundEffects.at(this->_currentBackgroundEffect);
 
@@ -650,7 +667,16 @@ void VulkanEngine::mainLoop(void) {
         // calculate internal draw structures
         ImGui::Render();
 
+        // choose new internal render resolution
+        this->_recalculateInternalResolution();
+
         drawFrame();
+
+        // resize the swap chain if it's become invalid
+        if (this->framebufferResized) {
+            this->framebufferResized = false;
+            this->recreateSwapChain();
+        }
     }
 
     // wait for all operations to finish before shutting down
@@ -1593,12 +1619,59 @@ void VulkanEngine::createSwapChain(void) {
         builder.image(this->swapChainImages.at(i));
         this->swapChainImageViews.at(i) = builder.build();
     }
+}
+
+void VulkanEngine::cleanupSwapChain(void) {
+    // flush swapchain resources
+    // note: swap chain images implicitly destroyed with swap chain
+    this->_swapchainObjects->flush();
+}
+
+void VulkanEngine::recreateSwapChain(void) {
+    int width = 0, height = 0;
+    glfwGetFramebufferSize(this->window, &width, &height);
+
+    // if window is minimized, wait until it's back in the foreground
+    // Note: Not relevant for Wayland/GNOME window manager.
+    while (width == 0 || height == 0) {
+        glfwWaitEvents();
+        glfwGetFramebufferSize(this->window, &width, &height);
+    }
+
+    // resources could still be in use by device
+    vkDeviceWaitIdle(this->logicalDevice);
+
+    // free the objects before re-creating them
+    this->cleanupSwapChain();
+
+    this->createSwapChain(); // image view got recreated here
+    // this->_configureDescriptors();
+    // this->createImageViews();
+    // this->createColorResources();
+    // this->createDepthResources(); // depth buffer should match color
+    // buffer res this->createFramebuffers();
+}
+
+void VulkanEngine::_createRenderAttachments() {
+    // find and use largest desktop resolution for internal canvas
+    int count = 0;
+    const auto monitors = glfwGetMonitors(&count);
+
+    VkExtent3D renderExtent = {0U, 0U, 1U};
+    for (std::size_t i = 0; i < static_cast<std::size_t>(count); ++i) {
+        if (const auto mode = glfwGetVideoMode(monitors[i]);
+            mode->width >= renderExtent.width &&
+            mode->height >= renderExtent.height) {
+            renderExtent.width = mode->width;
+            renderExtent.height = mode->height;
+        }
+    }
 
     /* -- Staging Image for Transfer to Swapchain -- */
 
     this->stagingImage =
         vxn::vkutils::ImageBuilder(this->allocator)
-            .extent(this->swapChainExtent)
+            .extent(renderExtent)
             // TODO: don't assume this format is available
             // the point is to get higher color/depth precision than swap
             // format
@@ -1618,7 +1691,7 @@ void VulkanEngine::createSwapChain(void) {
                     .usage(VMA_MEMORY_USAGE_GPU_ONLY)
                     .requiredFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
                     .get())
-            .managed_by(this->_swapchainObjects)
+            .managed_by(this->_globalObjects)
             .build();
 
     // build an image view for the staging image to use for rendering
@@ -1626,82 +1699,29 @@ void VulkanEngine::createSwapChain(void) {
         vkutils::ImageViewBuilder(this->logicalDevice)
             .allocatedImage(this->stagingImage)
             .aspect_color()
-            .managed_by(this->_swapchainObjects)
+            .managed_by(this->_globalObjects)
             .build();
 
     /* -- Depth image -- */
 
     this->depthImage =
         vkutils::ImageBuilder(this->allocator)
-            .extent(this->swapChainExtent)
-            .format(VK_FORMAT_D32_SFLOAT)
+            .extent(renderExtent)
+            .format(this->findDepthFormat())
             .usage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
             .allocationInfo(
                 vkutils::AllocationCreateInfo()
                     .usage(VMA_MEMORY_USAGE_GPU_ONLY)
                     .requiredFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
                     .get())
-            .managed_by(this->_swapchainObjects)
+            .managed_by(this->_globalObjects)
             .build();
 
     this->depthImage.imageView = vkutils::ImageViewBuilder(this->logicalDevice)
                                      .allocatedImage(this->depthImage)
                                      .aspect_depth()
-                                     .managed_by(this->_swapchainObjects)
+                                     .managed_by(this->_globalObjects)
                                      .build();
-}
-
-void VulkanEngine::cleanupSwapChain(void) {
-    // framebuffers need to be destroyed before the image views and render
-    // pass that they are based on for (auto& framebuffer :
-    // this->swapChainFramebuffers) {
-    //    vkDestroyFramebuffer(this->logicalDevice, framebuffer, nullptr);
-    //}
-
-    // unlike images, views are created by us
-    // for (auto& imageView : this->swapChainImageViews) {
-    //    vkDestroyImageView(this->logicalDevice, imageView, nullptr);
-    //}
-
-    // flush swapchain resources
-    // note: swap chain images implicitly destroyed with swap chain
-    this->_swapchainObjects->flush();
-
-    // destroy color resources
-    // vkDestroyImageView(this->logicalDevice, this->colorImageView,
-    // nullptr); vkDestroyImage(this->logicalDevice, this->colorImage,
-    // nullptr); vkFreeMemory(this->logicalDevice, this->colorImageMemory,
-    // nullptr);
-
-    // destroy depth resources
-    // vkDestroyImageView(this->logicalDevice, this->depthImageView,
-    // nullptr); vkDestroyImage(this->logicalDevice, this->depthImage,
-    // nullptr); vkFreeMemory(this->logicalDevice, this->depthImageMemory,
-    // nullptr);
-}
-
-void VulkanEngine::recreateSwapChain(void) {
-    int width = 0, height = 0;
-    // glfwGetFramebufferSize(this->window, &width, &height);
-
-    // if window is minimized, wait until it's back in the foreground
-    // Note: Not relevant for Wayland/GNOME window manager.
-    while (width == 0 || height == 0) {
-        glfwGetFramebufferSize(this->window, &width, &height);
-        glfwWaitEvents();
-    }
-
-    vkDeviceWaitIdle(this->logicalDevice);
-
-    // free the objects before re-creating them
-    this->cleanupSwapChain();
-
-    this->createSwapChain();
-    this->_configureDescriptors(); // image view got recreated
-                                   // this->createImageViews();
-                                   // this->createColorResources();
-    // this->createDepthResources(); // depth buffer should match color
-    // buffer res this->createFramebuffers();
 }
 
 // VkImageView VulkanEngine::createImageView(const VkImage image,
@@ -3547,8 +3567,7 @@ void VulkanEngine::recordDynamicCommandBuffer(
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
     vkutils::copy_image_to_image(
-        commandBuffer, this->stagingImage.image,
-        {this->stagingImage.extent.width, this->stagingImage.extent.height},
+        commandBuffer, this->stagingImage.image, this->_drawExtent,
         this->swapChainImages.at(imageIndex), this->swapChainExtent);
 
     /* -- Transition to color attachment, draw GUI */
@@ -3644,23 +3663,27 @@ void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
 }
 
 vkutils::GPUDrawPushConstants VulkanEngine::_update_push_constants() const {
-    const auto model = glm::scale(glm::mat4(1.f), glm::vec3(1.f));
+    const auto model = glm::scale(glm::mat4(1.f), glm::vec3(0.1f));
     // const auto view = this->camera.getViewMatrix();
     const auto view =
         glm::lookAt(glm::vec3(35.f, 20.f, -35.f), glm::vec3(0.f, 1.f, 0.f),
                     glm::vec3(0.f, 1.f, 0.f));
-    auto proj = glm::perspective(
-        glm::radians(45.f),
-        this->stagingImage.extent.width /
-            static_cast<float>(this->stagingImage.extent.height),
-        1e4f, 1e-1f);
+    auto proj =
+        glm::perspective(glm::radians(45.f),
+                         this->swapChainExtent.width /
+                             static_cast<float>(this->swapChainExtent.height),
+                         1e4f, 1e-1f);
 
     proj[1][1] *= -1;
 
     // Vulkan clip space has inverted Y and half Z
     // compensate for flipped y-coordinate from OpenGL -> Vulkan
-    // const auto clip = glm::mat4(1.f, 0.f, 0.f, 0.f, 0.f, -1.f, 0.f, 0.f, 0.f,
-    // 0.f, 0.5f, 0.f, 0.f, 0.f, 0.5f, 1.f);
+    // constexpr auto clip = glm::mat4{
+    //     {1.f, 0.f, 0.f, 0.f},
+    //     {0.f, -1.f, 0.f, 0.f},
+    //     {0.f, 0.f, 0.5f, 0.f},
+    //     {0.f, 0.f, 0.5f, 1.f},
+    // };
 
     return {
         .worldMatrix = proj * view * model,
@@ -3716,7 +3739,7 @@ void VulkanEngine::_draw_background(const VkCommandBuffer commandBuffer) {
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                       effect.pipeline);
 
-    // bind desriptor set referencing the staging image
+    // bind descriptor set referencing the staging image
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                             effect.layout, 0, 1,
                             &this->_stagingImageDescriptorSet, 0, nullptr);
@@ -3725,14 +3748,14 @@ void VulkanEngine::_draw_background(const VkCommandBuffer commandBuffer) {
                        VK_SHADER_STAGE_COMPUTE_BIT, 0,
                        sizeof(ComputePushConstants), &effect.data);
 
-    // execute compute pipeline dispath
+    // execute compute pipeline dispatch
     // we are using 16x16 workgroup size, hence the division
     vkCmdDispatch(commandBuffer,
                   std::ceil(this->stagingImage.extent.width / 16.f),
                   std::ceil(this->stagingImage.extent.height / 16.f), 1);
 }
 
-void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
+void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) const {
     // begin a render pass attached to our staging image
     VkRenderingAttachmentInfo colorAttachment{};
     colorAttachment = {
@@ -3743,6 +3766,7 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
 
         .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        // .clearValue = {.color = {0.f, 0.f, 0.f, 1.f}},
     };
 
     VkRenderingAttachmentInfo depthAttachment = {
@@ -3753,13 +3777,7 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
 
         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-        .clearValue =
-            {
-                .depthStencil =
-                    {
-                        .depth = 0.f,
-                    },
-            },
+        .clearValue = {.depthStencil = {.depth = 0.f}},
     };
 
     VkRenderingInfo renderInfo{};
@@ -3768,11 +3786,7 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
 
         .renderArea =
             {
-                .extent =
-                    {
-                        this->stagingImage.extent.width,
-                        this->stagingImage.extent.height,
-                    },
+                .extent = this->_drawExtent,
             },
         .layerCount = 1,
 
@@ -3795,8 +3809,8 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
 
     VkViewport viewport{};
     viewport = {
-        .width = static_cast<float>(this->stagingImage.extent.width),
-        .height = static_cast<float>(this->stagingImage.extent.height),
+        .width = static_cast<float>(this->_drawExtent.width),
+        .height = static_cast<float>(this->_drawExtent.height),
 
         .minDepth = 0.f,
         .maxDepth = 1.f,
@@ -3808,8 +3822,8 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
     scissor = {
         .extent =
             {
-                .width = this->stagingImage.extent.width,
-                .height = this->stagingImage.extent.height,
+                .width = this->_drawExtent.width,
+                .height = this->_drawExtent.height,
             },
     };
 
@@ -3852,7 +3866,7 @@ void VulkanEngine::drawFrame(void) {
 
     // check if swap chain still compatible with surface
     if (res == VK_ERROR_OUT_OF_DATE_KHR) {
-        this->recreateSwapChain();
+        this->framebufferResized = true;
         return; // we'll try again next frame
     } else if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) {
         // suboptimal still considered a "success" result
@@ -3965,10 +3979,8 @@ void VulkanEngine::drawFrame(void) {
     res = vkQueuePresentKHR(this->presentQueue, &presentInfo);
 
     // recreate even on suboptimal, so we don't waste the next frame
-    if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR ||
-        this->framebufferResized) {
-        this->framebufferResized = false;
-        this->recreateSwapChain();
+    if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR) {
+        this->framebufferResized = true;
     } else if (res != VK_SUCCESS) {
         throw std::runtime_error("failed to present swap chain image!");
     }
