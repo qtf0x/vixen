@@ -308,7 +308,7 @@ void VulkanEngine::initVulkan(void) {
 
     this->createSwapChain();
     this->_createRenderAttachments();
-    this->_recalculateInternalResolution();
+    this->_calculateInternalResolution();
 
     this->createCommandPools();
     this->createCommandBuffers();
@@ -475,13 +475,14 @@ void VulkanEngine::_configureDescriptors() {
                            0, nullptr);
 }
 
-void VulkanEngine::_recalculateInternalResolution() {
-    this->_drawExtent.width =
+void VulkanEngine::_calculateInternalResolution() {
+    this->_drawExtent.width = std::ceil(
         std::min(this->swapChainExtent.width, this->stagingImage.extent.width) *
-        this->_renderScale;
-    this->_drawExtent.height = std::min(this->swapChainExtent.height,
-                                        this->stagingImage.extent.height) *
-                               this->_renderScale;
+        this->_renderScale);
+    this->_drawExtent.height =
+        std::ceil(std::min(this->swapChainExtent.height,
+                           this->stagingImage.extent.height) *
+                  this->_renderScale);
 }
 
 void VulkanEngine::_initPipelines() {
@@ -792,7 +793,7 @@ void VulkanEngine::mainLoop(void) {
         }
 
         // choose new internal render resolution
-        this->_recalculateInternalResolution();
+        this->_calculateInternalResolution();
 
         drawFrame();
 

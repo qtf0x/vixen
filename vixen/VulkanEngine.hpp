@@ -77,7 +77,7 @@ class VulkanEngine {
      * during the copy.
      * @note The choice made is scaled by VulkanEngine::_resolutionScale.
      */
-    void _recalculateInternalResolution();
+    void _calculateInternalResolution();
 
     // descriptor sets
     vxn::vkutils::DescriptorAllocator _globalDescriptorAllocator;
