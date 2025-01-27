@@ -23,8 +23,7 @@ VkPipeline GraphicsPipelineBuilder::build() const {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VK_CHECK(vkCreateGraphicsPipelines(this->_device, VK_NULL_HANDLE, 1,
                                        &this->_createInfo, this->_allocator,
-                                       &pipeline),
-             "vkCreateGraphicsPipelines");
+                                       &pipeline));
 
     // push delete functor
     if (this->_manager) {

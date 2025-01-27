@@ -12,8 +12,7 @@ VkPipelineLayout PipelineLayoutBuilder::build() const {
     // attempt to create object
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VK_CHECK(vkCreatePipelineLayout(this->_device, &this->_createInfo,
-                                    this->_allocator, &pipelineLayout),
-             "vkCreatePipelineLayout");
+                                    this->_allocator, &pipelineLayout));
 
     // push delete functor
     if (this->_manager) {

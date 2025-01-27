@@ -12,8 +12,7 @@ VkShaderModule ShaderModuleBuilder::build() const {
     // attempt to create object
     VkShaderModule shaderModule = VK_NULL_HANDLE;
     VK_CHECK(vkCreateShaderModule(this->_device, &this->_createInfo,
-                                  this->_allocator, &shaderModule),
-             "vkCreateShaderModule");
+                                  this->_allocator, &shaderModule));
 
     // push delete functor
     if (this->_manager) {

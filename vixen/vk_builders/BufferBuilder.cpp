@@ -22,8 +22,7 @@ AllocatedBuffer BufferBuilder::build() const {
     AllocatedBuffer buffer{};
     VK_CHECK(vmaCreateBuffer(this->_allocator, &this->_createInfo,
                              &this->_allocInfo, &buffer.buffer,
-                             &buffer.allocation, &buffer.allocationInfo),
-             "vmaCreateBuffer");
+                             &buffer.allocation, &buffer.allocationInfo));
 
     // push delete functor
     if (this->_manager) {

@@ -22,8 +22,7 @@ AllocatedImage ImageBuilder::build() const {
     AllocatedImage image{};
     VK_CHECK(vmaCreateImage(this->_allocator, &this->_createInfo,
                             &this->_allocInfo, &image.image, &image.allocation,
-                            nullptr),
-             "vmaCreateImage");
+                            nullptr));
 
     // AllocatedImage stores a few key details for later
     image.extent = this->_createInfo.extent;

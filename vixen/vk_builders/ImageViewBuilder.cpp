@@ -22,8 +22,7 @@ VkImageView ImageViewBuilder::build() const {
     // attempt to create object
     VkImageView imageView = VK_NULL_HANDLE;
     VK_CHECK(vkCreateImageView(this->_device, &this->_createInfo,
-                               this->_allocator, &imageView),
-             "vkCreateImageView");
+                               this->_allocator, &imageView));
 
     // push delete functor
     if (this->_manager) {
