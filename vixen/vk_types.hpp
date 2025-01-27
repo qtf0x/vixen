@@ -32,12 +32,12 @@
 #include <glm/gtx/hash.hpp>
 #include <glm/gtx/quaternion.hpp>
 
-#define VK_CHECK(call, name)                                                   \
+#define VK_CHECK(call)                                                         \
     do {                                                                       \
         const auto res = call;                                                 \
         if (res != VK_SUCCESS) {                                               \
             throw std::runtime_error(                                          \
-                std::format("Vulkan driver call {} failed [{}]", name,         \
+                std::format("Vulkan driver call {} failed [{}]", #call,        \
                             string_VkResult(res)));                            \
         }                                                                      \
     } while (0);
@@ -154,6 +154,17 @@ struct GPUDrawPushConstants {
     alignas(16) glm::mat4 worldMatrix{};
     // assuming same alignment as mat4/vec4
     alignas(16) VkDeviceAddress vertexBufferAddress = 0;
+};
+
+/** Uniform buffer of scene data. */
+struct GPUSceneData {
+    alignas(16) glm::mat4 view;
+    alignas(16) glm::mat4 proj;
+    alignas(16) glm::mat4 viewProj;
+
+    alignas(16) glm::vec4 ambientColor;
+    alignas(16) glm::vec4 sunlightDirection; // w for sun power
+    alignas(16) glm::vec4 sunlightColor;
 };
 
 } // namespace vxn::vkutils

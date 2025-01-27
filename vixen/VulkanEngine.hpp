@@ -8,6 +8,7 @@
 
 #include "ArcballCam.hpp"
 #include "DescriptorAllocator.hpp"
+#include "DescriptorAllocatorGrowable.hpp"
 #include "SceneLoader.hpp"
 #include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
@@ -16,6 +17,7 @@
 #include <memory> // for shared_ptr
 #include <stack>
 #include <string>
+#include <unordered_set>
 
 namespace vxn {
 
@@ -49,6 +51,9 @@ class VulkanEngine {
 
   private:
     std::vector<std::shared_ptr<SceneLoader::Mesh>> _testMeshes;
+    bool _meshLoaded = false;
+    std::unordered_set<std::filesystem::path> _glbFiles;
+    std::filesystem::path _selectedGlb;
 
     // for managing object lifetimes
     std::shared_ptr<vkutils::ObjectManager> _globalObjects =
@@ -82,20 +87,28 @@ class VulkanEngine {
 
     VkDescriptorSetLayout _meshDescriptorSetLayout = VK_NULL_HANDLE;
 
+    vkutils::GPUSceneData _sceneDataUBO;
+    VkDescriptorSetLayout _gpuSceneDataDescriptorLayout = VK_NULL_HANDLE;
+
     // pipelines
     VkPipelineLayout _meshPipelineLayout = VK_NULL_HANDLE;
     VkPipeline _meshPipeline = VK_NULL_HANDLE;
+
+    VkPipelineLayout _gridPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline _gridPipeline = VK_NULL_HANDLE;
 
     vkutils::GPUMeshBuffers _loadedModel = {};
 
     void _initPipelines();
     void _initBackgroundPipelines();
     void _initMeshPipeline();
+    void _initGridPipeline();
 
     // Compute Effects and Push Constants
     struct ComputeEffect;
     std::vector<ComputeEffect> _backgroundEffects;
     int _currentBackgroundEffect = 0;
+    float _modelScale = 1E-1f;
 
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
     // uint32_t currentFrame = 0;
@@ -147,11 +160,16 @@ class VulkanEngine {
 
     /* -- Per-Frame Data -- */
 
+    std::array<std::shared_ptr<vkutils::ObjectManager>, MAX_FRAMES_IN_FLIGHT>
+        perFrameObjects;
+
     std::array<VkBuffer, MAX_FRAMES_IN_FLIGHT> uniformBuffers;
     std::array<VkDeviceMemory, MAX_FRAMES_IN_FLIGHT> uniformBuffersMemory;
     std::array<void*, MAX_FRAMES_IN_FLIGHT> uniformBuffersMapped;
 
     std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> descriptorSets;
+    std::array<vkutils::DescriptorAllocatorGrowable, MAX_FRAMES_IN_FLIGHT>
+        frameDescriptors;
 
     std::array<VkCommandPool, MAX_FRAMES_IN_FLIGHT> frameCommandPools;
     std::array<VkCommandBuffer, MAX_FRAMES_IN_FLIGHT> commandBuffers;
@@ -544,7 +562,7 @@ class VulkanEngine {
      * Use TinyObjLoader to populate the vertices and indices arrays with
      * vertex data from the mesh file.
      */
-    void loadModel(void);
+    void loadModel(const std::filesystem::path& file);
 
     /**
      * Create AoS vertex buffer.
@@ -611,7 +629,9 @@ class VulkanEngine {
 
     void _draw_background(const VkCommandBuffer commandBuffer);
 
-    void _draw_geometry(const VkCommandBuffer commandBuffer) const;
+    void _draw_geometry(const VkCommandBuffer commandBuffer);
+
+    void _draw_grid(const VkCommandBuffer commandBuffer) const;
 
     /**
      * Acquire an image from the swap chain, record and execute a command

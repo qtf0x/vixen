@@ -24,6 +24,7 @@ void DescriptorAllocator::init_pool(
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .flags = poolFlags,
 
         .maxSets = maxSets,
         .poolSizeCount = static_cast<uint32_t>(poolSizes.size()),
@@ -40,22 +41,23 @@ void DescriptorAllocator::init_pool(
 
     // register the pool for deletion later
     if (manager) {
-        manager->register_deletor(
-            std::bind(vkDestroyDescriptorPool, device, this->_pool, nullptr));
+        manager->register_deletor([device = device, pool = this->_pool] {
+            vkDestroyDescriptorPool(device, pool, nullptr);
+        });
     }
 
     // store device handle, deletion stack for later
     this->_device = device;
 }
 
-void DescriptorAllocator::reset_pool() {
-    if (this->_pool) {
+void DescriptorAllocator::reset_pool() const {
+    if (this->_pool != VK_NULL_HANDLE) {
         vkResetDescriptorPool(this->_device, this->_pool, 0);
     }
 }
 
 VkDescriptorSet
-DescriptorAllocator::allocate(const VkDescriptorSetLayout layout) {
+DescriptorAllocator::allocate(const VkDescriptorSetLayout layout) const {
     VkDescriptorSetAllocateInfo allocInfo{};
     allocInfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,

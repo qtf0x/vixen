@@ -29,12 +29,12 @@ class DescriptorAllocator {
      * Resets the entire descriptor pool, destroying all descriptor sets
      * allocated from it.
      */
-    void reset_pool();
+    void reset_pool() const;
 
     /**
      * Attempt to allocate a descriptor set using the given layout.
      */
-    VkDescriptorSet allocate(const VkDescriptorSetLayout layout);
+    VkDescriptorSet allocate(const VkDescriptorSetLayout layout) const;
 
   private:
     /** Logical device to use for creation/deletion of object */
