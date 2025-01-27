@@ -1,13 +1,27 @@
+/**
+ * @file ImageBuilder.cpp
+ * @author Vincent Marias <qtf0x@pm.me>
+ * @brief Part of the VixEn rendering engine.
+ *
+ * @desc See ImageBuilder.hpp.
+ */
+
 #include "ImageBuilder.hpp"
 
 #include <format>
-#include <functional> // for bind
-#include <stdexcept>  // for logic_error, runtime_error
+#include <stdexcept> // for invalid_argument, logic_error, runtime_error
 
 namespace vxn::vkutils {
 
 // for indexing _requiredOptions
 enum : uint32_t { OPTION_FORMAT, OPTION_EXTENT };
+
+ImageBuilder::ImageBuilder(const VmaAllocator allocator)
+    : _allocator{allocator} {
+    if (!allocator) {
+        throw std::invalid_argument("Invalid allocator passed to ImageBuilder");
+    }
+};
 
 AllocatedImage ImageBuilder::build() const {
     // check for all required options
@@ -30,8 +44,11 @@ AllocatedImage ImageBuilder::build() const {
 
     // push delete functor
     if (this->_manager) {
-        this->_manager->register_deletor(std::bind(
-            vmaDestroyImage, this->_allocator, image.image, image.allocation));
+        this->_manager->register_deletor([allocator = this->_allocator,
+                                          image = image.image,
+                                          allocation = image.allocation]() {
+            vmaDestroyImage(allocator, image, allocation);
+        });
     }
 
     return image;
@@ -63,11 +80,6 @@ ImageBuilder& ImageBuilder::flags(const VkImageCreateFlags flags) {
     return *this;
 }
 
-ImageBuilder& ImageBuilder::flag(const VkImageCreateFlagBits flag_bit) {
-    this->_createInfo.flags |= flag_bit;
-    return *this;
-}
-
 ImageBuilder& ImageBuilder::imageType(const VkImageType imageType) {
     this->_createInfo.imageType = imageType;
     return *this;
@@ -83,6 +95,7 @@ ImageBuilder& ImageBuilder::format(const VkFormat format) {
 /* -- REQUIRED -- */
 ImageBuilder& ImageBuilder::extent(const VkExtent3D extent) {
     this->_createInfo.extent = extent;
+
     this->_requiredOptions.set(OPTION_EXTENT);
     return *this;
 }
@@ -90,15 +103,16 @@ ImageBuilder& ImageBuilder::extent(const VkExtent3D extent) {
 /* -- REQUIRED -- */
 ImageBuilder& ImageBuilder::extent(const uint32_t width,
                                    const uint32_t height) {
-    this->_createInfo.extent.width = width;
-    this->_createInfo.extent.height = height;
+    this->_createInfo.extent = {width, height, 1};
+
     this->_requiredOptions.set(OPTION_EXTENT);
     return *this;
 }
 
 /* -- REQUIRED -- */
 ImageBuilder& ImageBuilder::extent(const VkExtent2D extent) {
-    this->extent(extent.width, extent.height);
+    this->_createInfo.extent = {extent.width, extent.height, 1};
+
     return *this;
 }
 
@@ -127,43 +141,39 @@ ImageBuilder& ImageBuilder::usage(const VkImageUsageFlags usage) {
     return *this;
 }
 
-ImageBuilder& ImageBuilder::usage(const VkImageUsageFlagBits usage_bit) {
-    this->_createInfo.usage |= usage_bit;
+ImageBuilder& ImageBuilder::exclusive_sharing() {
+    this->_createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     return *this;
 }
 
-ImageBuilder& ImageBuilder::sharingMode(const VkSharingMode sharingMode) {
-    this->_createInfo.sharingMode = sharingMode;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::sharingMode_exclusive() {
-    this->sharingMode(VK_SHARING_MODE_EXCLUSIVE);
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::sharingMode_concurrent() {
-    this->sharingMode(VK_SHARING_MODE_CONCURRENT);
+ImageBuilder& ImageBuilder::concurrent_sharing() {
+    this->_createInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
     return *this;
 }
 
 ImageBuilder&
-ImageBuilder::queueFamilyIndexCount(const uint32_t queueFamilyIndexCount) {
-    this->_createInfo.queueFamilyIndexCount = queueFamilyIndexCount;
-    return *this;
-}
+ImageBuilder::queueFamilyIndices(const std::span<const uint32_t> indices) {
+    // copy data so we don't rely on external memory
+    this->_queueFamilyIndices.clear();
+    this->_queueFamilyIndices.insert(this->_queueFamilyIndices.begin(),
+                                     indices.cbegin(), indices.cend());
 
-ImageBuilder&
-ImageBuilder::pQueueFamilyIndices(const uint32_t* const pQueueFamilyIndices) {
-    this->_createInfo.pQueueFamilyIndices = pQueueFamilyIndices;
+    this->_createInfo.queueFamilyIndexCount =
+        static_cast<uint32_t>(this->_queueFamilyIndices.size());
+    this->_createInfo.pQueueFamilyIndices = this->_queueFamilyIndices.data();
     return *this;
 }
 
 ImageBuilder& ImageBuilder::queueFamilyIndices(
-    const std::vector<uint32_t>& queueFamilyIndices) {
+    const std::initializer_list<const uint32_t> indices) {
+    // copy values from temporary initializer list
+    this->_queueFamilyIndices.clear();
+    this->_queueFamilyIndices.insert(this->_queueFamilyIndices.begin(),
+                                     indices.begin(), indices.end());
+
     this->_createInfo.queueFamilyIndexCount =
-        static_cast<uint32_t>(queueFamilyIndices.size());
-    this->_createInfo.pQueueFamilyIndices = queueFamilyIndices.data();
+        static_cast<uint32_t>(this->_queueFamilyIndices.size());
+    this->_createInfo.pQueueFamilyIndices = this->_queueFamilyIndices.data();
     return *this;
 }
 

@@ -17,19 +17,14 @@
 #include "ObjectManager.hpp"
 
 #include <bitset>
-#include <memory>    // for shared_ptr
-#include <stdexcept> // for invalid_argument
+#include <memory> // for shared_ptr
 
 namespace vxn::vkutils {
 
 class ImageBuilder {
   public:
-    ImageBuilder(const VmaAllocator allocator) : _allocator{allocator} {
-        if (!allocator) {
-            throw std::invalid_argument(
-                "Invalid allocator passed to ImageBuilder");
-        }
-    };
+    /** Checks that the allocator is valid. */
+    explicit ImageBuilder(const VmaAllocator allocator);
 
     /**
      * Builds the VkImage object by calling the appropriate VMA function.
@@ -54,34 +49,29 @@ class ImageBuilder {
     /* Image Create Info ---------------------------------------------------- */
 
     ImageBuilder& pNext(const void* pNext);
-    ImageBuilder& flags(const VkImageCreateFlags flags);
-    ImageBuilder& flag(const VkImageCreateFlagBits flag_bit);
+    ImageBuilder& flags(VkImageCreateFlags flags);
 
-    ImageBuilder& imageType(const VkImageType imageType);
-    ImageBuilder& format(const VkFormat format);
-    ImageBuilder& extent(const VkExtent3D extent);
-    ImageBuilder& extent(const uint32_t width, const uint32_t height);
-    ImageBuilder& extent(const VkExtent2D extent);
+    ImageBuilder& imageType(VkImageType imageType);
+    ImageBuilder& format(VkFormat format);
+    ImageBuilder& extent(VkExtent3D extent);
+    ImageBuilder& extent(uint32_t width, uint32_t height);
+    ImageBuilder& extent(VkExtent2D extent);
 
-    ImageBuilder& mipLevels(const uint32_t mipLevels);
-    ImageBuilder& arrayLayers(const uint32_t arrayLayers);
-    ImageBuilder& samples(const VkSampleCountFlagBits samples);
+    ImageBuilder& mipLevels(uint32_t mipLevels);
+    ImageBuilder& arrayLayers(uint32_t arrayLayers);
+    ImageBuilder& samples(VkSampleCountFlagBits samples);
 
-    ImageBuilder& tiling(const VkImageTiling tiling);
+    ImageBuilder& tiling(VkImageTiling tiling);
 
-    ImageBuilder& usage(const VkImageUsageFlags usage);
-    ImageBuilder& usage(const VkImageUsageFlagBits usage_bit);
+    ImageBuilder& usage(VkImageUsageFlags usage);
 
-    ImageBuilder& sharingMode(const VkSharingMode sharingMode);
-    ImageBuilder& sharingMode_exclusive();
-    ImageBuilder& sharingMode_concurrent();
-    ImageBuilder& queueFamilyIndexCount(const uint32_t queueFamilyIndexCount);
+    ImageBuilder& exclusive_sharing();
+    ImageBuilder& concurrent_sharing();
+    ImageBuilder& queueFamilyIndices(std::span<const uint32_t> indices);
     ImageBuilder&
-    pQueueFamilyIndices(const uint32_t* const pQueueFamilyIndices);
-    ImageBuilder&
-    queueFamilyIndices(const std::vector<uint32_t>& queueFamilyIndices);
+    queueFamilyIndices(std::initializer_list<const uint32_t> indices);
 
-    ImageBuilder& initialLayout(const VkImageLayout initialLayout);
+    ImageBuilder& initialLayout(VkImageLayout initialLayout);
 
   private:
     /** Allocator to use for object creation/deletion. */
@@ -90,6 +80,8 @@ class ImageBuilder {
 
     /** Used to track whether the three required options have been set. */
     std::bitset<2> _requiredOptions{false};
+
+    std::vector<uint32_t> _queueFamilyIndices;
 
     VmaAllocationCreateInfo _allocInfo = {
         .usage = VMA_MEMORY_USAGE_AUTO,
