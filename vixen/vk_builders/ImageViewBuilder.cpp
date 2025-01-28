@@ -52,8 +52,8 @@ ImageViewBuilder::allocator(const VkAllocationCallbacks* allocator) {
 }
 
 ImageViewBuilder&
-ImageViewBuilder::managed_by(const std::shared_ptr<ObjectManager> manager) {
-    this->_manager = manager;
+ImageViewBuilder::managed_by(ObjectManager& manager) {
+    this->_manager = &manager;
     return *this;
 }
 

@@ -50,7 +50,7 @@ class GraphicsPipelineBuilder {
      * (i.e., destruction will occur when the manager gets flushed).
      */
     GraphicsPipelineBuilder&
-    managed_by(const std::shared_ptr<ObjectManager> manager);
+    managed_by(ObjectManager& manager);
 
     /* Create Info ---------------------------------------------------------- */
 
@@ -94,7 +94,7 @@ class GraphicsPipelineBuilder {
     VkDevice _device = VK_NULL_HANDLE;
 
     const VkAllocationCallbacks* _allocator = nullptr;
-    std::shared_ptr<ObjectManager> _manager = nullptr;
+    ObjectManager* _manager = nullptr;
 
     /** Used to track whether the three required options have been set. */
     std::bitset<9> _requiredOptions{false};

@@ -14,22 +14,14 @@
 #pragma once
 
 #include "../vk_types.hpp"
+#include "AllocatedObject.tpp"
 #include "ObjectManager.hpp"
-
-#include <bitset>
-#include <memory>    // for shared_ptr
-#include <stdexcept> // for invalid_argument
 
 namespace vxn::vkutils {
 
-class BufferBuilder {
+class BufferBuilder final : public AllocatedObject<BufferBuilder> {
   public:
-    BufferBuilder(const VmaAllocator allocator) : _allocator{allocator} {
-        if (!allocator) {
-            throw std::invalid_argument(
-                "Invalid allocator passed to BufferBuilder");
-        }
-    };
+    explicit BufferBuilder(VmaAllocator allocator);
 
     /**
      * Builds the VkBuffer object by calling the appropriate VMA function.
@@ -40,49 +32,35 @@ class BufferBuilder {
      */
     AllocatedBuffer build() const;
 
+    /* Miscellany ----------------------------------------------------------- */
+
     /**
      * This object's lifetime will be managed by the specified object manager
      * (i.e., destruction will occur when the manager gets flushed).
      */
-    BufferBuilder& managed_by(const std::shared_ptr<ObjectManager> manager);
+    BufferBuilder& managed_by(ObjectManager& manager);
 
-    /**
-     * Use this if you need custom allocation flags.
-     */
-    BufferBuilder& allocationInfo(const VmaAllocationCreateInfo allocInfo);
+    BufferBuilder& _return_this() override;
 
-    /* Image Create Info ---------------------------------------------------- */
+    /* Create Info ---------------------------------------------------------- */
 
     BufferBuilder& pNext(const void* pNext);
-    BufferBuilder& flags(const VkBufferCreateFlags flags);
+    BufferBuilder& flags(VkBufferCreateFlags flags);
 
-    BufferBuilder& size(const VkDeviceSize size);
-    BufferBuilder& usage(const VkBufferUsageFlags usage);
+    BufferBuilder& size(VkDeviceSize size);
+    BufferBuilder& usage(VkBufferUsageFlags usage);
 
     BufferBuilder&
-    share_concurrent(const std::span<const uint32_t> queueFamilyIndices);
-    BufferBuilder& share_concurrent(const uint32_t queueFamilyIndex);
-
-    BufferBuilder& alloc_flags(const VmaAllocationCreateFlags flags);
-    BufferBuilder& memory_usage(const VmaMemoryUsage usage);
-    BufferBuilder& memory_guarantee(const VkMemoryPropertyFlags properties);
-    BufferBuilder& memory_prefer(const VkMemoryPropertyFlags properties);
+    share_concurrent(std::span<const uint32_t> queueFamilyIndices);
+    BufferBuilder&
+    share_concurrent(std::initializer_list<const uint32_t> queueFamilyIndices);
 
   private:
-    /** Allocator to use for object creation/deletion. */
-    VmaAllocator _allocator = nullptr;
-    std::shared_ptr<ObjectManager> _manager = nullptr;
+    /** Manages object lifetime (deletes it). */
+    ObjectManager* _manager = nullptr;
 
-    /** Used to track whether the three required options have been set. */
-    std::bitset<2> _requiredOptions{false};
-
+    /** Queue families that will access buffer in concurrent sharing mode. */
     std::vector<uint32_t> _queueFamilyIndices;
-    void _update_indices();
-
-    VmaAllocationCreateInfo _allocInfo = {
-        .usage = VMA_MEMORY_USAGE_UNKNOWN,
-        .pool = VK_NULL_HANDLE,
-    };
 
     /**
      * Default values for buffer creation. Some members are required to be

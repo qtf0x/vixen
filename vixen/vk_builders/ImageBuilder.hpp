@@ -14,17 +14,15 @@
 #pragma once
 
 #include "../vk_types.hpp"
+#include "AllocatedObject.tpp"
 #include "ObjectManager.hpp"
-
-#include <bitset>
-#include <memory> // for shared_ptr
 
 namespace vxn::vkutils {
 
-class ImageBuilder {
+class ImageBuilder final : public AllocatedObject<ImageBuilder> {
   public:
     /** Checks that the allocator is valid. */
-    explicit ImageBuilder(const VmaAllocator allocator);
+    explicit ImageBuilder(VmaAllocator allocator);
 
     /**
      * Builds the VkImage object by calling the appropriate VMA function.
@@ -35,58 +33,47 @@ class ImageBuilder {
      */
     AllocatedImage build() const;
 
+    /* Miscellany ----------------------------------------------------------- */
+
     /**
      * This object's lifetime will be managed by the specified object manager
      * (i.e., destruction will occur when the manager gets flushed).
      */
-    ImageBuilder& managed_by(const std::shared_ptr<ObjectManager> manager);
+    ImageBuilder& managed_by(ObjectManager& manager);
 
-    /**
-     * Use this if you need custom allocation flags.
-     */
-    ImageBuilder& allocationInfo(const VmaAllocationCreateInfo allocInfo);
+    ImageBuilder& _return_this() override;
 
-    /* Image Create Info ---------------------------------------------------- */
+    /* Create Info ---------------------------------------------------------- */
 
     ImageBuilder& pNext(const void* pNext);
     ImageBuilder& flags(VkImageCreateFlags flags);
 
-    ImageBuilder& imageType(VkImageType imageType);
+    ImageBuilder& type(VkImageType type);
     ImageBuilder& format(VkFormat format);
     ImageBuilder& extent(VkExtent3D extent);
     ImageBuilder& extent(uint32_t width, uint32_t height);
     ImageBuilder& extent(VkExtent2D extent);
 
-    ImageBuilder& mipLevels(uint32_t mipLevels);
-    ImageBuilder& arrayLayers(uint32_t arrayLayers);
+    ImageBuilder& mipMapped();
     ImageBuilder& samples(VkSampleCountFlagBits samples);
 
     ImageBuilder& tiling(VkImageTiling tiling);
 
     ImageBuilder& usage(VkImageUsageFlags usage);
 
-    ImageBuilder& exclusive_sharing();
-    ImageBuilder& concurrent_sharing();
-    ImageBuilder& queueFamilyIndices(std::span<const uint32_t> indices);
     ImageBuilder&
-    queueFamilyIndices(std::initializer_list<const uint32_t> indices);
+    share_concurrent(std::span<const uint32_t> queueFamilyIndices);
+    ImageBuilder&
+    share_concurrent(std::initializer_list<const uint32_t> queueFamilyIndices);
 
     ImageBuilder& initialLayout(VkImageLayout initialLayout);
 
   private:
-    /** Allocator to use for object creation/deletion. */
-    VmaAllocator _allocator = nullptr;
-    std::shared_ptr<ObjectManager> _manager = nullptr;
+    /** Manages object lifetime (deletes it). */
+    ObjectManager* _manager = nullptr;
 
-    /** Used to track whether the three required options have been set. */
-    std::bitset<2> _requiredOptions{false};
-
+    /** Queue families that will access image in concurrent sharing mode. */
     std::vector<uint32_t> _queueFamilyIndices;
-
-    VmaAllocationCreateInfo _allocInfo = {
-        .usage = VMA_MEMORY_USAGE_AUTO,
-        .pool = VK_NULL_HANDLE,
-    };
 
     /**
      * Default values for image creation. Some members are required to be
@@ -95,7 +82,7 @@ class ImageBuilder {
      */
     VkImageCreateInfo _createInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        .pNext = VK_NULL_HANDLE,
+        .pNext = nullptr,
         .flags = 0,
 
         // coordinate system for addressing texels
@@ -121,7 +108,7 @@ class ImageBuilder {
 
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .queueFamilyIndexCount = 0,
-        .pQueueFamilyIndices = VK_NULL_HANDLE,
+        .pQueueFamilyIndices = nullptr,
 
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };

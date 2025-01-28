@@ -23,13 +23,13 @@ class DescriptorAllocatorGrowable {
     static constexpr uint32_t MAX_SETS_PER_POOL = 4096u;
 
     struct PoolSizeRatio {
-        VkDescriptorType type {};
+        VkDescriptorType type{};
         float ratio = 0.f;
     };
 
     void init(const VkDevice device, const uint32_t initialSets,
               const std::span<const PoolSizeRatio> poolRatios,
-              const std::shared_ptr<ObjectManager>& manager = nullptr,
+              ObjectManager& manager,
               const VkDescriptorPoolCreateFlags poolFlags = 0);
 
     /**
@@ -49,7 +49,7 @@ class DescriptorAllocatorGrowable {
 
     /** Logical device to use for creation/deletion of object */
     VkDevice _device = VK_NULL_HANDLE;
-    std::shared_ptr<ObjectManager> _manager = nullptr;
+    ObjectManager* _manager = nullptr;
 
     /**
      * @brief Retrieve a pool from _readyPools, or create a new one.

@@ -33,8 +33,8 @@ PipelineLayoutBuilder::allocator(const VkAllocationCallbacks* allocator) {
 }
 
 PipelineLayoutBuilder& PipelineLayoutBuilder::managed_by(
-    const std::shared_ptr<ObjectManager> manager) {
-    this->_manager = manager;
+    ObjectManager& manager) {
+    this->_manager = &manager;
     return *this;
 }
 

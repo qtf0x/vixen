@@ -33,8 +33,8 @@ ShaderModuleBuilder::allocator(const VkAllocationCallbacks* allocator) {
 }
 
 ShaderModuleBuilder&
-ShaderModuleBuilder::managed_by(const std::shared_ptr<ObjectManager> manager) {
-    this->_manager = manager;
+ShaderModuleBuilder::managed_by(ObjectManager& manager) {
+    this->_manager = &manager;
     return *this;
 }
 

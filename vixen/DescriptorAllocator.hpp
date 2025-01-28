@@ -22,7 +22,7 @@ class DescriptorAllocator {
      */
     void init_pool(const VkDevice device, const uint32_t maxSets,
                    const std::span<const PoolSizeRatio> poolRatios,
-                   const std::shared_ptr<ObjectManager> manager = nullptr,
+                   ObjectManager& manager,
                    const VkDescriptorPoolCreateFlags poolFlags = 0);
 
     /**

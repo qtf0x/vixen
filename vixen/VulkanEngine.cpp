@@ -121,10 +121,6 @@ static const std::vector<const char*> deviceExtensions = {
 #endif
 
 VulkanEngine::VulkanEngine() {
-    for (auto& manager : this->perFrameObjects) {
-        manager = std::make_shared<vkutils::ObjectManager>();
-    }
-
     this->initWindow();
     this->initVulkan();
     this->initCamera();
@@ -476,6 +472,8 @@ void VulkanEngine::_configureDescriptors() {
 }
 
 void VulkanEngine::_calculateInternalResolution() {
+    // choose smaller res between swapchain image and back buffer
+    // ceiling is to avoid hitting 0 until the window actually gets that small
     this->_drawExtent.width = std::ceil(
         std::min(this->swapChainExtent.width, this->stagingImage.extent.width) *
         this->_renderScale);
@@ -503,7 +501,7 @@ void VulkanEngine::_initBackgroundPipelines() {
     };
 
     const auto sharedLayout =
-        vxn::vkutils::PipelineLayoutBuilder(this->logicalDevice)
+        vkutils::PipelineLayoutBuilder(this->logicalDevice)
             .descriptor_set_layout(this->_stagingImageDescriptorSetLayout)
             .push_constant_range(pushConstant)
             .managed_by(this->_globalObjects)
@@ -512,20 +510,20 @@ void VulkanEngine::_initBackgroundPipelines() {
     /* -- Shader Modules -- */
 
     const auto gradientShader1 =
-        vxn::vkutils::ShaderModuleBuilder(this->logicalDevice,
-                                          COMPUTE_GRADIENT_1_SHADER_FILE)
+        vkutils::ShaderModuleBuilder(this->logicalDevice,
+                                     COMPUTE_GRADIENT_1_SHADER_FILE)
             .build();
 
     const auto gradientShader2 =
-        vxn::vkutils::ShaderModuleBuilder(this->logicalDevice,
-                                          COMPUTE_GRADIENT_2_SHADER_FILE)
+        vkutils::ShaderModuleBuilder(this->logicalDevice,
+                                     COMPUTE_GRADIENT_2_SHADER_FILE)
             .build();
 
     /* -- Compute Pipelines -- */
 
     this->_backgroundEffects.push_back({
         .name = "gradient1",
-        .pipeline = vxn::vkutils::ComputePipelineBuilder(
+        .pipeline = vkutils::ComputePipelineBuilder(
                         this->logicalDevice, gradientShader1, sharedLayout)
                         .managed_by(this->_globalObjects)
                         .build(),
@@ -705,9 +703,9 @@ void VulkanEngine::_init_imgui() {
 
     /* -- Register for deletion -- */
 
-    this->_globalObjects->register_deletor(std::bind(
+    this->_globalObjects.register_deletor(std::bind(
         vkDestroyDescriptorPool, this->logicalDevice, imguiPool, nullptr));
-    this->_globalObjects->register_deletor(ImGui_ImplVulkan_Shutdown);
+    this->_globalObjects.register_deletor(ImGui_ImplVulkan_Shutdown);
 } // VulkanEngine::_init_imgui()
 
 void VulkanEngine::initCamera() {
@@ -814,11 +812,11 @@ void VulkanEngine::cleanup(void) {
 
     // flush per-frame objects
     for (auto& manager : this->perFrameObjects) {
-        manager->flush();
+        manager.flush();
     }
 
     // flush global objects
-    this->_globalObjects->flush();
+    this->_globalObjects.flush();
 
     // vkDestroyPipeline(this->logicalDevice, this->graphicsPipeline,
     // nullptr);
@@ -1242,23 +1240,12 @@ VulkanEngine::getMaxUsableSampleCount(const VkPhysicalDeviceProperties& props) {
                                 props.limits.framebufferDepthSampleCounts;
 
     // just select highest one
-    if (counts & VK_SAMPLE_COUNT_64_BIT) {
-        return VK_SAMPLE_COUNT_64_BIT;
-    }
-    if (counts & VK_SAMPLE_COUNT_32_BIT) {
-        return VK_SAMPLE_COUNT_32_BIT;
-    }
-    if (counts & VK_SAMPLE_COUNT_16_BIT) {
-        return VK_SAMPLE_COUNT_16_BIT;
-    }
-    if (counts & VK_SAMPLE_COUNT_8_BIT) {
-        return VK_SAMPLE_COUNT_8_BIT;
-    }
-    if (counts & VK_SAMPLE_COUNT_4_BIT) {
-        return VK_SAMPLE_COUNT_4_BIT;
-    }
-    if (counts & VK_SAMPLE_COUNT_2_BIT) {
-        return VK_SAMPLE_COUNT_2_BIT;
+    for (const auto& count : {VK_SAMPLE_COUNT_64_BIT, VK_SAMPLE_COUNT_32_BIT,
+                              VK_SAMPLE_COUNT_16_BIT, VK_SAMPLE_COUNT_8_BIT,
+                              VK_SAMPLE_COUNT_4_BIT, VK_SAMPLE_COUNT_2_BIT}) {
+        if (count & counts) {
+            return count;
+        }
     }
 
     return VK_SAMPLE_COUNT_1_BIT;
@@ -1736,7 +1723,7 @@ void VulkanEngine::createSwapChain(void) {
         throw std::runtime_error("failed to create swap chain!");
     }
 
-    this->_swapchainObjects->register_deletor(std::bind(
+    this->_swapchainObjects.register_deletor(std::bind(
         vkDestroySwapchainKHR, this->logicalDevice, this->swapChain, nullptr));
 
     // retrieve swap chain image handles created by the driver
@@ -1755,7 +1742,7 @@ void VulkanEngine::createSwapChain(void) {
     // create an images view for each retrieved image
     this->swapChainImageViews.resize(this->swapChainImages.size());
 
-    auto builder = vxn::vkutils::ImageViewBuilder(this->logicalDevice)
+    auto builder = vkutils::ImageViewBuilder(this->logicalDevice)
                        .format(this->swapChainImageFormat)
                        .aspect_color()
                        .managed_by(this->_swapchainObjects);
@@ -1769,7 +1756,7 @@ void VulkanEngine::createSwapChain(void) {
 void VulkanEngine::cleanupSwapChain(void) {
     // flush swapchain resources
     // note: swap chain images implicitly destroyed with swap chain
-    this->_swapchainObjects->flush();
+    this->_swapchainObjects.flush();
 }
 
 void VulkanEngine::recreateSwapChain(void) {
@@ -1815,7 +1802,7 @@ void VulkanEngine::_createRenderAttachments() {
     /* -- Staging Image for Transfer to Swapchain -- */
 
     this->stagingImage =
-        vxn::vkutils::ImageBuilder(this->allocator)
+        vkutils::ImageBuilder(this->allocator)
             .extent(renderExtent)
             // TODO: don't assume this format is available
             // the point is to get higher color/depth precision than swap
@@ -1828,14 +1815,9 @@ void VulkanEngine::_createRenderAttachments() {
                    VK_IMAGE_USAGE_STORAGE_BIT |
                    // allows graphics pipeline to write into it
                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
-            .concurrent_sharing()
-            .queueFamilyIndices({this->queueFamilies.graphicsFamily.value(),
-                                 this->queueFamilies.transferFamily.value()})
-            .allocationInfo(
-                vkutils::AllocationCreateInfo()
-                    .usage(VMA_MEMORY_USAGE_GPU_ONLY)
-                    .requiredFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-                    .get())
+            .share_concurrent({this->queueFamilies.graphicsFamily.value(),
+                               this->queueFamilies.transferFamily.value()})
+            .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
             .managed_by(this->_globalObjects)
             .build();
 
@@ -1849,18 +1831,13 @@ void VulkanEngine::_createRenderAttachments() {
 
     /* -- Depth image -- */
 
-    this->depthImage =
-        vkutils::ImageBuilder(this->allocator)
-            .extent(renderExtent)
-            .format(this->findDepthFormat())
-            .usage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
-            .allocationInfo(
-                vkutils::AllocationCreateInfo()
-                    .usage(VMA_MEMORY_USAGE_GPU_ONLY)
-                    .requiredFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-                    .get())
-            .managed_by(this->_globalObjects)
-            .build();
+    this->depthImage = vkutils::ImageBuilder(this->allocator)
+                           .extent(renderExtent)
+                           .format(this->findDepthFormat())
+                           .usage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+                           .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+                           .managed_by(this->_globalObjects)
+                           .build();
 
     this->depthImage.imageView = vkutils::ImageViewBuilder(this->logicalDevice)
                                      .allocatedImage(this->depthImage)
@@ -2925,14 +2902,9 @@ void VulkanEngine::createTextureImage(void) {
             .format(VK_FORMAT_R8G8B8A8_SRGB)
             .usage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                    VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
-            .concurrent_sharing()
-            .queueFamilyIndices({this->queueFamilies.graphicsFamily.value(),
-                                 this->queueFamilies.transferFamily.value()})
-            .allocationInfo(
-                vkutils::AllocationCreateInfo()
-                    .usage(VMA_MEMORY_USAGE_GPU_ONLY)
-                    .requiredFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-                    .get())
+            .share_concurrent({this->queueFamilies.graphicsFamily.value(),
+                               this->queueFamilies.transferFamily.value()})
+            .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
             .managed_by(this->_globalObjects)
             .build();
 
@@ -4105,7 +4077,7 @@ void VulkanEngine::drawFrame(void) {
 
     /* -- Clear per-frame data, reset descriptor pools -- */
 
-    this->perFrameObjects.at(this->get_current_frame())->flush();
+    this->perFrameObjects.at(this->get_current_frame()).flush();
     this->frameDescriptors.at(this->get_current_frame()).reset_pools();
 
     /* -- Record a command buffer which draws the scene onto that image -- */

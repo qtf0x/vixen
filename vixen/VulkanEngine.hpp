@@ -56,10 +56,8 @@ class VulkanEngine {
     std::filesystem::path _selectedGlb;
 
     // for managing object lifetimes
-    std::shared_ptr<vkutils::ObjectManager> _globalObjects =
-        std::make_shared<vkutils::ObjectManager>();
-    std::shared_ptr<vkutils::ObjectManager> _swapchainObjects =
-        std::make_shared<vkutils::ObjectManager>();
+    vkutils::ObjectManager _globalObjects;
+    vkutils::ObjectManager _swapchainObjects;
 
     VmaAllocator allocator;
 
@@ -80,7 +78,7 @@ class VulkanEngine {
     void _calculateInternalResolution();
 
     // descriptor sets
-    vxn::vkutils::DescriptorAllocator _globalDescriptorAllocator;
+    vkutils::DescriptorAllocator _globalDescriptorAllocator;
 
     VkDescriptorSetLayout _stagingImageDescriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet _stagingImageDescriptorSet = VK_NULL_HANDLE;
@@ -160,8 +158,7 @@ class VulkanEngine {
 
     /* -- Per-Frame Data -- */
 
-    std::array<std::shared_ptr<vkutils::ObjectManager>, MAX_FRAMES_IN_FLIGHT>
-        perFrameObjects;
+    std::array<vkutils::ObjectManager, MAX_FRAMES_IN_FLIGHT> perFrameObjects;
 
     std::array<VkBuffer, MAX_FRAMES_IN_FLIGHT> uniformBuffers;
     std::array<VkDeviceMemory, MAX_FRAMES_IN_FLIGHT> uniformBuffersMemory;

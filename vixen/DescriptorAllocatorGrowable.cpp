@@ -21,8 +21,7 @@ namespace vxn::vkutils {
 
 void DescriptorAllocatorGrowable::init(
     const VkDevice device, const uint32_t initialSets,
-    const std::span<const PoolSizeRatio> poolRatios,
-    const std::shared_ptr<ObjectManager>& manager /*= nullptr*/,
+    const std::span<const PoolSizeRatio> poolRatios, ObjectManager& manager,
     const VkDescriptorPoolCreateFlags poolFlags /*= 0*/) {
     assert(device != VK_NULL_HANDLE);
     assert(!poolRatios.empty());
@@ -36,7 +35,7 @@ void DescriptorAllocatorGrowable::init(
                          poolRatios.cend());
     this->_ratios.shrink_to_fit();
 
-    this->_manager = manager;
+    this->_manager = &manager;
     this->_createFlags = poolFlags;
 
     // other methods can't be called before this one

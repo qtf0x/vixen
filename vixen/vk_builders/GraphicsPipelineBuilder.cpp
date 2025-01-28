@@ -41,8 +41,8 @@ GraphicsPipelineBuilder::allocator(const VkAllocationCallbacks* allocator) {
 }
 
 GraphicsPipelineBuilder& GraphicsPipelineBuilder::managed_by(
-    const std::shared_ptr<ObjectManager> manager) {
-    this->_manager = manager;
+    ObjectManager& manager) {
+    this->_manager = &manager;
     return *this;
 }
 

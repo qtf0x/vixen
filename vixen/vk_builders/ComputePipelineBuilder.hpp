@@ -66,7 +66,7 @@ class ComputePipelineBuilder {
      * (i.e., destruction will occur when the manager gets flushed).
      */
     ComputePipelineBuilder&
-    managed_by(const std::shared_ptr<ObjectManager> manager);
+    managed_by(ObjectManager& manager);
 
     /* Create Info ---------------------------------------------------------- */
 
@@ -84,7 +84,7 @@ class ComputePipelineBuilder {
     VkDevice _device = VK_NULL_HANDLE;
 
     const VkAllocationCallbacks* _allocator = nullptr;
-    std::shared_ptr<ObjectManager> _manager = nullptr;
+    ObjectManager* _manager = nullptr;
 
     /**
      * Default values for pipeline layout creation.
