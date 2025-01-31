@@ -21,8 +21,6 @@
 #include <vk_mem_alloc.h>
 #include <vulkan/vk_enum_string_helper.h>
 
-// #include <fmt/core.h>
-
 #define GLM_FORCE_RADIANS
 #define GLM_FORCE_DEFAULT_ALIGNED_GENTYPES
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
@@ -71,11 +69,11 @@ struct QueueFamilyIndices {
     // 0 is obviously a valid queue family index, no guarantees on upper
     // bound
     // => just use optional
-    std::optional<uint32_t> graphicsFamily;
+    std::optional<uint32_t> graphicsFamily = {};
     // it's possible the familes that support drawing and presentation are
     // different
-    std::optional<uint32_t> presentFamily;
-    std::optional<uint32_t> transferFamily;
+    std::optional<uint32_t> presentFamily = {};
+    std::optional<uint32_t> transferFamily = {};
 
     /**
      * It's likely these will be the same, but we'll treat them as if they
@@ -87,6 +85,8 @@ struct QueueFamilyIndices {
                this->transferFamily.has_value();
     }
 };
+
+enum class CommandType : uint32_t { GRAPHICS_CMD, TRANSFER_CMD, PRESENT_CMD };
 
 /**
  * Stores information about surface properties for purposes of determining
@@ -113,6 +113,8 @@ struct AllocatedImage {
 
     VkExtent3D extent{};
     VkFormat format = VK_FORMAT_UNDEFINED;
+    VkSampleCountFlags samples = VK_SAMPLE_COUNT_1_BIT;
+    uint32_t mipLevels = 1;
 };
 
 struct AllocatedBuffer {

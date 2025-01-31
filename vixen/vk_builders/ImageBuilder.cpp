@@ -35,6 +35,8 @@ AllocatedImage ImageBuilder::build() const {
     // AllocatedImage stores a few key details for later
     image.extent = this->_createInfo.extent;
     image.format = this->_createInfo.format;
+    image.samples = this->_createInfo.samples;
+    image.mipLevels = this->_createInfo.mipLevels;
 
     // push delete functor
     if (this->_manager) {
@@ -94,8 +96,10 @@ ImageBuilder& ImageBuilder::extent(const VkExtent2D extent) {
     this->_createInfo.extent = {extent.width, extent.height, 1};
     return *this;
 }
-
-ImageBuilder& ImageBuilder::mipMapped() {}
+ImageBuilder& ImageBuilder::mipLevels(const uint32_t mipLevels) {
+    this->_createInfo.mipLevels = mipLevels;
+    return *this;
+}
 
 ImageBuilder& ImageBuilder::samples(const VkSampleCountFlagBits samples) {
     this->_createInfo.samples = samples;

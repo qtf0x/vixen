@@ -54,7 +54,7 @@ class ImageBuilder final : public AllocatedObject<ImageBuilder> {
     ImageBuilder& extent(uint32_t width, uint32_t height);
     ImageBuilder& extent(VkExtent2D extent);
 
-    ImageBuilder& mipMapped();
+    ImageBuilder& mipLevels(uint32_t mipLevels);
     ImageBuilder& samples(VkSampleCountFlagBits samples);
 
     ImageBuilder& tiling(VkImageTiling tiling);
