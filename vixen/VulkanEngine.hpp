@@ -30,14 +30,12 @@ class VulkanEngine {
 
     uint32_t get_current_frame() const;
 
-    enum CommandType { GRAPHICS_CMD, TRANSFER_CMD, PRESENT_CMD };
-
     /**
      * Provides a temporary command buffer for recording commands that should be
      * submitted to the device immediately. Blocks until commands are executed.
      */
     void
-    immediate_submit(const CommandType type,
+    immediate_submit(const vkutils::CommandType type,
                      std::function<void(VkCommandBuffer)>&& recordCommands);
 
     /**
@@ -87,6 +85,8 @@ class VulkanEngine {
 
     vkutils::GPUSceneData _sceneDataUBO;
     VkDescriptorSetLayout _gpuSceneDataDescriptorLayout = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout _singleImageDescriptorLayout = VK_NULL_HANDLE;
 
     // pipelines
     VkPipelineLayout _meshPipelineLayout = VK_NULL_HANDLE;
@@ -188,6 +188,13 @@ class VulkanEngine {
     // VkDeviceMemory textureImageMemory = VK_NULL_HANDLE;
     // VkImageView textureImageView = VK_NULL_HANDLE;
     VkSampler textureSampler = VK_NULL_HANDLE;
+
+    vkutils::AllocatedImage _defaultTextureWhite = {};
+    vkutils::AllocatedImage _defaultTextureBlack = {};
+    vkutils::AllocatedImage _defaultTextureGray = {};
+    vkutils::AllocatedImage _errorTexture = {};
+    VkSampler _defaultSamplerNearest = VK_NULL_HANDLE;
+    VkSampler _defaultSamplerLinear = VK_NULL_HANDLE;
 
     VkBuffer vertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
@@ -547,13 +554,6 @@ class VulkanEngine {
                                const VkDeviceSize size,
                                const VkDeviceSize srcOffset = 0,
                                const VkDeviceSize dstOffset = 0);
-
-    /**
-     * Helper function to copy VkBuffer data to a VkImage.
-     */
-    void copyBufferToImage(const VkCommandBuffer commandBuffer,
-                           const VkBuffer& buffer, const VkImage& image,
-                           const uint32_t width, const uint32_t height);
 
     /**
      * Use TinyObjLoader to populate the vertices and indices arrays with

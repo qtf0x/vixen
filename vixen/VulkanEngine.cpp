@@ -9,7 +9,9 @@
 #include "vk_builders/ImageBuilder.hpp"
 #include "vk_builders/ImageViewBuilder.hpp"
 #include "vk_builders/PipelineLayoutBuilder.hpp"
+#include "vk_builders/SamplerBuilder.hpp"
 #include "vk_builders/ShaderModuleBuilder.hpp"
+#include "vk_builders/TextureBuilder.hpp"
 #include "vk_images.hpp"
 #include "vk_initializers.hpp"
 
@@ -25,7 +27,9 @@
 #include <iomanip>
 #include <iostream> // for cerr
 #include <limits>   // for numeric_limits
+#include <ranges>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -86,7 +90,7 @@ static constexpr uint32_t WIDTH = 1280, HEIGHT = 720;
 static const std::string VERTEX_SHADER_FILE =
                              "assets/shaders/colored_triangle.vert.spv",
                          FRAGMENT_SHADER_FILE =
-                             "assets/shaders/colored_triangle.frag.spv",
+                             "assets/shaders/tex_image.frag.spv",
                          COMPUTE_GRADIENT_1_SHADER_FILE =
                              "assets/shaders/gradient_y.comp.spv",
                          COMPUTE_GRADIENT_2_SHADER_FILE =
@@ -135,18 +139,18 @@ uint32_t VulkanEngine::get_current_frame() const {
 }
 
 void VulkanEngine::immediate_submit(
-    const CommandType type,
+    const vkutils::CommandType type,
     std::function<void(VkCommandBuffer)>&& recordCommands) {
     /* -- Allocate Temporary Command Buffer -- */
 
     VkCommandPool commandPool = VK_NULL_HANDLE;
     VkQueue submitQueue = VK_NULL_HANDLE;
     switch (type) {
-    case GRAPHICS_CMD:
+    case vkutils::CommandType::GRAPHICS_CMD:
         commandPool = this->_immGraphicsCommandPool;
         submitQueue = this->graphicsQueue;
         break;
-    case TRANSFER_CMD:
+    case vkutils::CommandType::TRANSFER_CMD:
         commandPool = this->_immTransferCommandPool;
         submitQueue = this->transferQueue;
         break;
@@ -242,7 +246,7 @@ VulkanEngine::upload_mesh(const std::span<const uint32_t> indices,
             .memory_usage(VMA_MEMORY_USAGE_CPU_ONLY)
             .build();
 
-    auto data = stagingBuffer.allocation->GetMappedData();
+    auto data = stagingBuffer.allocationInfo.pMappedData;
 
     // copy both vtx + idx into one staging buffer
     memcpy(data, vertices.data(), vtxBufferSize);
@@ -251,20 +255,21 @@ VulkanEngine::upload_mesh(const std::span<const uint32_t> indices,
            indices.data(), idxBufferSize);
 
     // TODO: Mesh uploads should probably happen on a background thread
-    this->immediate_submit(TRANSFER_CMD, [&](VkCommandBuffer commandBuffer) {
-        VkBufferCopy copyRegion = {
-            .size = vtxBufferSize,
-        };
+    this->immediate_submit(
+        vkutils::CommandType::TRANSFER_CMD, [&](VkCommandBuffer commandBuffer) {
+            VkBufferCopy copyRegion = {
+                .size = vtxBufferSize,
+            };
 
-        vkCmdCopyBuffer(commandBuffer, stagingBuffer.buffer,
-                        mesh.vertexBuffer.buffer, 1, &copyRegion);
+            vkCmdCopyBuffer(commandBuffer, stagingBuffer.buffer,
+                            mesh.vertexBuffer.buffer, 1, &copyRegion);
 
-        copyRegion.size = idxBufferSize;
-        copyRegion.srcOffset = vtxBufferSize;
+            copyRegion.size = idxBufferSize;
+            copyRegion.srcOffset = vtxBufferSize;
 
-        vkCmdCopyBuffer(commandBuffer, stagingBuffer.buffer,
-                        mesh.indexBuffer.buffer, 1, &copyRegion);
-    });
+            vkCmdCopyBuffer(commandBuffer, stagingBuffer.buffer,
+                            mesh.indexBuffer.buffer, 1, &copyRegion);
+        });
 
     // immediate submit blocks; safe to destroy staging buffer
     vmaDestroyBuffer(this->allocator, stagingBuffer.buffer,
@@ -310,9 +315,9 @@ void VulkanEngine::initVulkan(void) {
     this->createCommandBuffers();
     this->createSyncObjects();
 
-    this->createTextureImage();
+    // this->createTextureImage();
     // this->createTextureImageView();
-    this->createTextureSampler();
+    // this->createTextureSampler();
 
     this->initDescriptors();
     this->_initPipelines();
@@ -368,6 +373,16 @@ void VulkanEngine::initDescriptors() {
             .managed_by(this->_globalObjects)
             .build();
 
+    // descriptor set layout for sampling from a single texture image
+    this->_singleImageDescriptorLayout =
+        vkutils::DescriptorSetLayoutBuilder(this->logicalDevice)
+            .add_binding(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                         VK_SHADER_STAGE_FRAGMENT_BIT)
+            .add_binding(1, VK_DESCRIPTOR_TYPE_SAMPLER,
+                         VK_SHADER_STAGE_FRAGMENT_BIT)
+            .managed_by(this->_globalObjects)
+            .build();
+
     /* -- Initialize Descriptor Pools -- */
 
     for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -376,7 +391,8 @@ void VulkanEngine::initDescriptors() {
                 {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3},
                 {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3},
                 {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3},
-                {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4},
+                {VK_DESCRIPTOR_TYPE_SAMPLER, 4},
+                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4},
             };
 
         // makes a copy of poolSizes array elements
@@ -413,11 +429,46 @@ void VulkanEngine::_init_default_data() {
             -> vkutils::GPUMeshBuffers {
             return this->upload_mesh(indices, vertices);
         });
+
     if (!meshes.has_value()) {
         throw std::runtime_error("Failed to load glTF meshes!");
     }
 
     this->_testMeshes = meshes.value();
+
+    // create default textures
+    auto builder =
+        vkutils::TextureBuilder(
+            this->logicalDevice, this->physicalDevice, this->allocator,
+            [this]<typename T0, typename T1>(T0&& type, T1&& cmdBuffer) {
+                this->immediate_submit(std::forward<T0>(type),
+                                       std::forward<T1>(cmdBuffer));
+            },
+            this->queueFamilies)
+            .managed_by(this->_globalObjects);
+
+    this->_defaultTextureWhite = builder.solid_color(glm::vec4(1.f)).build();
+
+    this->_defaultTextureGray =
+        builder.solid_color({0.67f, 0.67f, 0.67f, 1.f}).build();
+
+    this->_defaultTextureBlack =
+        builder.solid_color({0.f, 0.f, 0.f, 1.f}).build();
+
+    this->_errorTexture = builder.pattern_checkerboard().build();
+
+    // create default samplers
+    this->_defaultSamplerNearest =
+        vkutils::SamplerBuilder(this->logicalDevice, this->physicalDevice)
+            .filters(VK_FILTER_NEAREST, VK_FILTER_NEAREST)
+            .managed_by(this->_globalObjects)
+            .build();
+
+    this->_defaultSamplerLinear =
+        vkutils::SamplerBuilder(this->logicalDevice, this->physicalDevice)
+            .filters(VK_FILTER_LINEAR, VK_FILTER_LINEAR)
+            .managed_by(this->_globalObjects)
+            .build();
 }
 
 void VulkanEngine::_configureDescriptors() {
@@ -551,7 +602,8 @@ void VulkanEngine::_initMeshPipeline() {
 
     this->_meshPipelineLayout =
         vkutils::PipelineLayoutBuilder(this->logicalDevice)
-            .descriptor_set_layout(this->_meshDescriptorSetLayout)
+            // .descriptor_set_layout(this->_meshDescriptorSetLayout)
+            .descriptor_set_layout(this->_singleImageDescriptorLayout)
             .push_constant(VK_SHADER_STAGE_VERTEX_BIT,
                            sizeof(vkutils::GPUDrawPushConstants))
             .managed_by(this->_globalObjects)
@@ -2842,14 +2894,14 @@ void VulkanEngine::generateMipmaps(const VkImage& image,
     //                                this->graphicsQueue);
 }
 
-void VulkanEngine::createTextureImage(void) {
+void VulkanEngine::createTextureImage() {
     /* -- Load Image Into an Array of Pixels -- */
 
     int texWidth = 0, texHeight = 0, texChannels = 0;
     auto pixels = stbi_load(TEXTURE_IMAGE_FILE.c_str(), &texWidth, &texHeight,
                             &texChannels, STBI_rgb_alpha);
     // 4 bytes per pixel (RGBA)
-    VkDeviceSize imageSize = texWidth * texHeight * 4;
+    const VkDeviceSize imageSize = texWidth * texHeight * 4;
 
     if (!pixels) {
         throw std::runtime_error("failed to load texture image!");
@@ -2860,29 +2912,21 @@ void VulkanEngine::createTextureImage(void) {
     this->textureMipLevels = static_cast<uint32_t>(std::floor(
                                  std::log2(std::max(texWidth, texHeight)))) +
                              1;
-    // std::cout << "MIP LEVELS: " << this->textureMipLevels << "\n";
 
     /* -- Copy Pixels to Host-Visible Staging Buffer -- */
 
-    // VkBuffer stagingBuffer;
-    // VkDeviceMemory stagingBufferMemory;
+    const auto stagingBuffer =
+        vkutils::BufferBuilder(this->allocator)
+            .size(imageSize)
+            .usage(VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
+            .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
+            .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
+            .build();
 
-    auto stagingBuffer = vkutils::BufferBuilder(this->allocator)
-                             .size(imageSize)
-                             .usage(VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
-                             .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
-                             .memory_usage(VMA_MEMORY_USAGE_CPU_ONLY)
-                             .build();
-
-    // this->createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-    //                    VK_SHARING_MODE_EXCLUSIVE,
-    //                    {this->queueFamilies.transferFamily.value()},
-    //                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-    //                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-    //                    stagingBuffer, stagingBufferMemory);
-
-    auto data = stagingBuffer.allocation->GetMappedData();
-    memcpy(data, pixels, static_cast<std::size_t>(imageSize));
+    memcpy(stagingBuffer.allocationInfo.pMappedData, pixels, imageSize);
+    vmaFlushAllocation(this->allocator, stagingBuffer.allocation,
+                       stagingBuffer.allocationInfo.offset,
+                       stagingBuffer.allocationInfo.size);
 
     // clean up after stb
     stbi_image_free(pixels);
@@ -2908,6 +2952,7 @@ void VulkanEngine::createTextureImage(void) {
             .managed_by(this->_globalObjects)
             .build();
 
+    // TODO: Add functionality to ImageBuilder to create view automatically.
     this->textureImage.imageView =
         vkutils::ImageViewBuilder(this->logicalDevice)
             .allocatedImage(this->textureImage)
@@ -2918,25 +2963,26 @@ void VulkanEngine::createTextureImage(void) {
     /* -- Copy Staging Buffer to Texture Image -- */
 
     this->immediate_submit(
-        TRANSFER_CMD, [&](const VkCommandBuffer commandBuffer) {
+        vkutils::CommandType::TRANSFER_CMD,
+        [texture = this->textureImage,
+         buffer = stagingBuffer.buffer](VkCommandBuffer const cmdBuffer) {
             vkutils::transition_image_layout(
-                commandBuffer, this->textureImage.image,
-                this->textureImage.format, VK_IMAGE_LAYOUT_UNDEFINED,
+                cmdBuffer, texture.image, texture.format,
+                VK_IMAGE_LAYOUT_UNDEFINED,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
-            // perform the copy
-            this->copyBufferToImage(commandBuffer, stagingBuffer.buffer,
-                                    this->textureImage.image,
-                                    static_cast<uint32_t>(texWidth),
-                                    static_cast<uint32_t>(texHeight));
+            vkutils::copy_buffer_to_image(cmdBuffer, buffer, texture.image,
+                                          texture.extent);
         });
 
     // final transition to prepare image for shader access
+    // submit to graphics queue b/c of shader pipeline stage mask
     this->immediate_submit(
-        GRAPHICS_CMD, [&](const VkCommandBuffer commandBuffer) {
+        vkutils::CommandType::GRAPHICS_CMD,
+        [texture = this->textureImage](VkCommandBuffer const cmdBuffer) {
             vkutils::transition_image_layout(
-                commandBuffer, this->textureImage.image,
-                this->textureImage.format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                cmdBuffer, texture.image, texture.format,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         });
 
@@ -2953,14 +2999,6 @@ void VulkanEngine::createTextureImage(void) {
 
     vmaDestroyBuffer(this->allocator, stagingBuffer.buffer,
                      stagingBuffer.allocation);
-}
-
-void VulkanEngine::createTextureImageView(void) {
-    /*
-    this->textureImageView = this->createImageView(
-        this->textureImage, VK_FORMAT_R8G8B8A8_SRGB,
-    VK_IMAGE_ASPECT_COLOR_BIT, this->textureMipLevels);
-    */
 }
 
 void VulkanEngine::createTextureSampler(void) {
@@ -3176,34 +3214,6 @@ void VulkanEngine::copy_buffer_to_buffer(const VkCommandBuffer commandBuffer,
     };
 
     vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &copyRegion);
-}
-
-void VulkanEngine::copyBufferToImage(const VkCommandBuffer commandBuffer,
-                                     const VkBuffer& buffer,
-                                     const VkImage& image, const uint32_t width,
-                                     const uint32_t height) {
-    // defines which part of the buffer is copied to which part of the image
-    VkBufferImageCopy region = {
-        .bufferOffset = 0,
-
-        // for tightly packed pixels, specify 0 for both
-        .bufferRowLength = 0,
-        .bufferImageHeight = 0,
-
-        // to which part of the image will pixels be copied
-        .imageSubresource =
-            {
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .mipLevel = 0,
-                .baseArrayLayer = 0,
-                .layerCount = 1,
-            },
-        .imageOffset = {0, 0, 0},
-        .imageExtent = {width, height, 1},
-    };
-
-    vkCmdCopyBufferToImage(commandBuffer, buffer, image,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 }
 
 void VulkanEngine::loadModel(const std::filesystem::path& file) {
@@ -3877,28 +3887,49 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
 
     // allocate new uniform buffer for scene data
     // TODO: Would be better to create these buffers once instead of every frame
-    const auto sceneDataBuffer =
-        vkutils::BufferBuilder(this->allocator)
-            .size(sizeof(this->_sceneDataUBO))
-            .usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
-            .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
-            .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
-            .managed_by(this->perFrameObjects.at(this->get_current_frame()))
-            .build();
+    // const auto sceneDataBuffer =
+    //     vkutils::BufferBuilder(this->allocator)
+    //         .size(sizeof(this->_sceneDataUBO))
+    //         .usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
+    //         .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
+    //         .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
+    //         .managed_by(this->perFrameObjects.at(this->get_current_frame()))
+    //         .build();
 
     // write the buffer
-    memcpy(sceneDataBuffer.allocation->GetMappedData(), &this->_sceneDataUBO,
-           sizeof(this->_sceneDataUBO));
+    // memcpy(sceneDataBuffer.allocationInfo.pMappedData, &this->_sceneDataUBO,
+    //        sizeof(this->_sceneDataUBO));
 
     // create a descriptor set that binds that buffer and update it
-    const auto sceneDataDescriptorSet =
-        this->frameDescriptors.at(this->get_current_frame())
-            .allocate(this->_gpuSceneDataDescriptorLayout);
+    // const auto sceneDataDescriptorSet =
+    //     this->frameDescriptors.at(this->get_current_frame())
+    //         .allocate(this->_gpuSceneDataDescriptorLayout);
 
-    vkutils::DescriptorWriter writer;
-    writer.write_buffer(0, sceneDataBuffer.buffer, sizeof(this->_sceneDataUBO),
-                        0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
-    writer.update_set(this->logicalDevice, sceneDataDescriptorSet);
+    // vkutils::DescriptorWriter writer;
+    // writer.write_buffer(0, sceneDataBuffer.buffer,
+    // sizeof(this->_sceneDataUBO),
+    //                     0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+    // writer.update_set(this->logicalDevice, sceneDataDescriptorSet);
+
+    /* -- Dynamically allocate descriptor set for binding texture -- */
+
+    // allocate the set
+    const auto textureDescriptorSet =
+        this->frameDescriptors.at(this->get_current_frame())
+            .allocate(this->_singleImageDescriptorLayout);
+
+    // write the descriptors
+    {
+        vkutils::DescriptorWriter writer;
+        writer.write_image(0, this->_errorTexture.imageView, VK_NULL_HANDLE,
+                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                           VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+        writer.write_image(1, VK_NULL_HANDLE, this->_defaultSamplerNearest,
+                           VK_IMAGE_LAYOUT_UNDEFINED,
+                           VK_DESCRIPTOR_TYPE_SAMPLER);
+
+        writer.update_set(this->logicalDevice, textureDescriptorSet);
+    }
 
     /* -- Mesh Draw -- */
 
@@ -3907,6 +3938,9 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
     // bind pipeline and set dynamic state
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                       this->_meshPipeline);
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            this->_meshPipelineLayout, 0, 1,
+                            &textureDescriptorSet, 0, nullptr);
     // vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
     //                         this->_meshPipelineLayout, 0, 1,
     //                         &this->descriptorSets.at(this->get_current_frame()),
@@ -3944,10 +3978,9 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
                          this->_testMeshes.at(0)->buffers.indexBuffer.buffer, 0,
                          VK_INDEX_TYPE_UINT32);
 
-    vkCmdDrawIndexed(
-        commandBuffer,
-        static_cast<uint32_t>(this->_testMeshes.at(0)->surfaces.at(0).count), 1,
-        this->_testMeshes.at(0)->surfaces.at(0).startIdx, 0, 0);
+    vkCmdDrawIndexed(commandBuffer,
+                     this->_testMeshes.at(0)->surfaces.at(0).count, 1,
+                     this->_testMeshes.at(0)->surfaces.at(0).startIdx, 0, 0);
 
     vkCmdEndRendering(commandBuffer);
 }
