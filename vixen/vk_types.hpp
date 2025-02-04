@@ -158,6 +158,14 @@ struct GPUDrawPushConstants {
     alignas(16) VkDeviceAddress vertexBufferAddress = 0;
 };
 
+/** Push constants for drawing the infinite grid. */
+struct GridPushConstants {
+    alignas(16) glm::mat4 viewMtx = {};
+    alignas(16) glm::mat4 projMtx = {};
+    alignas(4) float nearPlane = 0.f;
+    alignas(4) float farPlane = 0.f;
+};
+
 /** Uniform buffer of scene data. */
 struct GPUSceneData {
     alignas(16) glm::mat4 view;
@@ -167,6 +175,21 @@ struct GPUSceneData {
     alignas(16) glm::vec4 ambientColor;
     alignas(16) glm::vec4 sunlightDirection; // w for sun power
     alignas(16) glm::vec4 sunlightColor;
+};
+
+/* Materials ---------------------------------------------------------------- */
+
+enum class MaterialPass : uint8_t { OPAQUE, TRANSPARENT, OTHER };
+
+struct MaterialPipeline {
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+};
+
+struct MaterialInstance {
+    MaterialPipeline* matPipeline = nullptr;
+    VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+    MaterialPass passType = MaterialPass::OTHER;
 };
 
 } // namespace vxn::vkutils

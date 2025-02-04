@@ -278,6 +278,26 @@ VulkanEngine::upload_mesh(const std::span<const uint32_t> indices,
     return mesh;
 }
 
+VkDevice VulkanEngine::get_logical_device() const {
+    return this->logicalDevice;
+}
+
+vkutils::ObjectManager& VulkanEngine::get_global_manager() {
+    return this->_globalObjects;
+}
+
+VkDescriptorSetLayout VulkanEngine::get_scene_layout() const {
+    return this->_gpuSceneDataDescriptorLayout;
+}
+
+vkutils::AllocatedImage VulkanEngine::get_staging_image() const {
+    return this->stagingImage;
+}
+
+vkutils::AllocatedImage VulkanEngine::get_depth_image() const {
+    return this->depthImage;
+}
+
 void VulkanEngine::initWindow(void) {
     glfwInit(); // initializes the library (big suprise)
 
@@ -330,7 +350,7 @@ void VulkanEngine::initVulkan(void) {
     // this->createDepthResources();
     // this->createFramebuffers();
     // this->createVertexBuffer();
-    // this->createIndexBuffer();
+    this->createIndexBuffer();
     // this->createUniformBuffers();
     // this->createDescriptorPool();
     // this->createDescriptorSets();
@@ -342,13 +362,13 @@ void VulkanEngine::initVulkan(void) {
 void VulkanEngine::initDescriptors() {
     /* -- Set up Global Allocator -- */
 
-    const vkutils::DescriptorAllocator::PoolSizeRatio sizes[] = {
+    constexpr vkutils::DescriptorAllocatorGrowable::PoolSizeRatio sizes[] = {
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1.f},
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1.f},
     };
 
-    this->_globalDescriptorAllocator.init_pool(this->logicalDevice, 10, sizes,
-                                               this->_globalObjects);
+    this->_globalDescriptorAllocator.init(this->logicalDevice, 10, sizes,
+                                          this->_globalObjects);
 
     // descriptor set layout for our compute draw
     this->_stagingImageDescriptorSetLayout =
@@ -469,6 +489,45 @@ void VulkanEngine::_init_default_data() {
             .filters(VK_FILTER_LINEAR, VK_FILTER_LINEAR)
             .managed_by(this->_globalObjects)
             .build();
+
+    /* -- Create default material -- */
+    {
+        GLTFMetallicRoughness::Resources matResources = {
+            // default the descriptors
+            .colorImage = this->_defaultTextureWhite,
+            .colorSampler = this->_defaultSamplerLinear,
+            .metalRoughImage = this->_defaultTextureWhite,
+            .metalRoughSampler = this->_defaultSamplerLinear,
+        };
+
+        // create UBO for material constants
+        const auto [buffer, allocation, allocationInfo] =
+            vkutils::BufferBuilder(this->allocator)
+                .size(sizeof(GLTFMetallicRoughness::ConstantsUBO))
+                .usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
+                .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
+                .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
+                .managed_by(this->_globalObjects)
+                .build();
+
+        // write defaults to buffer
+        const auto bufferData =
+            static_cast<GLTFMetallicRoughness::ConstantsUBO*>(
+                allocationInfo.pMappedData);
+        bufferData->colorFactors = glm::vec4{1.f};
+        bufferData->metalRoughFactors = {1.f, 0.f, 5.f, 0.f};
+
+        vmaFlushAllocation(this->allocator, allocation, allocationInfo.offset,
+                           allocationInfo.size);
+
+        // wire buffer to material
+        matResources.uniformBuffer = buffer;
+        matResources.uniformBufferOffset = 0;
+
+        this->_defaultMaterial = this->_metalRoughMaterial.create_material(
+            this->logicalDevice, vkutils::MaterialPass::OPAQUE, matResources,
+            this->_globalDescriptorAllocator);
+    }
 }
 
 void VulkanEngine::_configureDescriptors() {
@@ -540,6 +599,12 @@ void VulkanEngine::_initPipelines() {
 
     // GRAPHICS PIPELINES
     this->_initMeshPipeline();
+
+    // GRID PIPELINE
+    this->_initGridPipeline();
+
+    // GLTF Metallic-Roughness pipelines
+    this->_metalRoughMaterial.build_pipelines(this);
 }
 
 void VulkanEngine::_initBackgroundPipelines() {
@@ -644,9 +709,10 @@ void VulkanEngine::_initGridPipeline() {
 
     this->_gridPipelineLayout =
         vkutils::PipelineLayoutBuilder(this->logicalDevice)
-            .descriptor_set_layout(this->_meshDescriptorSetLayout)
-            .push_constant(VK_SHADER_STAGE_VERTEX_BIT,
-                           sizeof(vkutils::GPUDrawPushConstants))
+            // .descriptor_set_layout(this->_meshDescriptorSetLayout)
+            .push_constant(VK_SHADER_STAGE_VERTEX_BIT |
+                               VK_SHADER_STAGE_FRAGMENT_BIT,
+                           sizeof(vkutils::GridPushConstants))
             .managed_by(this->_globalObjects)
             .build();
 
@@ -654,12 +720,12 @@ void VulkanEngine::_initGridPipeline() {
 
     const auto vertexShader =
         vkutils::ShaderModuleBuilder(this->logicalDevice,
-                                     "assets/shaders/infinite_grid.vert")
+                                     "assets/shaders/infinite_grid.vert.spv")
             .build();
 
     const auto fragmentShader =
         vkutils::ShaderModuleBuilder(this->logicalDevice,
-                                     "assets/shaders/infinite_grid.frag")
+                                     "assets/shaders/infinite_grid.frag.spv")
             .build();
 
     /* -- Graphics Pipeline -- */
@@ -3278,49 +3344,48 @@ void VulkanEngine::createVertexBuffer(void) {
     //    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
 }
 
-void VulkanEngine::createIndexBuffer(void) {
-    //    VkDeviceSize bufferSize = sizeof(indices.at(0)) * indices.size();
-    //
-    //    /* -- Use Host-Visible Buffer for Staging -- */
-    //
-    //    VkBuffer stagingBuffer;
-    //    VkDeviceMemory stagingBufferMemory;
-    //    this->createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-    //                       VK_SHARING_MODE_EXCLUSIVE,
-    //                       {this->queueFamilies.transferFamily.value()},
-    //                       // w/o coherent memory, would need to flush
-    //                       after write VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-    //                       |
-    //                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-    //                       stagingBuffer, stagingBufferMemory);
-    //
-    //    /* -- Map and Fill Staging Buffer Memory -- */
-    //
-    //    void* data;
-    //    vkMapMemory(this->logicalDevice, stagingBufferMemory, 0,
-    //    bufferSize, 0,
-    //                &data);
-    //    memcpy(data, indices.data(),
-    //    static_cast<std::size_t>(bufferSize));
-    //    vkUnmapMemory(this->logicalDevice, stagingBufferMemory);
-    //
-    //    /* -- Use Device-Local Buffer for Vertices -- */
-    //
-    //    this->createBuffer(bufferSize,
-    //                       VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-    //                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-    //                       VK_SHARING_MODE_CONCURRENT,
-    //                       {this->queueFamilies.transferFamily.value(),
-    //                        this->queueFamilies.graphicsFamily.value()},
-    //                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-    //                       this->indexBuffer, this->indexBufferMemory);
-    //
-    //    copyBuffer(stagingBuffer, this->indexBuffer, bufferSize);
-    //
-    //    /* -- Clean Up Staging Buffer -- */
-    //
-    //    vkDestroyBuffer(this->logicalDevice, stagingBuffer, nullptr);
-    //    vkFreeMemory(this->logicalDevice, stagingBufferMemory, nullptr);
+void VulkanEngine::createIndexBuffer() {
+    constexpr std::array<uint32_t, 6> indicesData = {0, 1, 2, 3, 4, 5};
+    constexpr VkDeviceSize idxBufferSize =
+        indicesData.size() * sizeof(uint32_t);
+
+    this->_gridIndices = vkutils::BufferBuilder(this->allocator)
+                             .size(idxBufferSize)
+                             .usage(VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                                    VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+                             .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
+                             .managed_by(this->_globalObjects)
+                             .build();
+
+    /* -- Copy to staging buffer and upload -- */
+
+    const vkutils::AllocatedBuffer stagingBuffer =
+        vkutils::BufferBuilder(this->allocator)
+            .size(idxBufferSize)
+            .usage(VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
+            .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
+            .memory_usage(VMA_MEMORY_USAGE_CPU_ONLY)
+            .build();
+
+    memcpy(stagingBuffer.allocationInfo.pMappedData, indicesData.data(),
+           idxBufferSize);
+    vmaFlushAllocation(this->allocator, stagingBuffer.allocation,
+                       stagingBuffer.allocationInfo.offset,
+                       stagingBuffer.allocationInfo.size);
+
+    this->immediate_submit(
+        vkutils::CommandType::TRANSFER_CMD, [&](VkCommandBuffer commandBuffer) {
+            VkBufferCopy copyRegion = {
+                .size = idxBufferSize,
+            };
+
+            vkCmdCopyBuffer(commandBuffer, stagingBuffer.buffer,
+                            this->_gridIndices.buffer, 1, &copyRegion);
+        });
+
+    // immediate submit blocks; safe to destroy staging buffer
+    vmaDestroyBuffer(this->allocator, stagingBuffer.buffer,
+                     stagingBuffer.allocation);
 }
 
 void VulkanEngine::createUniformBuffers(void) {
@@ -3641,6 +3706,7 @@ void VulkanEngine::recordDynamicCommandBuffer(
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 
     this->_draw_geometry(commandBuffer);
+    this->_draw_grid(commandBuffer);
 
     /* -- Copy Staging Image to Swapchain -- */
 
@@ -3778,6 +3844,27 @@ vkutils::GPUDrawPushConstants VulkanEngine::_update_push_constants() const {
         // .vertexBufferAddress = this->_loadedModel.vertexBufferAddress,
         .vertexBufferAddress =
             this->_testMeshes.at(0)->buffers.vertexBufferAddress,
+    };
+}
+
+vkutils::GridPushConstants VulkanEngine::_grid_push_constants() const {
+    constexpr float near = 1'000.f;
+    constexpr float far = 0.1f;
+
+    const auto view = this->camera.getViewMatrix();
+    auto proj =
+        glm::perspective(glm::radians(45.f),
+                         this->swapChainExtent.width /
+                             static_cast<float>(this->swapChainExtent.height),
+                         near, far);
+
+    proj[1][1] *= -1;
+
+    return {
+        .viewMtx = view,
+        .projMtx = proj,
+        .nearPlane = near,
+        .farPlane = far,
     };
 }
 
@@ -3994,7 +4081,7 @@ void VulkanEngine::_draw_grid(const VkCommandBuffer commandBuffer) const {
         .imageView = this->stagingImage.imageView,
         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
 
-        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
         .clearValue = {.color = {0.f, 0.f, 0.f, 1.f}},
     };
@@ -4005,7 +4092,7 @@ void VulkanEngine::_draw_grid(const VkCommandBuffer commandBuffer) const {
         .imageView = this->depthImage.imageView,
         .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
 
-        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
         .clearValue = {.depthStencil = {.depth = 0.f}},
     };
@@ -4032,10 +4119,10 @@ void VulkanEngine::_draw_grid(const VkCommandBuffer commandBuffer) const {
     // bind pipeline and set dynamic state
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                       this->_gridPipeline);
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            this->_gridPipelineLayout, 0, 1,
-                            &this->descriptorSets.at(this->get_current_frame()),
-                            0, nullptr);
+    // vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+    //                         this->_gridPipelineLayout, 0, 1,
+    //                         &this->descriptorSets.at(this->get_current_frame()),
+    //                         0, nullptr);
 
     VkViewport viewport{};
     viewport = {
@@ -4059,20 +4146,16 @@ void VulkanEngine::_draw_grid(const VkCommandBuffer commandBuffer) const {
 
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
 
-    const auto push_constants = this->_update_push_constants();
+    const auto push_constants = this->_grid_push_constants();
 
     vkCmdPushConstants(commandBuffer, this->_gridPipelineLayout,
-                       VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push_constants),
-                       &push_constants);
-    // still need IBO, even with vertex pulling D:
-    vkCmdBindIndexBuffer(commandBuffer,
-                         this->_testMeshes.at(0)->buffers.indexBuffer.buffer, 0,
+                       VK_SHADER_STAGE_VERTEX_BIT |
+                           VK_SHADER_STAGE_FRAGMENT_BIT,
+                       0, sizeof(push_constants), &push_constants);
+    vkCmdBindIndexBuffer(commandBuffer, this->_gridIndices.buffer, 0,
                          VK_INDEX_TYPE_UINT32);
 
-    vkCmdDrawIndexed(
-        commandBuffer,
-        static_cast<uint32_t>(this->_testMeshes.at(0)->surfaces.at(0).count), 1,
-        this->_testMeshes.at(0)->surfaces.at(0).startIdx, 0, 0);
+    vkCmdDrawIndexed(commandBuffer, 6, 1, 0, 0, 0);
 
     vkCmdEndRendering(commandBuffer);
 }

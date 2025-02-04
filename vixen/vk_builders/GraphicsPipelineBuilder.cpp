@@ -9,7 +9,15 @@ namespace vxn::vkutils {
 // for indexing _requiredOptions
 // enum : uint32_t { OPTION_IMAGE, OPTION_FORMAT, OPTION_ASPECT };
 
-VkPipeline GraphicsPipelineBuilder::build() const {
+GraphicsPipelineBuilder::GraphicsPipelineBuilder(VkDevice const device)
+    : _device{device} {
+    if (!device) {
+        throw std::invalid_argument(
+            "Invalid device handle passed to GraphicsPipelineBuilder");
+    }
+}
+
+VkPipeline GraphicsPipelineBuilder::build() {
     // check for all required options
     // if (!this->_requiredOptions.all()) {
     //    throw std::logic_error(std::format(
@@ -18,6 +26,24 @@ VkPipeline GraphicsPipelineBuilder::build() const {
     //        this->_requiredOptions.test(OPTION_FORMAT) ? "" : "format",
     //        this->_requiredOptions.test(OPTION_ASPECT) ? "" : "aspect"));
     //}
+
+    // make sure that all internal pointers are correct before using them
+    this->_update_dynamic_states();
+    this->_update_shader_stages();
+
+    this->_colorBlendState.pAttachments = &this->_colorBlendAttachment;
+
+    this->_createInfo.pNext = &this->_renderInfo;
+
+    this->_createInfo.pVertexInputState = &this->_vertexInputState;
+    this->_createInfo.pInputAssemblyState = &this->_inputAssemblyState;
+    this->_createInfo.pTessellationState = &this->_tessellationState;
+    this->_createInfo.pViewportState = &this->_viewportState;
+    this->_createInfo.pRasterizationState = &this->_rasterizationState;
+    this->_createInfo.pMultisampleState = &this->_multisampleState;
+    this->_createInfo.pDepthStencilState = &this->_depthStencilState;
+    this->_createInfo.pColorBlendState = &this->_colorBlendState;
+    this->_createInfo.pDynamicState = &this->_dynamicState;
 
     // attempt to create object
     VkPipeline pipeline = VK_NULL_HANDLE;
@@ -40,8 +66,8 @@ GraphicsPipelineBuilder::allocator(const VkAllocationCallbacks* allocator) {
     return *this;
 }
 
-GraphicsPipelineBuilder& GraphicsPipelineBuilder::managed_by(
-    ObjectManager& manager) {
+GraphicsPipelineBuilder&
+GraphicsPipelineBuilder::managed_by(ObjectManager& manager) {
     this->_manager = &manager;
     return *this;
 }
@@ -68,7 +94,10 @@ GraphicsPipelineBuilder::layout(const VkPipelineLayout layout) {
 
 GraphicsPipelineBuilder&
 GraphicsPipelineBuilder::color_format(const VkFormat format) {
-    this->_colorFormats.at(0) = format;
+    this->_colorAttachmentFormat = format;
+    this->_renderInfo.colorAttachmentCount = 1;
+    this->_renderInfo.pColorAttachmentFormats = &this->_colorAttachmentFormat;
+
     return *this;
 }
 
@@ -130,12 +159,14 @@ GraphicsPipelineBuilder& GraphicsPipelineBuilder::primitive_topology(
 GraphicsPipelineBuilder&
 GraphicsPipelineBuilder::static_viewport(const VkViewport viewport) {
     this->_viewport = viewport;
+    this->_viewportState.pViewports = &this->_viewport;
     return *this;
 }
 
 GraphicsPipelineBuilder&
 GraphicsPipelineBuilder::static_scissor(const VkRect2D scissor) {
     this->_scissor = scissor;
+    this->_viewportState.pScissors = &this->_scissor;
     return *this;
 }
 

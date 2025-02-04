@@ -9,13 +9,13 @@
 #include "ArcballCam.hpp"
 #include "DescriptorAllocator.hpp"
 #include "DescriptorAllocatorGrowable.hpp"
+#include "GLTFMetallicRoughness.hpp"
 #include "SceneLoader.hpp"
 #include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
 
 #include <functional>
 #include <memory> // for shared_ptr
-#include <stack>
 #include <string>
 #include <unordered_set>
 
@@ -47,11 +47,24 @@ class VulkanEngine {
     upload_mesh(std::span<const uint32_t> indices,
                 std::span<const vkutils::Vertex> vertices);
 
+    VkDevice get_logical_device() const;
+
+    vkutils::ObjectManager& get_global_manager();
+
+    VkDescriptorSetLayout get_scene_layout() const;
+
+    vkutils::AllocatedImage get_staging_image() const;
+
+    vkutils::AllocatedImage get_depth_image() const;
+
   private:
     std::vector<std::shared_ptr<SceneLoader::Mesh>> _testMeshes;
     bool _meshLoaded = false;
     std::unordered_set<std::filesystem::path> _glbFiles;
     std::filesystem::path _selectedGlb;
+
+    // for infinite grid
+    vkutils::AllocatedBuffer _gridIndices = {};
 
     // for managing object lifetimes
     vkutils::ObjectManager _globalObjects;
@@ -76,7 +89,7 @@ class VulkanEngine {
     void _calculateInternalResolution();
 
     // descriptor sets
-    vkutils::DescriptorAllocator _globalDescriptorAllocator;
+    vkutils::DescriptorAllocatorGrowable _globalDescriptorAllocator;
 
     VkDescriptorSetLayout _stagingImageDescriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet _stagingImageDescriptorSet = VK_NULL_HANDLE;
@@ -101,6 +114,10 @@ class VulkanEngine {
     void _initBackgroundPipelines();
     void _initMeshPipeline();
     void _initGridPipeline();
+
+    // materials
+    vkutils::MaterialInstance _defaultMaterial = {};
+    GLTFMetallicRoughness _metalRoughMaterial = {};
 
     // Compute Effects and Push Constants
     struct ComputeEffect;
@@ -569,7 +586,7 @@ class VulkanEngine {
     /**
      * Create AoS index buffer.
      */
-    void createIndexBuffer(void);
+    void createIndexBuffer();
 
     /**
      * Initializes all the objects that are duplicated per frame in flight.
@@ -617,6 +634,8 @@ class VulkanEngine {
     void updateUniformBuffer(const uint32_t currentimage);
 
     vkutils::GPUDrawPushConstants _update_push_constants() const;
+
+    vkutils::GridPushConstants _grid_push_constants() const;
 
     /**
      * Draws Dear ImGui elements to the specified target image.
