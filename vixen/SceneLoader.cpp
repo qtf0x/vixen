@@ -20,7 +20,7 @@
 
 namespace vxn {
 
-std::optional<std::vector<std::shared_ptr<SceneLoader::Mesh>>>
+std::optional<std::vector<std::shared_ptr<vkutils::Mesh>>>
 SceneLoader::load_gltf_from_file(
     const std::filesystem::path& file,
     const std::function<vkutils::GPUMeshBuffers(
@@ -61,7 +61,7 @@ SceneLoader::load_gltf_from_file(
     /* -- Parse contents into meshes -- */
     // TODO: This sucks. All of it. Fix it.
 
-    std::vector<std::shared_ptr<Mesh>> meshes;
+    std::vector<std::shared_ptr<vkutils::Mesh>> meshes;
     meshes.reserve(asset->meshes.size());
 
     // use the same vectors for all meshes so the memory doesn't reallocate as
@@ -71,7 +71,7 @@ SceneLoader::load_gltf_from_file(
 
     // load every mesh in the scene
     for (auto& meshData : asset->meshes) {
-        Mesh mesh = {.name = static_cast<std::string>(meshData.name)};
+        vkutils::Mesh mesh = {.name = static_cast<std::string>(meshData.name)};
 
         // clear, do not shrink capacity
         indices.clear();
@@ -165,7 +165,7 @@ SceneLoader::load_gltf_from_file(
         } // surfaces loop
 
         // display the vertex normals
-        static constexpr auto OVERRIDE_COLORS = true;
+        static constexpr auto OVERRIDE_COLORS = false;
         if (OVERRIDE_COLORS) {
             for (auto& vtx : vertices) {
                 vtx.color = glm::vec4(vtx.normal, 1.f);
@@ -174,7 +174,7 @@ SceneLoader::load_gltf_from_file(
 
         // ask engine for buffers, save mesh
         mesh.buffers = upload_mesh(indices, vertices);
-        meshes.push_back(std::make_shared<Mesh>(std::move(mesh)));
+        meshes.push_back(std::make_shared<vkutils::Mesh>(std::move(mesh)));
     } // meshes loop
 
     return meshes;

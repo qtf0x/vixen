@@ -153,7 +153,7 @@ struct GPUMeshBuffers {
 
 /** Push constants for mesh object draws. */
 struct GPUDrawPushConstants {
-    alignas(16) glm::mat4 worldMatrix{};
+    alignas(16) glm::mat4 modelTransform{};
     // assuming same alignment as mat4/vec4
     alignas(16) VkDeviceAddress vertexBufferAddress = 0;
 };
@@ -190,6 +190,24 @@ struct MaterialInstance {
     MaterialPipeline* matPipeline = nullptr;
     VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
     MaterialPass passType = MaterialPass::OTHER;
+};
+
+/* Meshes ------------------------------------------------------------------- */
+
+/** View into index buffer for a single surface/sub-mesh. */
+struct Surface {
+    uint32_t startIdx = 0;
+    uint32_t count = 0;
+
+    std::shared_ptr<MaterialInstance> material;
+};
+
+/** A single mesh, possibly with multiple surfaces. */
+struct Mesh {
+    std::string name; // loaded from scene description file
+
+    std::vector<Surface> surfaces; // list of sub-meshes in the buffers
+    GPUMeshBuffers buffers;        // index/vertex buffers
 };
 
 } // namespace vxn::vkutils
