@@ -109,4 +109,27 @@ submit_info(const std::span<const VkSemaphoreSubmitInfo> waitSemaphoreInfos,
     };
 }
 
+/* -- Buffers and Memory -- */
+
+VmaAllocationCreateInfo AllocationCreateInfo::get() const {
+    return this->_allocInfo;
+}
+
+AllocationCreateInfo&
+AllocationCreateInfo::flags(const VmaAllocationCreateFlags flags) {
+    this->_allocInfo.flags = flags;
+    return *this;
+}
+
+AllocationCreateInfo& AllocationCreateInfo::usage(const VmaMemoryUsage usage) {
+    this->_allocInfo.usage = usage;
+    return *this;
+}
+
+AllocationCreateInfo&
+AllocationCreateInfo::requiredFlags(const VkMemoryPropertyFlags flags) {
+    this->_allocInfo.requiredFlags = flags;
+    return *this;
+}
+
 } // namespace vxn::vkutils

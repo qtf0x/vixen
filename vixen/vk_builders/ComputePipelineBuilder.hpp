@@ -14,12 +14,11 @@
 #pragma once
 
 #include "../vk_types.hpp"
+#include "ObjectManager.hpp"
 
 #include <functional> // for function
 #include <memory>     // for shared_ptr
-#include <stack>
-#include <stdexcept> // for invalid_argument
-#include <vector>
+#include <stdexcept>  // for invalid_argument
 
 namespace vxn::vkutils {
 
@@ -63,12 +62,11 @@ class ComputePipelineBuilder {
     ComputePipelineBuilder& allocator(const VkAllocationCallbacks* allocator);
 
     /**
-     * Sets a stack of deletor functors to which an appropriate deletor for this
-     * object will be pushed upon calling ComputePipelineBuilder::build. This
-     * class will access the stack through a shared_ptr object.
+     * This object's lifetime will be managed by the specified object manager
+     * (i.e., destruction will occur when the manager gets flushed).
      */
     ComputePipelineBuilder&
-    deletion_stack(std::shared_ptr<std::stack<std::function<void()>>> deletors);
+    managed_by(const std::shared_ptr<ObjectManager> manager);
 
     /* Create Info ---------------------------------------------------------- */
 
@@ -85,8 +83,8 @@ class ComputePipelineBuilder {
     /** Logical device to use for creation/deletion of object */
     VkDevice _device = VK_NULL_HANDLE;
 
-    const VkAllocationCallbacks* _allocator = VK_NULL_HANDLE;
-    std::shared_ptr<std::stack<std::function<void()>>> _deletors;
+    const VkAllocationCallbacks* _allocator = nullptr;
+    std::shared_ptr<ObjectManager> _manager = nullptr;
 
     /**
      * Default values for pipeline layout creation.

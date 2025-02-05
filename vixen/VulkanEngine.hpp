@@ -8,13 +8,16 @@
 
 #include "ArcballCam.hpp"
 #include "DescriptorAllocator.hpp"
-#include "Vertex.hpp"
+#include "SceneLoader.hpp"
+#include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
 
 #include <functional>
 #include <memory> // for shared_ptr
 #include <stack>
 #include <string>
+
+namespace vxn {
 
 class VulkanEngine {
   public:
@@ -31,27 +34,63 @@ class VulkanEngine {
      * Provides a temporary command buffer for recording commands that should be
      * submitted to the device immediately. Blocks until commands are executed.
      */
-    void immediate_submit(std::function<void(VkCommandBuffer)>&& recordCommands,
-                          const CommandType type);
+    void
+    immediate_submit(const CommandType type,
+                     std::function<void(VkCommandBuffer)>&& recordCommands);
+
+    /**
+     * Creates, fills, and uploads index/vertex buffers for a mesh to the
+     * device. Blocks until upload is complete. Returns buffer/memory handles
+     * for both, and device address for vertex buffer.
+     */
+    vkutils::GPUMeshBuffers
+    upload_mesh(std::span<const uint32_t> indices,
+                std::span<const vkutils::Vertex> vertices);
 
   private:
-    std::shared_ptr<std::stack<std::function<void()>>> deletors =
-        std::make_shared<std::stack<std::function<void()>>>();
-    std::shared_ptr<std::stack<std::function<void()>>> swapchainDeletors =
-        std::make_shared<std::stack<std::function<void()>>>();
+    std::vector<std::shared_ptr<SceneLoader::Mesh>> _testMeshes;
+
+    // for managing object lifetimes
+    std::shared_ptr<vkutils::ObjectManager> _globalObjects =
+        std::make_shared<vkutils::ObjectManager>();
+    std::shared_ptr<vkutils::ObjectManager> _swapchainObjects =
+        std::make_shared<vkutils::ObjectManager>();
 
     VmaAllocator allocator;
 
     // draw resources
-    vxn::vkutils::AllocatedImage stagingImage;
+    vkutils::AllocatedImage stagingImage;
+    vkutils::AllocatedImage depthImage;
+    VkExtent2D _drawExtent = {0U, 0U}; // area of staging image to draw into
+    float _renderScale = 1.f;          // ratio internal/external resolution
+
+    /**
+     * @brief Choose new internal render resolution. Canvas stays fixed size,
+     * then: If swapchain images are smaller than the canvas, render into a
+     * corner of it and copy directly over. If swapchain images are larger,
+     * render onto the whole canvas and let blit perform low-quality upscaling
+     * during the copy.
+     * @note The choice made is scaled by VulkanEngine::_resolutionScale.
+     */
+    void _recalculateInternalResolution();
 
     // descriptor sets
     vxn::vkutils::DescriptorAllocator _globalDescriptorAllocator;
+
     VkDescriptorSetLayout _stagingImageDescriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet _stagingImageDescriptorSet = VK_NULL_HANDLE;
 
+    VkDescriptorSetLayout _meshDescriptorSetLayout = VK_NULL_HANDLE;
+
+    // pipelines
+    VkPipelineLayout _meshPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline _meshPipeline = VK_NULL_HANDLE;
+
+    vkutils::GPUMeshBuffers _loadedModel = {};
+
     void _initPipelines();
     void _initBackgroundPipelines();
+    void _initMeshPipeline();
 
     // Compute Effects and Push Constants
     struct ComputeEffect;
@@ -140,25 +179,18 @@ class VulkanEngine {
     VkBuffer indexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory indexBufferMemory = VK_NULL_HANDLE;
 
-    VkImage depthImage = VK_NULL_HANDLE;
-    VkDeviceMemory depthImageMemory = VK_NULL_HANDLE;
-    VkImageView depthImageView = VK_NULL_HANDLE;
-
     VkImage colorImage = VK_NULL_HANDLE;
     VkDeviceMemory colorImageMemory = VK_NULL_HANDLE;
     VkImageView colorImageView = VK_NULL_HANDLE;
 
     /* -- Assets and Data -- */
 
-    std::vector<Vertex> vertices;
+    std::vector<vkutils::Vertex> vertices;
     std::vector<uint32_t> indices;
 
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
 
   private:
-    void register_deletor(std::function<void()> deletor,
-                          std::stack<std::function<void()>>& deletorStack);
-
     /**
      * Initialize GLFW and create a window.
      */
@@ -180,6 +212,8 @@ class VulkanEngine {
      * sets from them.
      */
     void initDescriptors();
+
+    void _init_default_data();
 
     /**
      * Write descriptor handles to descriptor sets. Can be called again if
@@ -366,6 +400,11 @@ class VulkanEngine {
     void recreateSwapChain(void);
 
     /**
+     * Create fixed-size color and depth attachments for rendering into.
+     */
+    void _createRenderAttachments();
+
+    /**
      * Helper function to create an image view to reference a given image.
      */
     // VkImageView createImageView(const VkImage image, const VkFormat format,
@@ -485,24 +524,20 @@ class VulkanEngine {
                             const VkMemoryPropertyFlags& properties);
 
     /**
-     * Helper function to create a device buffer.
-     */
-    void createBuffer(const VkDeviceSize& size, const VkBufferUsageFlags& usage,
-                      const VkSharingMode& sharingMode,
-                      const std::vector<uint32_t> queueFamilyIndices,
-                      const VkMemoryPropertyFlags& properties, VkBuffer& buffer,
-                      VkDeviceMemory& bufferMemory);
-
-    /**
      * Helper function to copy the contents from one buffer to another.
      */
-    void copyBuffer(const VkBuffer& srcBuffer, const VkBuffer& dstBuffer,
-                    const VkDeviceSize& size);
+    void copy_buffer_to_buffer(const VkCommandBuffer commandBuffer,
+                               const VkBuffer dstBuffer,
+                               const VkBuffer srcBuffer,
+                               const VkDeviceSize size,
+                               const VkDeviceSize srcOffset = 0,
+                               const VkDeviceSize dstOffset = 0);
 
     /**
      * Helper function to copy VkBuffer data to a VkImage.
      */
-    void copyBufferToImage(const VkBuffer& buffer, const VkImage& image,
+    void copyBufferToImage(const VkCommandBuffer commandBuffer,
+                           const VkBuffer& buffer, const VkImage& image,
                            const uint32_t width, const uint32_t height);
 
     /**
@@ -566,15 +601,23 @@ class VulkanEngine {
      */
     void updateUniformBuffer(const uint32_t currentimage);
 
+    vkutils::GPUDrawPushConstants _update_push_constants() const;
+
     /**
      * Draws Dear ImGui elements to the specified target image.
      */
     void _draw_imgui(const VkCommandBuffer commandBuffer,
                      const VkImageView target);
 
+    void _draw_background(const VkCommandBuffer commandBuffer);
+
+    void _draw_geometry(const VkCommandBuffer commandBuffer) const;
+
     /**
      * Acquire an image from the swap chain, record and execute a command
      * buffer, then return the finished image to the swap chain.
      */
     void drawFrame(void);
-};
+}; // class VulkanEngine
+
+} // namespace vxn

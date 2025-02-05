@@ -18,9 +18,9 @@ VkPipeline ComputePipelineBuilder::build() const {
     }
 
     // push delete functor
-    if (this->_deletors) {
-        this->_deletors->push(std::bind(vkDestroyPipeline, this->_device,
-                                        pipeline, this->_allocator));
+    if (this->_manager) {
+        this->_manager->register_deletor(std::bind(
+            vkDestroyPipeline, this->_device, pipeline, this->_allocator));
     }
 
     return pipeline;
@@ -34,9 +34,9 @@ ComputePipelineBuilder::allocator(const VkAllocationCallbacks* allocator) {
     return *this;
 }
 
-ComputePipelineBuilder& ComputePipelineBuilder::deletion_stack(
-    std::shared_ptr<std::stack<std::function<void()>>> deletors) {
-    this->_deletors = deletors;
+ComputePipelineBuilder&
+ComputePipelineBuilder::managed_by(const std::shared_ptr<ObjectManager> manager) {
+    this->_manager = manager;
     return *this;
 }
 

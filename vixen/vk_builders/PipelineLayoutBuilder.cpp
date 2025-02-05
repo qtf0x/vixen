@@ -3,7 +3,7 @@
 #include "../Utils.hpp"
 
 #include <format>
-#include <functional> // for function, bind
+#include <functional> // for bind
 #include <stdexcept>  // for logic_error, runtime_error
 
 namespace vxn::vkutils {
@@ -11,17 +11,15 @@ namespace vxn::vkutils {
 VkPipelineLayout PipelineLayoutBuilder::build() const {
     // attempt to create object
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-    const auto result = vkCreatePipelineLayout(
-        this->_device, &this->_createInfo, this->_allocator, &pipelineLayout);
-    if (result != VK_SUCCESS) {
-        throw std::runtime_error(std::format(
-            "Failed to create pipeline layout [{}]", string_VkResult(result)));
-    }
+    VK_CHECK(vkCreatePipelineLayout(this->_device, &this->_createInfo,
+                                    this->_allocator, &pipelineLayout),
+             "vkCreatePipelineLayout");
 
     // push delete functor
-    if (this->_deletors) {
-        this->_deletors->push(std::bind(vkDestroyPipelineLayout, this->_device,
-                                        pipelineLayout, this->_allocator));
+    if (this->_manager) {
+        this->_manager->register_deletor(
+            std::bind(vkDestroyPipelineLayout, this->_device, pipelineLayout,
+                      this->_allocator));
     }
 
     return pipelineLayout;
@@ -35,9 +33,9 @@ PipelineLayoutBuilder::allocator(const VkAllocationCallbacks* allocator) {
     return *this;
 }
 
-PipelineLayoutBuilder& PipelineLayoutBuilder::deletion_stack(
-    std::shared_ptr<std::stack<std::function<void()>>> deletors) {
-    this->_deletors = deletors;
+PipelineLayoutBuilder& PipelineLayoutBuilder::managed_by(
+    const std::shared_ptr<ObjectManager> manager) {
+    this->_manager = manager;
     return *this;
 }
 
@@ -84,6 +82,19 @@ PipelineLayoutBuilder& PipelineLayoutBuilder::push_constant_ranges(
     this->_update_ranges();
 
     return *this;
+}
+
+PipelineLayoutBuilder&
+PipelineLayoutBuilder::push_constant(const VkShaderStageFlags stages,
+                                     const uint32_t size,
+                                     const uint32_t offset /*= 0*/) {
+    const VkPushConstantRange range = {
+        .stageFlags = stages,
+        .offset = offset,
+        .size = size,
+    };
+
+    return this->push_constant_range(range);
 }
 
 // private helper

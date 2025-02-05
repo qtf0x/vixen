@@ -1,13 +1,13 @@
 #include "ImageBuilder.hpp"
 
 #include <format>
-#include <functional> // for function, bind
+#include <functional> // for bind
 #include <stdexcept>  // for logic_error, runtime_error
 
 namespace vxn::vkutils {
 
 // for indexing _requiredOptions
-enum : std::size_t { OPTION_FORMAT, OPTION_EXTENT };
+enum : uint32_t { OPTION_FORMAT, OPTION_EXTENT };
 
 AllocatedImage ImageBuilder::build() const {
     // check for all required options
@@ -20,22 +20,19 @@ AllocatedImage ImageBuilder::build() const {
 
     // attempt to create object
     AllocatedImage image{};
-    const auto result =
-        vmaCreateImage(this->_allocator, &this->_createInfo, &this->_allocInfo,
-                       &image.image, &image.allocation, nullptr);
-    if (result != VK_SUCCESS) {
-        throw std::runtime_error(std::format("Failed to create image [{}]",
-                                             string_VkResult(result)));
-    }
+    VK_CHECK(vmaCreateImage(this->_allocator, &this->_createInfo,
+                            &this->_allocInfo, &image.image, &image.allocation,
+                            nullptr),
+             "vmaCreateImage");
 
     // AllocatedImage stores a few key details for later
     image.extent = this->_createInfo.extent;
     image.format = this->_createInfo.format;
 
     // push delete functor
-    if (this->_deletors) {
-        this->_deletors->push(std::bind(vmaDestroyImage, this->_allocator,
-                                        image.image, image.allocation));
+    if (this->_manager) {
+        this->_manager->register_deletor(std::bind(
+            vmaDestroyImage, this->_allocator, image.image, image.allocation));
     }
 
     return image;
@@ -43,9 +40,15 @@ AllocatedImage ImageBuilder::build() const {
 
 /* Option Setters ----------------------------------------------------------- */
 
-ImageBuilder& ImageBuilder::deletion_stack(
-    std::shared_ptr<std::stack<std::function<void()>>> deletors) {
-    this->_deletors = deletors;
+ImageBuilder&
+ImageBuilder::managed_by(const std::shared_ptr<ObjectManager> manager) {
+    this->_manager = manager;
+    return *this;
+}
+
+ImageBuilder&
+ImageBuilder::allocationInfo(const VmaAllocationCreateInfo allocInfo) {
+    this->_allocInfo = allocInfo;
     return *this;
 }
 
@@ -167,74 +170,6 @@ ImageBuilder& ImageBuilder::queueFamilyIndices(
 
 ImageBuilder& ImageBuilder::initialLayout(const VkImageLayout initialLayout) {
     this->_createInfo.initialLayout = initialLayout;
-    return *this;
-}
-
-/* Allocation Create Info --------------------------------------------------- */
-
-ImageBuilder& ImageBuilder::alloc_flags(const VmaAllocationCreateFlags flags) {
-    this->_allocInfo.flags = flags;
-    return *this;
-}
-
-ImageBuilder&
-ImageBuilder::alloc_flag(const VmaAllocationCreateFlagBits flag_bit) {
-    this->_allocInfo.flags |= flag_bit;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_usage(const VmaMemoryUsage usage) {
-    this->_allocInfo.usage = usage;
-    return *this;
-}
-
-ImageBuilder&
-ImageBuilder::alloc_requiredFlags(const VkMemoryPropertyFlags requiredFlags) {
-    this->_allocInfo.requiredFlags = requiredFlags;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_requiredFlag(
-    const VkMemoryPropertyFlagBits requiredFlag_bit) {
-    this->_allocInfo.requiredFlags |= requiredFlag_bit;
-    return *this;
-}
-
-ImageBuilder&
-ImageBuilder::alloc_preferredFlags(const VkMemoryPropertyFlags preferredFlags) {
-    this->_allocInfo.preferredFlags = preferredFlags;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_preferredFlag(
-    const VkMemoryPropertyFlagBits preferredFlag_bit) {
-    this->_allocInfo.preferredFlags |= preferredFlag_bit;
-    return *this;
-}
-
-ImageBuilder&
-ImageBuilder::alloc_memoryTypeBits(const uint32_t memoryTypeBits) {
-    this->_allocInfo.memoryTypeBits = memoryTypeBits;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_memoryTypeBit(const uint32_t memoryTypeBit) {
-    this->_allocInfo.memoryTypeBits |= memoryTypeBit;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_pool(const VmaPool pool) {
-    this->_allocInfo.pool = pool;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_pUserData(void* const pUserData) {
-    this->_allocInfo.pUserData = pUserData;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::alloc_priority(const float priority) {
-    this->_allocInfo.priority = priority;
     return *this;
 }
 

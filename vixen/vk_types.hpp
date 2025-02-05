@@ -2,20 +2,21 @@
 
 #include <array>
 #include <deque>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <cstdint> // for uint32_t
 
 #define VK_USE_PLATFORM_WAYLAND_KHR
+#define GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_VULKAN // GLFW will include vulkan.h itself
 #include <GLFW/glfw3.h>
-// #define GLFW_EXPOSE_NATIVE_WAYLAND
-// #include <GLFW/glfw3native.h>
 
 #include <vk_mem_alloc.h>
 #include <vulkan/vk_enum_string_helper.h>
@@ -27,15 +28,19 @@
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
+#define GLM_ENABLE_EXPERIMENTAL
+#include <glm/gtx/hash.hpp>
+#include <glm/gtx/quaternion.hpp>
 
-//#define VK_CHECK(x)                                                            \
-//    do {                                                                       \
-//        VkResult err = x;                                                      \
-//        if (err) {                                                             \
-//            fmt::print("Detected Vulkan error: {}", string_VkResult(err));     \
-//            abort();                                                           \
-//        }                                                                      \
-//    } while (0)
+#define VK_CHECK(call, name)                                                   \
+    do {                                                                       \
+        const auto res = call;                                                 \
+        if (res != VK_SUCCESS) {                                               \
+            throw std::runtime_error(                                          \
+                std::format("Vulkan driver call {} failed [{}]", name,         \
+                            string_VkResult(res)));                            \
+        }                                                                      \
+    } while (0);
 
 namespace vxn::vkutils {
 
@@ -110,4 +115,55 @@ struct AllocatedImage {
     VkFormat format = VK_FORMAT_UNDEFINED;
 };
 
+struct AllocatedBuffer {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+    VmaAllocationInfo allocationInfo = {};
+
+    VkDeviceAddress get_device_address(const VkDevice device) {
+        const VkBufferDeviceAddressInfo addrInfo = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+            .buffer = this->buffer,
+        };
+
+        return vkGetBufferDeviceAddress(device, &addrInfo);
+    }
+};
+
+struct Vertex {
+    // split tex coords to pack fields
+    glm::vec3 pos = glm::vec3(0.f);
+    float uv_x = 0.f;
+    glm::vec3 normal = {0, -1.f, 0.f}; // "up" in Vulkan NDC
+    float uv_y = 0.f;
+    glm::vec4 color = glm::vec4(1.f);
+
+    // see hash function below
+    bool operator==(const Vertex& that) const = default;
+};
+
+/** Holds the resources needed for a single mesh. */
+struct GPUMeshBuffers {
+    AllocatedBuffer indexBuffer{};
+    AllocatedBuffer vertexBuffer{};
+    VkDeviceAddress vertexBufferAddress = 0;
+};
+
+/** Push constants for mesh object draws. */
+struct GPUDrawPushConstants {
+    alignas(16) glm::mat4 worldMatrix{};
+    // assuming same alignment as mat4/vec4
+    alignas(16) VkDeviceAddress vertexBufferAddress = 0;
+};
+
 } // namespace vxn::vkutils
+
+// TODO: Hash function for Vertex buffer optimization
+template <>
+struct std::hash<vxn::vkutils::Vertex> {
+    std::size_t operator()(const vxn::vkutils::Vertex& vtx) const {
+        std::size_t h1 = std::hash<glm::vec3>{}(vtx.pos);
+        std::size_t h2 = std::hash<glm::vec4>{}(vtx.color);
+        return h1 ^ (h2 << 1);
+    }
+};

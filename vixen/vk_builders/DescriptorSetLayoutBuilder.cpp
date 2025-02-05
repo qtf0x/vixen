@@ -15,10 +15,10 @@ VkDescriptorSetLayout DescriptorSetLayoutBuilder::build() const {
     }
 
     // push delete functor
-    if (this->_deletors) {
-        this->_deletors->push(std::bind(vkDestroyDescriptorSetLayout,
-                                        this->_device, layout,
-                                        this->_allocator));
+    if (this->_manager) {
+        this->_manager->register_deletor(std::bind(vkDestroyDescriptorSetLayout,
+                                                   this->_device, layout,
+                                                   this->_allocator));
     }
 
     return layout;
@@ -30,9 +30,9 @@ DescriptorSetLayoutBuilder::allocator(const VkAllocationCallbacks* allocator) {
     return *this;
 }
 
-DescriptorSetLayoutBuilder& DescriptorSetLayoutBuilder::deletion_stack(
-    std::shared_ptr<std::stack<std::function<void()>>> deletors) {
-    this->_deletors = deletors;
+DescriptorSetLayoutBuilder& DescriptorSetLayoutBuilder::managed_by(
+    const std::shared_ptr<ObjectManager> manager) {
+    this->_manager = manager;
     return *this;
 }
 

@@ -8,7 +8,7 @@ namespace vxn::vkutils {
 void DescriptorAllocator::init_pool(
     const VkDevice device, const uint32_t maxSets,
     const std::span<const PoolSizeRatio> poolRatios,
-    std::shared_ptr<std::stack<std::function<void()>>> deletors /*= nullptr*/,
+    const std::shared_ptr<ObjectManager> manager /*= nullptr*/,
     const VkDescriptorPoolCreateFlags poolFlags /*= 0*/) {
     // get numbers/types of available descriptors
     std::vector<VkDescriptorPoolSize> poolSizes;
@@ -39,14 +39,13 @@ void DescriptorAllocator::init_pool(
     }
 
     // register the pool for deletion later
-    if (deletors) {
-        deletors->push(
+    if (manager) {
+        manager->register_deletor(
             std::bind(vkDestroyDescriptorPool, device, this->_pool, nullptr));
     }
 
     // store device handle, deletion stack for later
     this->_device = device;
-    this->_deletors = deletors;
 }
 
 void DescriptorAllocator::reset_pool() {
