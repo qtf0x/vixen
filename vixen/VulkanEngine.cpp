@@ -54,6 +54,8 @@
 
 #include <imgui.h>
 // include main header before backends
+#include "scene_graph/MeshNode.hpp"
+
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
 #include <imgui_stdlib.h> // for std::string support
@@ -298,6 +300,34 @@ vkutils::AllocatedImage VulkanEngine::get_depth_image() const {
     return this->depthImage;
 }
 
+void VulkanEngine::_update_scene() {
+    // update model transforms for all meshes
+    this->_mainDrawList.opaqueSurfaces.clear();
+
+    for (const auto& node : this->_loadedNodes | std::views::values) {
+        node->draw(glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
+                   this->_mainDrawList);
+    }
+
+    // update scene data
+    this->_sceneDataUBO.view = this->camera.getViewMatrix();
+
+    this->_sceneDataUBO.proj =
+        glm::perspective(glm::radians(45.f),
+                         this->swapChainExtent.width /
+                             static_cast<float>(this->swapChainExtent.height),
+                         1e4f, 1e-1f);
+    this->_sceneDataUBO.proj[1][1] *= -1;
+
+    this->_sceneDataUBO.viewProj =
+        this->_sceneDataUBO.proj * this->_sceneDataUBO.view;
+
+    // some default lighting parameters
+    this->_sceneDataUBO.ambientColor = glm::vec4(.1f);
+    this->_sceneDataUBO.sunlightColor = glm::vec4(1.f);
+    this->_sceneDataUBO.sunlightDirection = glm::vec4(0.f, 1.f, 0.5f, 1.f);
+}
+
 void VulkanEngine::initWindow(void) {
     glfwInit(); // initializes the library (big suprise)
 
@@ -442,19 +472,19 @@ void VulkanEngine::initDescriptors() {
 }
 
 void VulkanEngine::_init_default_data() {
-    const auto meshes = SceneLoader::load_gltf_from_file(
-        "assets/models/Duck.glb",
-        [this](const std::span<const uint32_t> indices,
-               const std::span<const vkutils::Vertex> vertices)
-            -> vkutils::GPUMeshBuffers {
-            return this->upload_mesh(indices, vertices);
-        });
-
-    if (!meshes.has_value()) {
-        throw std::runtime_error("Failed to load glTF meshes!");
-    }
-
-    this->_testMeshes = meshes.value();
+    // const auto meshes = SceneLoader::load_gltf_from_file(
+    //     "assets/models/Duck.glb",
+    //     [this](const std::span<const uint32_t> indices,
+    //            const std::span<const vkutils::Vertex> vertices)
+    //         -> vkutils::GPUMeshBuffers {
+    //         return this->upload_mesh(indices, vertices);
+    //     });
+    //
+    // if (!meshes.has_value()) {
+    //     throw std::runtime_error("Failed to load glTF meshes!");
+    // }
+    //
+    // this->_testMeshes = meshes.value();
 
     // create default textures
     auto builder =
@@ -514,7 +544,7 @@ void VulkanEngine::_init_default_data() {
         const auto bufferData =
             static_cast<GLTFMetallicRoughness::ConstantsUBO*>(
                 allocationInfo.pMappedData);
-        bufferData->colorFactors = glm::vec4{1.f};
+        bufferData->colorFactors = glm::vec4{1.f, 1.f, 1.f, 1.f};
         bufferData->metalRoughFactors = {1.f, 0.f, 5.f, 0.f};
 
         vmaFlushAllocation(this->allocator, allocation, allocationInfo.offset,
@@ -911,7 +941,8 @@ void VulkanEngine::mainLoop(void) {
         // choose new internal render resolution
         this->_calculateInternalResolution();
 
-        drawFrame();
+        this->_update_scene();
+        this->drawFrame();
 
         // resize the swap chain if it's become invalid
         if (this->framebufferResized) {
@@ -3296,6 +3327,24 @@ void VulkanEngine::loadModel(const std::filesystem::path& file) {
 
     this->_testMeshes = meshes.value();
     this->_meshLoaded = true;
+
+    // put meshes in nodes
+    this->_loadedNodes.clear();
+    for (const auto& mesh : this->_testMeshes) {
+        auto newNode = std::make_shared<sg::MeshNode>();
+
+        newNode->set_mesh(mesh);
+        newNode->set_model_transform(glm::mat4(1.f));
+
+        // multiple surfaces can refer to the same material, hence the pointers
+        for (auto& surface : newNode->get_mesh()->surfaces) {
+            surface.material = std::make_shared<vkutils::MaterialInstance>(
+                this->_defaultMaterial);
+        }
+
+        // we don't want ownership of this node, give it to the hashmap
+        this->_loadedNodes[mesh->name] = std::move(newNode);
+    }
 }
 
 void VulkanEngine::createVertexBuffer(void) {
@@ -3840,7 +3889,7 @@ vkutils::GPUDrawPushConstants VulkanEngine::_update_push_constants() const {
     // };
 
     return {
-        .worldMatrix = proj * view * model,
+        .modelTransform = proj * view * model,
         // .vertexBufferAddress = this->_loadedModel.vertexBufferAddress,
         .vertexBufferAddress =
             this->_testMeshes.at(0)->buffers.vertexBufferAddress,
@@ -3930,7 +3979,7 @@ void VulkanEngine::_draw_background(const VkCommandBuffer commandBuffer) {
                   std::ceil(this->stagingImage.extent.height / 16.f), 1);
 }
 
-void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
+auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
     // begin a render pass attached to our staging image
     VkRenderingAttachmentInfo colorAttachment{};
     colorAttachment = {
@@ -3974,60 +4023,62 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
 
     // allocate new uniform buffer for scene data
     // TODO: Would be better to create these buffers once instead of every frame
-    // const auto sceneDataBuffer =
-    //     vkutils::BufferBuilder(this->allocator)
-    //         .size(sizeof(this->_sceneDataUBO))
-    //         .usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
-    //         .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
-    //         .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
-    //         .managed_by(this->perFrameObjects.at(this->get_current_frame()))
-    //         .build();
+    const auto sceneDataBuffer =
+        vkutils::BufferBuilder(this->allocator)
+            .size(sizeof(this->_sceneDataUBO))
+            .usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
+            .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
+            .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
+            .managed_by(this->perFrameObjects.at(this->get_current_frame()))
+            .build();
 
     // write the buffer
-    // memcpy(sceneDataBuffer.allocationInfo.pMappedData, &this->_sceneDataUBO,
-    //        sizeof(this->_sceneDataUBO));
+    memcpy(sceneDataBuffer.allocationInfo.pMappedData, &this->_sceneDataUBO,
+           sizeof(this->_sceneDataUBO));
+    vmaFlushAllocation(this->allocator, sceneDataBuffer.allocation,
+                       sceneDataBuffer.allocationInfo.offset,
+                       sceneDataBuffer.allocationInfo.size);
 
     // create a descriptor set that binds that buffer and update it
-    // const auto sceneDataDescriptorSet =
-    //     this->frameDescriptors.at(this->get_current_frame())
-    //         .allocate(this->_gpuSceneDataDescriptorLayout);
+    const auto sceneDataDescriptorSet =
+        this->frameDescriptors.at(this->get_current_frame())
+            .allocate(this->_gpuSceneDataDescriptorLayout);
 
-    // vkutils::DescriptorWriter writer;
-    // writer.write_buffer(0, sceneDataBuffer.buffer,
-    // sizeof(this->_sceneDataUBO),
-    //                     0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
-    // writer.update_set(this->logicalDevice, sceneDataDescriptorSet);
+    vkutils::DescriptorWriter writer;
+    writer.write_buffer(0, sceneDataBuffer.buffer, sizeof(this->_sceneDataUBO),
+                        0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+    writer.update_set(this->logicalDevice, sceneDataDescriptorSet);
 
     /* -- Dynamically allocate descriptor set for binding texture -- */
 
     // allocate the set
-    const auto textureDescriptorSet =
-        this->frameDescriptors.at(this->get_current_frame())
-            .allocate(this->_singleImageDescriptorLayout);
+    // const auto textureDescriptorSet =
+    //     this->frameDescriptors.at(this->get_current_frame())
+    //         .allocate(this->_singleImageDescriptorLayout);
 
     // write the descriptors
-    {
-        vkutils::DescriptorWriter writer;
-        writer.write_image(0, this->_errorTexture.imageView, VK_NULL_HANDLE,
-                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
-        writer.write_image(1, VK_NULL_HANDLE, this->_defaultSamplerNearest,
-                           VK_IMAGE_LAYOUT_UNDEFINED,
-                           VK_DESCRIPTOR_TYPE_SAMPLER);
-
-        writer.update_set(this->logicalDevice, textureDescriptorSet);
-    }
+    // {
+    //     vkutils::DescriptorWriter writer;
+    //     writer.write_image(0, this->_errorTexture.imageView, VK_NULL_HANDLE,
+    //                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    //                        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+    //     writer.write_image(1, VK_NULL_HANDLE, this->_defaultSamplerNearest,
+    //                        VK_IMAGE_LAYOUT_UNDEFINED,
+    //                        VK_DESCRIPTOR_TYPE_SAMPLER);
+    //
+    //     writer.update_set(this->logicalDevice, textureDescriptorSet);
+    // }
 
     /* -- Mesh Draw -- */
 
     vkCmdBeginRendering(commandBuffer, &renderInfo);
 
     // bind pipeline and set dynamic state
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                      this->_meshPipeline);
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            this->_meshPipelineLayout, 0, 1,
-                            &textureDescriptorSet, 0, nullptr);
+    // vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+    //                   this->_meshPipeline);
+    // vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+    //                         this->_meshPipelineLayout, 0, 1,
+    //                         &textureDescriptorSet, 0, nullptr);
     // vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
     //                         this->_meshPipelineLayout, 0, 1,
     //                         &this->descriptorSets.at(this->get_current_frame()),
@@ -4055,19 +4106,56 @@ void VulkanEngine::_draw_geometry(const VkCommandBuffer commandBuffer) {
 
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
 
-    const auto push_constants = this->_update_push_constants();
+    { // draw all the surfaces provided by the scene graph
+        std::array descSets = {
+            sceneDataDescriptorSet,
+            static_cast<VkDescriptorSet>(VK_NULL_HANDLE),
+        };
 
-    vkCmdPushConstants(commandBuffer, this->_meshPipelineLayout,
-                       VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push_constants),
-                       &push_constants);
-    // still need IBO, even with vertex pulling D:
-    vkCmdBindIndexBuffer(commandBuffer,
-                         this->_testMeshes.at(0)->buffers.indexBuffer.buffer, 0,
-                         VK_INDEX_TYPE_UINT32);
+        // TODO: Probably shouldn't re-bind data every draw...
+        for (const auto& [idxCount, firstIdx, idxBuffer, vtxBufferAddr,
+                          material, transform] :
+             this->_mainDrawList.opaqueSurfaces) {
+            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              material->matPipeline->pipeline);
 
-    vkCmdDrawIndexed(commandBuffer,
-                     this->_testMeshes.at(0)->surfaces.at(0).count, 1,
-                     this->_testMeshes.at(0)->surfaces.at(0).startIdx, 0, 0);
+            // bind both the global scene data and material-specific data
+            descSets.at(1) = material->descriptorSet;
+            vkCmdBindDescriptorSets(
+                commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                material->matPipeline->layout, 0, descSets.size(),
+                descSets.data(), 0, nullptr);
+
+            vkCmdBindIndexBuffer(commandBuffer, idxBuffer, 0,
+                                 VK_INDEX_TYPE_UINT32);
+
+            // push constants provide surface-specific data
+            const vkutils::GPUDrawPushConstants pushConstants = {
+                .modelTransform = transform,
+                .vertexBufferAddress = vtxBufferAddr,
+            };
+
+            vkCmdPushConstants(commandBuffer, material->matPipeline->layout,
+                               VK_SHADER_STAGE_VERTEX_BIT, 0,
+                               sizeof(pushConstants), &pushConstants);
+
+            vkCmdDrawIndexed(commandBuffer, idxCount, 1, firstIdx, 0, 0);
+        }
+    }
+
+    // const auto push_constants = this->_update_push_constants();
+    //
+    // vkCmdPushConstants(commandBuffer, this->_meshPipelineLayout,
+    //                    VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push_constants),
+    //                    &push_constants);
+    // // still need IBO, even with vertex pulling D:
+    // vkCmdBindIndexBuffer(commandBuffer,
+    //                      this->_testMeshes.at(0)->buffers.indexBuffer.buffer,
+    //                      0, VK_INDEX_TYPE_UINT32);
+    //
+    // vkCmdDrawIndexed(commandBuffer,
+    //                  this->_testMeshes.at(0)->surfaces.at(0).count, 1,
+    //                  this->_testMeshes.at(0)->surfaces.at(0).startIdx, 0, 0);
 
     vkCmdEndRendering(commandBuffer);
 }

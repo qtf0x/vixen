@@ -14,10 +14,14 @@
 #include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
 
+#include "scene_graph/types.hpp"
+#include "scene_graph/Node.hpp"
+
 #include <functional>
 #include <memory> // for shared_ptr
 #include <string>
 #include <unordered_set>
+#include <unordered_map>
 
 namespace vxn {
 
@@ -58,10 +62,16 @@ class VulkanEngine {
     vkutils::AllocatedImage get_depth_image() const;
 
   private:
-    std::vector<std::shared_ptr<SceneLoader::Mesh>> _testMeshes;
+    std::vector<std::shared_ptr<vkutils::Mesh>> _testMeshes;
     bool _meshLoaded = false;
     std::unordered_set<std::filesystem::path> _glbFiles;
     std::filesystem::path _selectedGlb;
+
+    // scene graph constructs
+    sg::DrawList _mainDrawList = {};
+    std::unordered_map<std::string, std::shared_ptr<sg::Node>> _loadedNodes;
+
+    void _update_scene();
 
     // for infinite grid
     vkutils::AllocatedBuffer _gridIndices = {};
@@ -645,7 +655,7 @@ class VulkanEngine {
 
     void _draw_background(const VkCommandBuffer commandBuffer);
 
-    void _draw_geometry(const VkCommandBuffer commandBuffer);
+    auto _draw_geometry(VkCommandBuffer commandBuffer) -> void;
 
     void _draw_grid(const VkCommandBuffer commandBuffer) const;
 
