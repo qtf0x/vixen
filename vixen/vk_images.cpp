@@ -214,4 +214,31 @@ void copy_image_to_image(const VkCommandBuffer cmdBuffer,
     // TODO: Use VkCmdCopyImage for better performance if the extents match.
 }
 
+void copy_buffer_to_image(VkCommandBuffer const cmdBuffer,
+                          VkBuffer const buffer, VkImage const image,
+                          const VkExtent3D imgExtent) {
+    // defines which part of the buffer is copied to which part of the image
+    const VkBufferImageCopy region = {
+        .bufferOffset = 0,
+
+        // for tightly packed pixels, specify 0 for both
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+
+        // to which part of the image will pixels be copied
+        .imageSubresource =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .mipLevel = 0,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+        .imageOffset = {0, 0, 0},
+        .imageExtent = imgExtent,
+    };
+
+    vkCmdCopyBufferToImage(cmdBuffer, buffer, image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+}
+
 } // namespace vxn::vkutils

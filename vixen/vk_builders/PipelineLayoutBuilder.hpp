@@ -50,7 +50,7 @@ class PipelineLayoutBuilder {
      * (i.e., destruction will occur when the manager gets flushed).
      */
     PipelineLayoutBuilder&
-    managed_by(const std::shared_ptr<ObjectManager> manager);
+    managed_by(ObjectManager& manager);
 
     /* Create Info ---------------------------------------------------------- */
 
@@ -74,7 +74,7 @@ class PipelineLayoutBuilder {
     VkDevice _device = VK_NULL_HANDLE;
 
     const VkAllocationCallbacks* _allocator = nullptr;
-    std::shared_ptr<ObjectManager> _manager = nullptr;
+    ObjectManager* _manager = nullptr;
 
     std::vector<VkDescriptorSetLayout> _layouts;
     std::vector<VkPushConstantRange> _ranges;

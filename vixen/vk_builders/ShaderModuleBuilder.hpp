@@ -56,8 +56,7 @@ class ShaderModuleBuilder {
      * This object's lifetime will be managed by the specified object manager
      * (i.e., destruction will occur when the manager gets flushed).
      */
-    ShaderModuleBuilder&
-    managed_by(const std::shared_ptr<ObjectManager> manager);
+    ShaderModuleBuilder& managed_by(ObjectManager& manager);
 
     /* Create Info ---------------------------------------------------------- */
 
@@ -73,7 +72,7 @@ class ShaderModuleBuilder {
     std::filesystem::path _spirvLoc;
 
     const VkAllocationCallbacks* _allocator = nullptr;
-    std::shared_ptr<ObjectManager> _manager = nullptr;
+    ObjectManager* _manager = nullptr;
 
     std::vector<std::byte> _shaderCode;
     void _update_shader_code();

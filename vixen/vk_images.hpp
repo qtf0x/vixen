@@ -18,4 +18,7 @@ void copy_image_to_image(const VkCommandBuffer cmdBuffer,
                          const uint32_t srcMipLevel = 0,
                          const uint32_t dstMipLevel = 0);
 
+void copy_buffer_to_image(VkCommandBuffer cmdBuffer, VkBuffer buffer,
+                          VkImage image, VkExtent3D imgExtent);
+
 } // namespace vxn::vkutils

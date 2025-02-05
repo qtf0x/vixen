@@ -8,14 +8,20 @@
 
 #include "ArcballCam.hpp"
 #include "DescriptorAllocator.hpp"
+#include "DescriptorAllocatorGrowable.hpp"
+#include "GLTFMetallicRoughness.hpp"
 #include "SceneLoader.hpp"
 #include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
 
+#include "scene_graph/types.hpp"
+#include "scene_graph/Node.hpp"
+
 #include <functional>
 #include <memory> // for shared_ptr
-#include <stack>
 #include <string>
+#include <unordered_set>
+#include <unordered_map>
 
 namespace vxn {
 
@@ -28,14 +34,12 @@ class VulkanEngine {
 
     uint32_t get_current_frame() const;
 
-    enum CommandType { GRAPHICS_CMD, TRANSFER_CMD, PRESENT_CMD };
-
     /**
      * Provides a temporary command buffer for recording commands that should be
      * submitted to the device immediately. Blocks until commands are executed.
      */
     void
-    immediate_submit(const CommandType type,
+    immediate_submit(const vkutils::CommandType type,
                      std::function<void(VkCommandBuffer)>&& recordCommands);
 
     /**
@@ -47,14 +51,34 @@ class VulkanEngine {
     upload_mesh(std::span<const uint32_t> indices,
                 std::span<const vkutils::Vertex> vertices);
 
+    VkDevice get_logical_device() const;
+
+    vkutils::ObjectManager& get_global_manager();
+
+    VkDescriptorSetLayout get_scene_layout() const;
+
+    vkutils::AllocatedImage get_staging_image() const;
+
+    vkutils::AllocatedImage get_depth_image() const;
+
   private:
-    std::vector<std::shared_ptr<SceneLoader::Mesh>> _testMeshes;
+    std::vector<std::shared_ptr<vkutils::Mesh>> _testMeshes;
+    bool _meshLoaded = false;
+    std::unordered_set<std::filesystem::path> _glbFiles;
+    std::filesystem::path _selectedGlb;
+
+    // scene graph constructs
+    sg::DrawList _mainDrawList = {};
+    std::unordered_map<std::string, std::shared_ptr<sg::Node>> _loadedNodes;
+
+    void _update_scene();
+
+    // for infinite grid
+    vkutils::AllocatedBuffer _gridIndices = {};
 
     // for managing object lifetimes
-    std::shared_ptr<vkutils::ObjectManager> _globalObjects =
-        std::make_shared<vkutils::ObjectManager>();
-    std::shared_ptr<vkutils::ObjectManager> _swapchainObjects =
-        std::make_shared<vkutils::ObjectManager>();
+    vkutils::ObjectManager _globalObjects;
+    vkutils::ObjectManager _swapchainObjects;
 
     VmaAllocator allocator;
 
@@ -72,30 +96,44 @@ class VulkanEngine {
      * during the copy.
      * @note The choice made is scaled by VulkanEngine::_resolutionScale.
      */
-    void _recalculateInternalResolution();
+    void _calculateInternalResolution();
 
     // descriptor sets
-    vxn::vkutils::DescriptorAllocator _globalDescriptorAllocator;
+    vkutils::DescriptorAllocatorGrowable _globalDescriptorAllocator;
 
     VkDescriptorSetLayout _stagingImageDescriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet _stagingImageDescriptorSet = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout _meshDescriptorSetLayout = VK_NULL_HANDLE;
 
+    vkutils::GPUSceneData _sceneDataUBO;
+    VkDescriptorSetLayout _gpuSceneDataDescriptorLayout = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout _singleImageDescriptorLayout = VK_NULL_HANDLE;
+
     // pipelines
     VkPipelineLayout _meshPipelineLayout = VK_NULL_HANDLE;
     VkPipeline _meshPipeline = VK_NULL_HANDLE;
+
+    VkPipelineLayout _gridPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline _gridPipeline = VK_NULL_HANDLE;
 
     vkutils::GPUMeshBuffers _loadedModel = {};
 
     void _initPipelines();
     void _initBackgroundPipelines();
     void _initMeshPipeline();
+    void _initGridPipeline();
+
+    // materials
+    vkutils::MaterialInstance _defaultMaterial = {};
+    GLTFMetallicRoughness _metalRoughMaterial = {};
 
     // Compute Effects and Push Constants
     struct ComputeEffect;
     std::vector<ComputeEffect> _backgroundEffects;
     int _currentBackgroundEffect = 0;
+    float _modelScale = 1E-1f;
 
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
     // uint32_t currentFrame = 0;
@@ -147,11 +185,15 @@ class VulkanEngine {
 
     /* -- Per-Frame Data -- */
 
+    std::array<vkutils::ObjectManager, MAX_FRAMES_IN_FLIGHT> perFrameObjects;
+
     std::array<VkBuffer, MAX_FRAMES_IN_FLIGHT> uniformBuffers;
     std::array<VkDeviceMemory, MAX_FRAMES_IN_FLIGHT> uniformBuffersMemory;
     std::array<void*, MAX_FRAMES_IN_FLIGHT> uniformBuffersMapped;
 
     std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> descriptorSets;
+    std::array<vkutils::DescriptorAllocatorGrowable, MAX_FRAMES_IN_FLIGHT>
+        frameDescriptors;
 
     std::array<VkCommandPool, MAX_FRAMES_IN_FLIGHT> frameCommandPools;
     std::array<VkCommandBuffer, MAX_FRAMES_IN_FLIGHT> commandBuffers;
@@ -173,6 +215,13 @@ class VulkanEngine {
     // VkDeviceMemory textureImageMemory = VK_NULL_HANDLE;
     // VkImageView textureImageView = VK_NULL_HANDLE;
     VkSampler textureSampler = VK_NULL_HANDLE;
+
+    vkutils::AllocatedImage _defaultTextureWhite = {};
+    vkutils::AllocatedImage _defaultTextureBlack = {};
+    vkutils::AllocatedImage _defaultTextureGray = {};
+    vkutils::AllocatedImage _errorTexture = {};
+    VkSampler _defaultSamplerNearest = VK_NULL_HANDLE;
+    VkSampler _defaultSamplerLinear = VK_NULL_HANDLE;
 
     VkBuffer vertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
@@ -534,17 +583,10 @@ class VulkanEngine {
                                const VkDeviceSize dstOffset = 0);
 
     /**
-     * Helper function to copy VkBuffer data to a VkImage.
-     */
-    void copyBufferToImage(const VkCommandBuffer commandBuffer,
-                           const VkBuffer& buffer, const VkImage& image,
-                           const uint32_t width, const uint32_t height);
-
-    /**
      * Use TinyObjLoader to populate the vertices and indices arrays with
      * vertex data from the mesh file.
      */
-    void loadModel(void);
+    void loadModel(const std::filesystem::path& file);
 
     /**
      * Create AoS vertex buffer.
@@ -554,7 +596,7 @@ class VulkanEngine {
     /**
      * Create AoS index buffer.
      */
-    void createIndexBuffer(void);
+    void createIndexBuffer();
 
     /**
      * Initializes all the objects that are duplicated per frame in flight.
@@ -603,6 +645,8 @@ class VulkanEngine {
 
     vkutils::GPUDrawPushConstants _update_push_constants() const;
 
+    vkutils::GridPushConstants _grid_push_constants() const;
+
     /**
      * Draws Dear ImGui elements to the specified target image.
      */
@@ -611,7 +655,9 @@ class VulkanEngine {
 
     void _draw_background(const VkCommandBuffer commandBuffer);
 
-    void _draw_geometry(const VkCommandBuffer commandBuffer) const;
+    auto _draw_geometry(VkCommandBuffer commandBuffer) -> void;
+
+    void _draw_grid(const VkCommandBuffer commandBuffer) const;
 
     /**
      * Acquire an image from the swap chain, record and execute a command

@@ -11,15 +11,14 @@ namespace vxn {
 
 class ArcballCam {
   public:
-    ArcballCam(const float theta = 0.f,
-               const float phi = 0.f,
-               const float radius = 5.f,
-               const glm::vec3& lookAtPoint = glm::vec3(0.f))
-        : _theta{theta}, _phi{phi}, _radius{radius}, _position{0.f},
-          _lookAtPoint{lookAtPoint}, _upVector{0.f, -1.f, 0.f},
-          _viewMatrix{1.f} {
-        this->recomputeOrientation();
-    }
+    ArcballCam() = default;
+    ArcballCam(const glm::vec3 initPos, const glm::vec3 initLookAt,
+               const glm::vec3 initUpVec);
+    ArcballCam(const float theta, const float phi, const float radius)
+        : _theta(theta), _phi(phi), _radius(radius) {};
+
+    void init(const glm::vec3 initPos, const glm::vec3 initLookAt,
+              const glm::vec3 initUpVec);
 
     /**
      * @brief rotates the camera's POV by adding to theta & phi then ensuring
@@ -46,6 +45,12 @@ class ArcballCam {
 
     glm::vec3 getPosition() const;
 
+    glm::vec3 getViewDirection() const;
+
+    glm::vec3 getRightVector() const;
+
+    glm::vec3 getUpVector() const;
+
     void setLookAtPoint(const glm::vec3& lookAtPoint);
 
     void setUpVector(const glm::vec3& upVector);
@@ -59,22 +64,17 @@ class ArcballCam {
     float _phi;    // spherical angle for pitch direction in radians
     float _radius; // spherical magnitude for direction in world space
 
-    glm::vec3 _position;    // cartesian position in world space of the camera
-    glm::vec3 _lookAtPoint; // world space point in front of the camera
-    glm::vec3 _upVector;    // up vector of the camera specified in world space
+    // cartesian position in world space of the camera
+    glm::vec3 _position = {0.f, 0.f, -10.f};
 
-    glm::mat4 _viewMatrix; // view matrix (inverse of camera matrix)
+    // world space point in front of the camera
+    glm::vec3 _lookAtPoint = {0.f, 0.f, 0.f};
 
-    /**
-     * @brief keeps phi within the range (0, pi) to prevent the camera from
-     * flipping over
-     */
-    void _clampPhi();
+    // up vector of the camera specified in world space
+    glm::vec3 _upVector = {0.f, 1.f, 0.f};
 
-    /**
-     * @brief don't let camera get too close or too far away
-     */
-    void _clampRadius();
+    // view matrix (inverse of camera matrix)
+    glm::mat4 _viewMatrix = glm::mat4(1.f);
 
     /**
      * @brief uses theta, phi, & radius to update camera's view matrix

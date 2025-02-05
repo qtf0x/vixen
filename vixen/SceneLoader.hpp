@@ -22,20 +22,6 @@ namespace vxn {
 
 class SceneLoader {
   public:
-    /** View into index buffer for a single surface/sub-mesh. */
-    struct Surface {
-        uint32_t startIdx = 0;
-        uint32_t count = 0;
-    };
-
-    /** A single mesh, possibly with multiple surfaces. */
-    struct Mesh {
-        std::string name; // loaded from scene description file
-
-        std::vector<Surface> surfaces;   // list of sub-meshes in the buffers
-        vkutils::GPUMeshBuffers buffers; // index/vertex buffers
-    };
-
     /**
      * @brief Load a binary glTF file from disk and parse into separate meshes
      * for drawing.
@@ -45,7 +31,7 @@ class SceneLoader {
      * @return None or List of meshes loaded from file, with mesh buffers
      * allocated
      */
-    static std::optional<std::vector<std::shared_ptr<SceneLoader::Mesh>>>
+    static std::optional<std::vector<std::shared_ptr<vkutils::Mesh>>>
     load_gltf_from_file(const std::filesystem::path& file,
                         const std::function<vkutils::GPUMeshBuffers(
                             std::span<const uint32_t> indices,

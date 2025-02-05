@@ -21,8 +21,6 @@
 #include <vk_mem_alloc.h>
 #include <vulkan/vk_enum_string_helper.h>
 
-// #include <fmt/core.h>
-
 #define GLM_FORCE_RADIANS
 #define GLM_FORCE_DEFAULT_ALIGNED_GENTYPES
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
@@ -32,12 +30,12 @@
 #include <glm/gtx/hash.hpp>
 #include <glm/gtx/quaternion.hpp>
 
-#define VK_CHECK(call, name)                                                   \
+#define VK_CHECK(call)                                                         \
     do {                                                                       \
         const auto res = call;                                                 \
         if (res != VK_SUCCESS) {                                               \
             throw std::runtime_error(                                          \
-                std::format("Vulkan driver call {} failed [{}]", name,         \
+                std::format("Vulkan driver call {} failed [{}]", #call,        \
                             string_VkResult(res)));                            \
         }                                                                      \
     } while (0);
@@ -71,11 +69,11 @@ struct QueueFamilyIndices {
     // 0 is obviously a valid queue family index, no guarantees on upper
     // bound
     // => just use optional
-    std::optional<uint32_t> graphicsFamily;
+    std::optional<uint32_t> graphicsFamily = {};
     // it's possible the familes that support drawing and presentation are
     // different
-    std::optional<uint32_t> presentFamily;
-    std::optional<uint32_t> transferFamily;
+    std::optional<uint32_t> presentFamily = {};
+    std::optional<uint32_t> transferFamily = {};
 
     /**
      * It's likely these will be the same, but we'll treat them as if they
@@ -87,6 +85,8 @@ struct QueueFamilyIndices {
                this->transferFamily.has_value();
     }
 };
+
+enum class CommandType : uint32_t { GRAPHICS_CMD, TRANSFER_CMD, PRESENT_CMD };
 
 /**
  * Stores information about surface properties for purposes of determining
@@ -113,6 +113,8 @@ struct AllocatedImage {
 
     VkExtent3D extent{};
     VkFormat format = VK_FORMAT_UNDEFINED;
+    VkSampleCountFlags samples = VK_SAMPLE_COUNT_1_BIT;
+    uint32_t mipLevels = 1;
 };
 
 struct AllocatedBuffer {
@@ -151,9 +153,61 @@ struct GPUMeshBuffers {
 
 /** Push constants for mesh object draws. */
 struct GPUDrawPushConstants {
-    alignas(16) glm::mat4 worldMatrix{};
+    alignas(16) glm::mat4 modelTransform{};
     // assuming same alignment as mat4/vec4
     alignas(16) VkDeviceAddress vertexBufferAddress = 0;
+};
+
+/** Push constants for drawing the infinite grid. */
+struct GridPushConstants {
+    alignas(16) glm::mat4 viewMtx = {};
+    alignas(16) glm::mat4 projMtx = {};
+    alignas(4) float nearPlane = 0.f;
+    alignas(4) float farPlane = 0.f;
+};
+
+/** Uniform buffer of scene data. */
+struct GPUSceneData {
+    alignas(16) glm::mat4 view;
+    alignas(16) glm::mat4 proj;
+    alignas(16) glm::mat4 viewProj;
+
+    alignas(16) glm::vec4 ambientColor;
+    alignas(16) glm::vec4 sunlightDirection; // w for sun power
+    alignas(16) glm::vec4 sunlightColor;
+};
+
+/* Materials ---------------------------------------------------------------- */
+
+enum class MaterialPass : uint8_t { OPAQUE, TRANSPARENT, OTHER };
+
+struct MaterialPipeline {
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+};
+
+struct MaterialInstance {
+    MaterialPipeline* matPipeline = nullptr;
+    VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+    MaterialPass passType = MaterialPass::OTHER;
+};
+
+/* Meshes ------------------------------------------------------------------- */
+
+/** View into index buffer for a single surface/sub-mesh. */
+struct Surface {
+    uint32_t startIdx = 0;
+    uint32_t count = 0;
+
+    std::shared_ptr<MaterialInstance> material;
+};
+
+/** A single mesh, possibly with multiple surfaces. */
+struct Mesh {
+    std::string name; // loaded from scene description file
+
+    std::vector<Surface> surfaces; // list of sub-meshes in the buffers
+    GPUMeshBuffers buffers;        // index/vertex buffers
 };
 
 } // namespace vxn::vkutils
