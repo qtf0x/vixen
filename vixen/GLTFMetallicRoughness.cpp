@@ -115,7 +115,7 @@ vkutils::MaterialInstance GLTFMetallicRoughness::create_material(
     this->_descriptorWriter.clear();
 
     this->_descriptorWriter.write_buffer(
-        0, resources.uniformBuffer, sizeof(resources.uniformBuffer),
+        0, resources.uniformBuffer, sizeof(ConstantsUBO),
         resources.uniformBufferOffset, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
 
     this->_descriptorWriter.write_image(
