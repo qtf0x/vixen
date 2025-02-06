@@ -1,5 +1,4 @@
 #include "VulkanEngine.hpp"
-#include "ArcballCamera.hpp"
 #include "DescriptorWriter.hpp"
 #include "Utils.hpp"
 #include "vk_builders/BufferBuilder.hpp"
@@ -54,6 +53,8 @@
 
 #include <imgui.h>
 // include main header before backends
+#include "ArcballCamera.hpp"
+#include "FreeflyCamera.hpp"
 #include "scene_graph/MeshNode.hpp"
 
 #include <imgui_impl_glfw.h>
@@ -310,14 +311,16 @@ void VulkanEngine::_update_scene() {
     }
 
     // update scene data
-    this->_sceneDataUBO.view = this->camera.getViewMatrix();
+    static_cast<FreeflyCamera*>(this->_camera)->update();
+    this->_sceneDataUBO.view = this->_camera->getViewTransform();
+    this->_sceneDataUBO.proj = this->_camera->getProjTransform(this->window);
 
-    this->_sceneDataUBO.proj =
-        glm::perspective(glm::radians(45.f),
-                         this->swapChainExtent.width /
-                             static_cast<float>(this->swapChainExtent.height),
-                         1e4f, 1e-1f);
-    this->_sceneDataUBO.proj[1][1] *= -1;
+    // this->_sceneDataUBO.proj = glm::perspectiveRH_ZO(
+    //     glm::radians(45.f),
+    //     this->swapChainExtent.width /
+    //         static_cast<float>(this->swapChainExtent.height),
+    //     1e4f, 1e-1f);
+    // this->_sceneDataUBO.proj[1][1] *= -1;
 
     this->_sceneDataUBO.viewProj =
         this->_sceneDataUBO.proj * this->_sceneDataUBO.view;
@@ -347,6 +350,7 @@ void VulkanEngine::initWindow(void) {
     glfwSetScrollCallback(this->window, this->mouseScrollCallback);
     glfwSetMouseButtonCallback(this->window, this->mouseButtonCallback);
     glfwSetCursorPosCallback(this->window, this->mouseMoveCallback);
+    glfwSetKeyCallback(this->window, this->keyCallback);
 }
 
 void VulkanEngine::initVulkan(void) {
@@ -857,8 +861,15 @@ void VulkanEngine::_init_imgui() {
 } // VulkanEngine::_init_imgui()
 
 void VulkanEngine::initCamera() {
-    this->camera =
-        vxn::ArcballCam({35.f, 20.f, -35.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f});
+    this->_camera = new FreeflyCamera();
+    this->_camera->initOrientation({10.f, 10.f, 10.f}, glm::vec3(0.f),
+                                   {0.f, 1.f, 0.f});
+    this->_camera->initFrustum(Camera::ProjectionType::PERSPECTIVE,
+                               glm::half_pi<float>(), 1E4f, 1E-1f);
+
+    // this->camera =
+    //     vxn::ArcballCam({35.f, 20.f, -35.f}, {0.f, 1.f, 0.f}, {0.f, 1.f,
+    //     0.f});
     // this->camera = ArcballCam(0.f, 3.f * glm::pi<float>() / 4.f, 90.f);
 }
 
@@ -1071,56 +1082,68 @@ VkResult VulkanEngine::CreateDebugUtilsMessengerEXT(
 
 void VulkanEngine::framebufferResizeCallback(GLFWwindow* window, int width,
                                              int height) {
-    auto app =
-        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
+    auto app = static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
     app->framebufferResized = true;
 }
 
 void VulkanEngine::mouseScrollCallback(GLFWwindow* window, double xoffset,
                                        double yoffset) {
-    auto app =
-        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
-    app->camera.zoom(yoffset * 0.2f);
+    auto app = static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
+    // app->_camera->zoom(yoffset * 0.2f);
 }
 
 void VulkanEngine::mouseButtonCallback(GLFWwindow* window, int button,
                                        int action, int mods) {
-    auto app =
-        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
+    auto app = static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
 
-    if (button == GLFW_MOUSE_BUTTON_LEFT) {
-        app->mouseLeftButtonState = action;
-    }
+    dynamic_cast<FreeflyCamera*>(app->_camera)
+        ->handleMouseButtonEvent(window, button, action, mods);
+
+    // if (button == GLFW_MOUSE_BUTTON_LEFT) {
+    //     app->mouseLeftButtonState = action;
+    // }
 }
 
 void VulkanEngine::mouseMoveCallback(GLFWwindow* window, double xpos,
                                      double ypos) {
     const auto app =
-        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
+        static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
 
-    if (app->mouseLeftButtonState == GLFW_PRESS) {
-        int viewPortWidth = 0, viewPortHeight = 0;
-        glfwGetFramebufferSize(window, &viewPortWidth, &viewPortHeight);
+    dynamic_cast<FreeflyCamera*>(app->_camera)
+        ->handleMouseMoveEvent(window, xpos, ypos);
 
-        // theta can do full rotation, phi can do half
-        const float thetaStep =
-            (glm::tau<float>() / static_cast<float>(viewPortWidth));
-        const float phiStep =
-            (glm::pi<float>() / static_cast<float>(viewPortHeight));
+    // if (app->mouseLeftButtonState == GLFW_PRESS) {
+    //     int viewPortWidth = 0, viewPortHeight = 0;
+    //     glfwGetFramebufferSize(window, &viewPortWidth, &viewPortHeight);
+    //
+    //     // theta can do full rotation, phi can do half
+    //     const float thetaStep =
+    //         (glm::tau<float>() / static_cast<float>(viewPortWidth));
+    //     const float phiStep =
+    //         (glm::pi<float>() / static_cast<float>(viewPortHeight));
+    //
+    //     // how much did the user move the mouse?
+    //     const float dTheta =
+    //         static_cast<float>(xpos - app->cursorX) * thetaStep;
+    //     const float dPhi = static_cast<float>(ypos - app->cursorY) * phiStep;
+    //
+    //     static_cast<FreeflyCamera*>(app->_camera)->rotate(dTheta, dPhi);
+    //
+    //     // app->camera.rotate((xpos - app->cursorX) * 5e-3f,
+    //     //                    (ypos - app->cursorY) * 5e-3f);
+    // }
 
-        // how much did the user move the mouse?
-        const float dTheta =
-            static_cast<float>(xpos - app->cursorX) * thetaStep;
-        const float dPhi = static_cast<float>(ypos - app->cursorY) * phiStep;
+    // app->cursorX = xpos;
+    // app->cursorY = ypos;
+}
 
-        app->camera.rotate(dTheta, dPhi);
+void VulkanEngine::keyCallback(GLFWwindow* window, int key, int scancode,
+                               int action, int mods) {
+    const auto app =
+        static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
 
-        // app->camera.rotate((xpos - app->cursorX) * 5e-3f,
-        //                    (ypos - app->cursorY) * 5e-3f);
-    }
-
-    app->cursorX = xpos;
-    app->cursorY = ypos;
+    dynamic_cast<FreeflyCamera*>(app->_camera)
+        ->handleKeyEvent(window, key, scancode, action, mods);
 }
 
 void VulkanEngine::DestroyDebugUtilsMessengerEXT(
@@ -3844,7 +3867,7 @@ void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
         // camera above, looking down at 45 degree angle
         //.view = glm::lookAt(glm::vec3(2.f), glm::vec3(0.f),
         //                    glm::vec3(0.f, 0.f, 1.f)),
-        .view = this->camera.getViewMatrix(),
+        .view = this->_camera->getViewTransform(),
 
         // 45 degree vFOV
         .proj = glm::perspective(glm::radians(45.f),
@@ -3867,7 +3890,7 @@ void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
 
 vkutils::GPUDrawPushConstants VulkanEngine::_update_push_constants() const {
     const auto model = glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale));
-    const auto view = this->camera.getViewMatrix();
+    const auto view = this->_camera->getViewTransform();
     // const auto view =
     //     glm::lookAt(glm::vec3(35.f, 20.f, -35.f), glm::vec3(0.f, 1.f, 0.f),
     //                 glm::vec3(0.f, 1.f, 0.f));
@@ -3900,14 +3923,15 @@ vkutils::GridPushConstants VulkanEngine::_grid_push_constants() const {
     constexpr float near = 1'000.f;
     constexpr float far = 0.1f;
 
-    const auto view = this->camera.getViewMatrix();
-    auto proj =
-        glm::perspective(glm::radians(45.f),
-                         this->swapChainExtent.width /
-                             static_cast<float>(this->swapChainExtent.height),
-                         near, far);
-
-    proj[1][1] *= -1;
+    const auto view = this->_camera->getViewTransform();
+    const auto proj = this->_camera->getProjTransform(this->window);
+    // auto proj = glm::perspectiveRH_ZO(
+    //     glm::radians(45.f),
+    //     this->swapChainExtent.width /
+    //         static_cast<float>(this->swapChainExtent.height),
+    //     near, far);
+    //
+    // proj[1][1] *= -1;
 
     return {
         .viewMtx = view,

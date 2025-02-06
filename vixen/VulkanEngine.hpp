@@ -6,7 +6,7 @@
 // #define GLFW_EXPOSE_NATIVE_WAYLAND
 // #include <GLFW/glfw3native.h>
 
-#include "ArcballCam.hpp"
+#include "Camera.hpp"
 #include "DescriptorAllocator.hpp"
 #include "DescriptorAllocatorGrowable.hpp"
 #include "GLTFMetallicRoughness.hpp"
@@ -14,14 +14,14 @@
 #include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
 
-#include "scene_graph/types.hpp"
 #include "scene_graph/Node.hpp"
+#include "scene_graph/types.hpp"
 
 #include <functional>
 #include <memory> // for shared_ptr
 #include <string>
-#include <unordered_set>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace vxn {
 
@@ -139,7 +139,7 @@ class VulkanEngine {
     // uint32_t currentFrame = 0;
     uint32_t frameCounter = 0;
 
-    vxn::ArcballCam camera;
+    Camera* _camera = nullptr;
     int mouseLeftButtonState = 0;
     double cursorX = 0.f, cursorY = 0.f;
 
@@ -297,6 +297,9 @@ class VulkanEngine {
                                     int mods);
 
     static void mouseMoveCallback(GLFWwindow* window, double xpos, double ypos);
+
+    static void keyCallback(GLFWwindow* window, int key, int scancode,
+                            int action, int mods);
 
     /**
      * Wrapper to load and call vkCreateDebugUtilsMessengerEXT. Since it's
