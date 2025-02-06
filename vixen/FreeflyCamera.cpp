@@ -30,6 +30,7 @@ auto FreeflyCamera::handleKeyEvent(GLFWwindow* const window, const int key,
         return;
     }
 
+    // TODO: Fix key coupling (hold A and D, release one, stops).
     switch (key) {
     case GLFW_KEY_W:
         this->_velocity.z = -1.f * actionModifier;
@@ -83,6 +84,8 @@ auto FreeflyCamera::handleMouseButtonEvent(GLFWwindow* const window,
 }
 
 auto FreeflyCamera::update() -> void {
+    // TODO: Pass in delta time between frames, use it to scale velocity to
+    // account for fluctuations in engine speed.
     this->setPosition(this->_pos +
                       glm::vec3(this->getRotationMtx() *
                                 glm::vec4(this->_velocity * 0.5f, 0.f)));
