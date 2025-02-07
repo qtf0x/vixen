@@ -52,6 +52,17 @@ auto vxn::Camera::setVFOV(const float vFOV) -> void {
     this->_frustumModified = true;
 }
 
+auto vxn::Camera::setFramebufferDimensions(const uint32_t width,
+                                           const uint32_t height) -> void {
+    // only bother if it's changed
+    if (width != this->_framebufferWidth ||
+        height != this->_framebufferHeight) {
+        this->_framebufferWidth = width;
+        this->_framebufferHeight = height;
+        this->_frustumModified = true;
+    }
+}
+
 auto vxn::Camera::setNearPlane(const float nearPlane) -> void {
     this->_nearPlane = nearPlane;
     this->_frustumModified = true;
@@ -96,20 +107,23 @@ auto vxn::Camera::getViewTransform() -> glm::mat4 {
     return this->_viewTransform;
 }
 
-auto vxn::Camera::getProjTransform(GLFWwindow* const window) -> glm::mat4 {
-    int framebufferWidth = 0, framebufferHeight = 0;
-    glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+// auto vxn::Camera::getProjTransform(GLFWwindow* const window) -> glm::mat4 {
+//     int framebufferWidth = 0, framebufferHeight = 0;
+//     glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+//
+//     return this->getProjTransform(static_cast<uint32_t>(framebufferWidth),
+//                                   static_cast<uint32_t>(framebufferHeight));
+// }
 
-    return this->getProjTransform(static_cast<uint32_t>(framebufferWidth),
-                                  static_cast<uint32_t>(framebufferHeight));
-}
-
-auto vxn::Camera::getProjTransform(const uint32_t width, const uint32_t height)
+auto vxn::Camera::getProjTransform(const uint32_t framebufferWidth,
+                                   const uint32_t framebufferHeight)
     -> glm::mat4 {
+    this->setFramebufferDimensions(framebufferWidth, framebufferHeight);
+
     // only recalculate projection transform if we have to
     if (this->_frustumModified) {
-        const auto widthF = static_cast<float>(width);
-        const auto heightF = static_cast<float>(height);
+        const auto widthF = static_cast<float>(this->_framebufferWidth);
+        const auto heightF = static_cast<float>(this->_framebufferHeight);
 
         switch (this->_projectionType) {
         case ProjectionType::PERSPECTIVE:

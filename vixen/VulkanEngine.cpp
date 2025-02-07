@@ -350,7 +350,8 @@ void VulkanEngine::_update_scene() {
     // update scene data
     dynamic_cast<FreeflyCamera*>(this->_camera)->update();
     this->_sceneDataUBO.view = this->_camera->getViewTransform();
-    this->_sceneDataUBO.proj = this->_camera->getProjTransform(this->window);
+    this->_sceneDataUBO.proj = this->_camera->getProjTransform(
+        this->swapChainExtent.width, this->swapChainExtent.height);
 
     // this->_sceneDataUBO.proj = glm::perspectiveRH_ZO(
     //     glm::radians(45.f),
@@ -1123,6 +1124,11 @@ void VulkanEngine::framebufferResizeCallback(GLFWwindow* window, int width,
                                              int height) {
     auto app = static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
     app->framebufferResized = true;
+
+    // pass through correct dimensions, not what's reported by GLFW
+    // dynamic_cast<FreeflyCamera*>(app->_camera)
+    //     ->handleFramebufferResizeEvent(window, app->swapChainExtent.width,
+    //                                    app->swapChainExtent.height);
 }
 
 void VulkanEngine::mouseScrollCallback(GLFWwindow* window, double xoffset,
@@ -3976,7 +3982,9 @@ vkutils::GridPushConstants VulkanEngine::_grid_push_constants() const {
     constexpr float far = 0.1f;
 
     const auto view = this->_camera->getViewTransform();
-    const auto proj = this->_camera->getProjTransform(this->window);
+    const auto proj = this->_camera->getProjTransform(
+        this->swapChainExtent.width, this->swapChainExtent.height);
+
     // auto proj = glm::perspectiveRH_ZO(
     //     glm::radians(45.f),
     //     this->swapChainExtent.width /

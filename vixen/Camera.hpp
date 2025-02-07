@@ -57,6 +57,7 @@ class Camera {
 
     auto setProjectionType(ProjectionType type) -> void;
     auto setVFOV(float vFOV) -> void;
+    auto setFramebufferDimensions(uint32_t width, uint32_t height) -> void;
     auto setNearPlane(float nearPlane) -> void;
     auto setFarPlane(float farPlane) -> void;
 
@@ -79,16 +80,14 @@ class Camera {
      *
      * @param window[in] GLFW window to get framebuffer data from
      */
-    virtual auto getProjTransform(GLFWwindow* window) -> glm::mat4;
+    // virtual auto getProjTransform(GLFWwindow* window) -> glm::mat4;
 
     /**
-     * @brief Returns the correct projection transformation for a framebuffer of
-     * the specified dimensions.
-     *
-     * @param width[in] framebuffer width in pixels
-     * @param height[in] framebuffer height in pixels
+     * @brief Returns the correct projection transformation for the configured
+     * framebuffer.
      */
-    virtual auto getProjTransform(uint32_t width, uint32_t height) -> glm::mat4;
+    virtual auto getProjTransform(uint32_t framebufferWidth,
+                                  uint32_t framebufferHeight) -> glm::mat4;
 
   protected:
     /* Orientation Parameters ----------------------------------------------- */
@@ -116,6 +115,11 @@ class Camera {
 
     /** Vertical field of view; specified in radians. */
     float _vFOV = glm::half_pi<float>(); // 90 degrees
+
+    /** Dimensions of the framebuffer, used to calculate aspect ratio or
+     * orthographic view frustum. */
+    uint32_t _framebufferWidth = 1280;
+    uint32_t _framebufferHeight = 720;
 
     /** Near and far frustum clipping planes; swapped for better precision at
      * distance. */
