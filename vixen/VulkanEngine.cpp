@@ -335,6 +335,9 @@ vkutils::AllocatedImage VulkanEngine::get_depth_image() const {
 }
 
 void VulkanEngine::_update_scene() {
+    // start the clock!
+    const auto startTime = std::chrono::system_clock::now();
+
     // update model transforms for all meshes
     this->_mainDrawList.opaqueSurfaces.clear();
     this->_mainDrawList.transparentSurfaces.clear();
@@ -367,6 +370,14 @@ void VulkanEngine::_update_scene() {
     this->_sceneDataUBO.ambientColor = glm::vec4(.1f);
     this->_sceneDataUBO.sunlightColor = glm::vec4(1.f);
     this->_sceneDataUBO.sunlightDirection = glm::vec4(0.f, 1.f, 0.5f, 1.f);
+
+    // stop the clock!
+    const auto endTime = std::chrono::system_clock::now();
+
+    const auto elapsedMicroS =
+        std::chrono::duration_cast<std::chrono::microseconds>(endTime -
+                                                              startTime);
+    this->_engineStats.sceneUpdateTime = elapsedMicroS.count() / 1'000.0;
 }
 
 void VulkanEngine::initWindow(void) {
@@ -900,7 +911,7 @@ void VulkanEngine::_init_imgui() {
 
 void VulkanEngine::initCamera() {
     this->_camera = new FreeflyCamera();
-    this->_camera->initOrientation({10.f, 10.f, 10.f}, glm::vec3(0.f),
+    this->_camera->initOrientation({6.f, -0.1f, -6.f}, glm::vec3(0.f),
                                    {0.f, 1.f, 0.f});
     this->_camera->initFrustum(Camera::ProjectionType::PERSPECTIVE,
                                glm::half_pi<float>(), 1E4f, 1E-1f);
@@ -914,12 +925,25 @@ void VulkanEngine::initCamera() {
 void VulkanEngine::mainLoop(void) {
     // keep the window open, until it shouldn't be
     while (!glfwWindowShouldClose(this->window)) {
+        // start the clock!
+        const auto startTime = std::chrono::system_clock::now();
+
         glfwPollEvents();
 
         // imgui new frame
         ImGui_ImplVulkan_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
+
+        if (ImGui::Begin("Stats")) {
+            ImGui::Text("Frametime %f ms", this->_engineStats.frameTime);
+            ImGui::Text("Draw time %f ms", this->_engineStats.meshDrawTime);
+            ImGui::Text("Update time %f ms",
+                        this->_engineStats.sceneUpdateTime);
+            ImGui::Text("Triangles %i", this->_engineStats.triangleCount);
+            ImGui::Text("Draw calls %i", this->_engineStats.drawcallCount);
+        }
+        ImGui::End();
 
         // ImGui window to control push constants
         if (ImGui::Begin("Controls")) {
@@ -998,6 +1022,15 @@ void VulkanEngine::mainLoop(void) {
             this->framebufferResized = false;
             this->recreateSwapChain();
         }
+
+        // stop the clock!
+        const auto endTime = std::chrono::system_clock::now();
+
+        // measure as us, multiply to ms (gives us 3 decimal places)
+        const auto elapsedMicroS =
+            std::chrono::duration_cast<std::chrono::microseconds>(endTime -
+                                                                  startTime);
+        this->_engineStats.frameTime = elapsedMicroS.count() / 1'000.0;
     }
 }
 
@@ -1154,8 +1187,11 @@ void VulkanEngine::mouseMoveCallback(GLFWwindow* window, double xpos,
     const auto app =
         static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
 
-    dynamic_cast<FreeflyCamera*>(app->_camera)
-        ->handleMouseMoveEvent(window, xpos, ypos);
+    // let ImGui capture the mouse when user is dragging windows around
+    if (!ImGui::GetIO().WantCaptureMouse) {
+        dynamic_cast<FreeflyCamera*>(app->_camera)
+            ->handleMouseMoveEvent(window, xpos, ypos);
+    }
 
     // if (app->mouseLeftButtonState == GLFW_PRESS) {
     //     int viewPortWidth = 0, viewPortHeight = 0;
@@ -4064,6 +4100,11 @@ void VulkanEngine::_draw_background(const VkCommandBuffer commandBuffer) {
 }
 
 auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
+    // reset counters, start clock
+    const auto startTime = std::chrono::system_clock::now();
+    this->_engineStats.drawcallCount = 0;
+    this->_engineStats.triangleCount = 0;
+
     // begin a render pass attached to our staging image
     VkRenderingAttachmentInfo colorAttachment{};
     colorAttachment = {
@@ -4225,6 +4266,10 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
                                sizeof(pushConstants), &pushConstants);
 
             vkCmdDrawIndexed(commandBuffer, idxCount, 1, firstIdx, 0, 0);
+
+            // count triangles, draw calls
+            ++this->_engineStats.drawcallCount;
+            this->_engineStats.triangleCount += obj.idxCount / 3;
         };
 
         // draw all the opaque surfaces first to avoid depth buffer glitches
@@ -4251,6 +4296,14 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
     //                  this->_testMeshes.at(0)->surfaces.at(0).startIdx, 0, 0);
 
     vkCmdEndRendering(commandBuffer);
+
+    // stop the clock!
+    const auto endTime = std::chrono::system_clock::now();
+
+    const auto elapsedMicroS =
+        std::chrono::duration_cast<std::chrono::microseconds>(endTime -
+                                                              startTime);
+    this->_engineStats.meshDrawTime = elapsedMicroS.count() / 1'000.0;
 }
 
 void VulkanEngine::_draw_grid(const VkCommandBuffer commandBuffer) const {

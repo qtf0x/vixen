@@ -88,7 +88,7 @@ auto FreeflyCamera::update() -> void {
     // account for fluctuations in engine speed.
     this->setPosition(this->_pos +
                       glm::vec3(this->getRotationMtx() *
-                                glm::vec4(this->_velocity * 0.5f, 0.f)));
+                                glm::vec4(this->_velocity * 0.01f, 0.f)));
 }
 
 auto FreeflyCamera::getRotationMtx() const -> glm::mat4 {

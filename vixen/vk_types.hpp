@@ -42,6 +42,14 @@
 
 namespace vxn::vkutils {
 
+struct EngineStats {
+    float frameTime = 0.f;
+    uint32_t triangleCount = 0;
+    uint32_t drawcallCount = 0;
+    float sceneUpdateTime = 0.f;
+    float meshDrawTime = 0.f;
+};
+
 /**
  * Holds data structures that are duplicated per frame in flight.
  */

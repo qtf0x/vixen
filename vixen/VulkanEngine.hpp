@@ -77,6 +77,8 @@ class VulkanEngine {
     vkutils::AllocatedImage get_depth_image() const;
 
   private:
+    vkutils::EngineStats _engineStats = {};
+
     std::vector<std::shared_ptr<vkutils::Mesh>> _testMeshes;
     bool _meshLoaded = false;
     std::unordered_set<std::filesystem::path> _glbFiles;
