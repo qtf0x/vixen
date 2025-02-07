@@ -66,6 +66,8 @@ class VulkanEngine {
 
     auto getGlobalAllocator() const -> VmaAllocator;
 
+    auto getQueueFamilies() const -> vkutils::QueueFamilyIndices;
+
     vkutils::ObjectManager& get_global_manager();
 
     VkDescriptorSetLayout get_scene_layout() const;

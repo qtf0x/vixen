@@ -13,6 +13,7 @@
 #include "scene_graph/MeshNode.hpp"
 #include "vk_builders/BufferBuilder.hpp"
 #include "vk_builders/SamplerBuilder.hpp"
+#include "vk_builders/TextureBuilder.hpp"
 
 #include <stb/stb_image.h>
 
@@ -108,8 +109,20 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
     // be sure to load in dependency order: textures, materials, meshes
 
     // load textures
-    for (auto& texture : asset->images) {
-        tmpTextures.push_back(engine->getErrorTexture()); // TODO
+    for (auto& loadedTexture : asset->images) {
+        const auto texture =
+            this->_loadImage(engine, asset.get(), loadedTexture);
+
+        if (!texture.has_value()) {
+            std::print(std::cerr, "Failed to load texture \"{}\"\n",
+                       loadedTexture.name);
+        } else {
+            std::print(std::clog, "Loaded texture \"{}\"\n",
+                       loadedTexture.name);
+        }
+
+        // show the error texture for any that fail to load
+        tmpTextures.push_back(texture.value_or(engine->getErrorTexture()));
     }
 
     // create one giant buffer to hold all material data
@@ -412,27 +425,62 @@ auto SceneLoader::cleanup() -> void { this->_manager.flush(); }
 
 /* Private Helpers ---------------------------------------------------------- */
 
-auto SceneLoader::_loadImage(VulkanEngine* engine, const fastgltf::Asset& asset,
+auto SceneLoader::_loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
                              const fastgltf::Image& image)
     -> std::optional<vkutils::AllocatedImage> {
-    vkutils::AllocatedImage newImage = {};
+    auto builder =
+        vkutils::TextureBuilder(
+            engine->get_logical_device(), engine->get_physical_device(),
+            engine->getGlobalAllocator(),
+            [engine]<typename T0, typename T1>(T0&& type, T1&& cmdBuffer) {
+                engine->immediate_submit(std::forward<T0>(type),
+                                         std::forward<T1>(cmdBuffer));
+            },
+            engine->getQueueFamilies())
+            .managed_by(this->_manager);
 
-    int width = 0;
-    int height = 0;
-    int numChannels = 0;
+    std::visit(
+        fastgltf::visitor{
+            // load from external file
+            [&](fastgltf::sources::URI& file) {
+                assert(file.fileByteOffset == 0); // don't support offset
+                assert(file.uri.isLocalPath());   // only local files
 
-    // std::visit(fastgltf::visitor{
-    //                []() {},
-    //                []() {},
-    //                []() {},
-    //            },
-    //            image.data);
+                builder = builder.from_file(file.uri.fspath());
+            },
 
-    if (newImage.image == VK_NULL_HANDLE) {
+            // already loaded (as with LoadExternalImages
+            [&](fastgltf::sources::Array& vec) {
+                builder = builder.from_buffer(vec.bytes, 0, vec.bytes.size());
+            },
+
+            // load from BufferView (embedded in binary GLB file)
+            [&](fastgltf::sources::BufferView view) {
+                auto& bufferView = asset.bufferViews.at(view.bufferViewIndex);
+                auto& buffer = asset.buffers.at(bufferView.bufferIndex);
+
+                // we use LoadExternalBuffers, so that's all we care abt
+                std::visit(
+                    fastgltf::visitor{
+                        [](auto& arg) { /* catch other variant types */ },
+                        [&](fastgltf::sources::Array& vec) {
+                            builder = builder.from_buffer(
+                                vec.bytes, bufferView.byteOffset,
+                                bufferView.byteLength);
+                        }},
+                    buffer.data);
+            },
+
+            [](auto& arg) { /* catch other variant types*/ },
+
+        },
+        image.data);
+
+    if (!builder.hasSource()) {
         return {};
     }
 
-    return newImage;
+    return builder.build();
 }
 
 auto SceneLoader::_splitFilterMipmapMode(const fastgltf::Filter filter)

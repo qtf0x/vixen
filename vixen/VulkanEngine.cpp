@@ -314,6 +314,10 @@ auto VulkanEngine::getGlobalAllocator() const -> VmaAllocator {
     return this->allocator;
 }
 
+auto VulkanEngine::getQueueFamilies() const -> vkutils::QueueFamilyIndices {
+    return this->queueFamilies;
+}
+
 vkutils::ObjectManager& VulkanEngine::get_global_manager() {
     return this->_globalObjects;
 }
@@ -333,6 +337,7 @@ vkutils::AllocatedImage VulkanEngine::get_depth_image() const {
 void VulkanEngine::_update_scene() {
     // update model transforms for all meshes
     this->_mainDrawList.opaqueSurfaces.clear();
+    this->_mainDrawList.transparentSurfaces.clear();
     this->_currentScene->draw(
         glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
         this->_mainDrawList);
@@ -4178,15 +4183,16 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
 
     { // draw all the surfaces provided by the scene graph
-        std::array descSets = {
-            sceneDataDescriptorSet,
-            static_cast<VkDescriptorSet>(VK_NULL_HANDLE),
-        };
+        auto drawSurface = [&](const sg::RenderObject obj) {
+            std::array descSets = {
+                sceneDataDescriptorSet,
+                static_cast<VkDescriptorSet>(VK_NULL_HANDLE),
+            };
 
-        // TODO: Probably shouldn't re-bind data every draw...
-        for (const auto& [idxCount, firstIdx, idxBuffer, vtxBufferAddr,
-                          material, transform] :
-             this->_mainDrawList.opaqueSurfaces) {
+            // TODO: Probably shouldn't re-bind data every draw...
+            const auto [idxCount, firstIdx, idxBuffer, vtxBufferAddr, material,
+                        transform] = obj;
+
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                               material->matPipeline->pipeline);
 
@@ -4211,6 +4217,14 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
                                sizeof(pushConstants), &pushConstants);
 
             vkCmdDrawIndexed(commandBuffer, idxCount, 1, firstIdx, 0, 0);
+        };
+
+        // draw all the opaque surfaces first to avoid depth buffer glitches
+        for (auto& surface : this->_mainDrawList.opaqueSurfaces) {
+            drawSurface(surface);
+        }
+        for (auto& surface : this->_mainDrawList.transparentSurfaces) {
+            drawSurface(surface);
         }
     }
 

@@ -25,6 +25,7 @@ struct RenderObject {
 
 struct DrawList {
     std::vector<RenderObject> opaqueSurfaces;
+    std::vector<RenderObject> transparentSurfaces;
 };
 
 }

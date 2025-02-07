@@ -21,19 +21,21 @@ class TextureBuilder {
   public:
     // TODO: NEED to move queue/submission facilities to GPUDevice class.
     explicit TextureBuilder(
-        VkDevice device,
-        VkPhysicalDevice physicalDevice,
+        VkDevice device, VkPhysicalDevice physicalDevice,
         VmaAllocator allocator,
         std::function<void(CommandType,
                            std::function<void(VkCommandBuffer)>&&)>&& immSubmit,
         const QueueFamilyIndices& queueFamilies);
+
+    bool hasSource() const;
 
     AllocatedImage build();
 
     TextureBuilder& managed_by(ObjectManager& manager);
 
     TextureBuilder& from_file(const std::filesystem::path& file);
-    // TextureBuilder& from_buffer(VkBuffer pixelBuffer);
+    TextureBuilder& from_buffer(std::span<const std::byte> bytes,
+                                std::size_t offset, std::size_t length);
     TextureBuilder& solid_color(const glm::vec4& color);
     TextureBuilder& pattern_checkerboard(const glm::vec4& color = {1.f, 0.f,
                                                                    1.f, 1.f});
@@ -56,6 +58,9 @@ class TextureBuilder {
     TextureSource _source = static_cast<TextureSource>(0);
 
     std::filesystem::path _file;
+    std::vector<std::byte> _bytes;
+    std::size_t _byteOffset = 0;
+    std::size_t _byteLength = 0;
     glm::vec4 _color{0.f};
     AllocatedBuffer _pixelBuffer = {};
 
@@ -69,6 +74,7 @@ class TextureBuilder {
     void _upload_data(const void* data);
 
     void _load_from_file();
+    void _load_from_buffer();
     void _load_solid_color();
     void _generate_checkerboard();
     void _generate_mip_maps(const AllocatedImage& texture);

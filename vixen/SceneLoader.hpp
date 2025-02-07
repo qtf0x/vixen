@@ -40,7 +40,7 @@ class SceneLoader {
   private:
     vkutils::ObjectManager _manager = {};
 
-    auto _loadImage(VulkanEngine* engine, const fastgltf::Asset& asset,
+    auto _loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
                     const fastgltf::Image& image)
         -> std::optional<vkutils::AllocatedImage>;
 
