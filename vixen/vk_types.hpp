@@ -122,7 +122,7 @@ struct AllocatedBuffer {
     VmaAllocation allocation = nullptr;
     VmaAllocationInfo allocationInfo = {};
 
-    VkDeviceAddress get_device_address(const VkDevice device) {
+    VkDeviceAddress get_device_address(VkDevice const device) const {
         const VkBufferDeviceAddressInfo addrInfo = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
             .buffer = this->buffer,
