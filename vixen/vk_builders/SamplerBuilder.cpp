@@ -70,6 +70,11 @@ SamplerBuilder& SamplerBuilder::mipmap_linear() {
     return *this;
 }
 
+SamplerBuilder& SamplerBuilder::mipmap_mode(const VkSamplerMipmapMode mode) {
+    this->_createInfo.mipmapMode = mode;
+    return *this;
+}
+
 SamplerBuilder&
 SamplerBuilder::address_modes(const VkSamplerAddressMode modeU,
                               const VkSamplerAddressMode modeV,

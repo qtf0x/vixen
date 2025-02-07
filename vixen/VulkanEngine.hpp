@@ -51,7 +51,20 @@ class VulkanEngine {
     upload_mesh(std::span<const uint32_t> indices,
                 std::span<const vkutils::Vertex> vertices);
 
+    auto
+    uploadMaterial(vkutils::MaterialPass passType,
+                   const GLTFMetallicRoughness::Resources& resources,
+                   vkutils::DescriptorAllocatorGrowable& descriptorAllocator)
+        -> vkutils::MaterialInstance;
+
     VkDevice get_logical_device() const;
+    VkPhysicalDevice get_physical_device() const;
+
+    auto getErrorTexture() const -> vkutils::AllocatedImage;
+    auto getDefaultTexture() const -> vkutils::AllocatedImage;
+    auto getDefaultSampler() const -> VkSampler;
+
+    auto getGlobalAllocator() const -> VmaAllocator;
 
     vkutils::ObjectManager& get_global_manager();
 
@@ -68,8 +81,13 @@ class VulkanEngine {
     std::filesystem::path _selectedGlb;
 
     // scene graph constructs
+    SceneLoader _sceneLoader = {};
     sg::DrawList _mainDrawList = {};
     std::unordered_map<std::string, std::shared_ptr<sg::Node>> _loadedNodes;
+
+    std::unordered_map<std::filesystem::path, std::shared_ptr<LoadedGLTF>>
+        _loadedScenes;
+    std::shared_ptr<LoadedGLTF> _currentScene = {};
 
     void _update_scene();
 

@@ -9,6 +9,8 @@
 
 #include "Node.hpp"
 
+#include <cstring>
+
 namespace vxn::sg {
 
 void Node::draw(const glm::mat4 topMtx, DrawList& draws) {
@@ -20,8 +22,20 @@ void Node::draw(const glm::mat4 topMtx, DrawList& draws) {
     }
 }
 
-void Node::set_model_transform(const glm::mat4 transform) {
+void Node::setModelTransform(const glm::mat4 transform) {
     this->_modelTransform = transform;
+}
+
+auto Node::setParent(const std::weak_ptr<Node>& parent) -> void {
+    this->_parent = parent;
+}
+
+auto Node::addChild(const std::shared_ptr<Node>& child) -> void {
+    this->_children.push_back(child);
+}
+
+auto Node::getParent() const -> std::weak_ptr<Node> {
+    return this->_parent;
 }
 
 } // namespace vxn::sg

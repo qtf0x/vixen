@@ -22,7 +22,12 @@ class Node : public IRenderable {
   public:
     void draw(glm::mat4 topMtx, DrawList& draws) override;
 
-    void set_model_transform(glm::mat4 transform);
+    void setModelTransform(glm::mat4 transform);
+    auto setParent(const std::weak_ptr<Node>& parent) -> void;
+
+    auto addChild(const std::shared_ptr<Node>& child) -> void;
+
+    auto getParent() const -> std::weak_ptr<Node>;
 
   protected:
     std::weak_ptr<Node> _parent; // avoids dependency cycle

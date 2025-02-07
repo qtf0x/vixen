@@ -281,8 +281,37 @@ VulkanEngine::upload_mesh(const std::span<const uint32_t> indices,
     return mesh;
 }
 
+auto VulkanEngine::uploadMaterial(
+    const vkutils::MaterialPass passType,
+    const GLTFMetallicRoughness::Resources& resources,
+    vkutils::DescriptorAllocatorGrowable& descriptorAllocator)
+    -> vkutils::MaterialInstance {
+    return this->_metalRoughMaterial.create_material(
+        this->logicalDevice, passType, resources, descriptorAllocator);
+}
+
 VkDevice VulkanEngine::get_logical_device() const {
     return this->logicalDevice;
+}
+
+VkPhysicalDevice VulkanEngine::get_physical_device() const {
+    return this->physicalDevice;
+}
+
+auto VulkanEngine::getErrorTexture() const -> vkutils::AllocatedImage {
+    return this->_errorTexture;
+}
+
+auto VulkanEngine::getDefaultTexture() const -> vkutils::AllocatedImage {
+    return this->_defaultTextureWhite;
+}
+
+auto VulkanEngine::getDefaultSampler() const -> VkSampler {
+    return this->_defaultSamplerLinear;
+}
+
+auto VulkanEngine::getGlobalAllocator() const -> VmaAllocator {
+    return this->allocator;
 }
 
 vkutils::ObjectManager& VulkanEngine::get_global_manager() {
@@ -304,14 +333,17 @@ vkutils::AllocatedImage VulkanEngine::get_depth_image() const {
 void VulkanEngine::_update_scene() {
     // update model transforms for all meshes
     this->_mainDrawList.opaqueSurfaces.clear();
+    this->_currentScene->draw(
+        glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
+        this->_mainDrawList);
 
-    for (const auto& node : this->_loadedNodes | std::views::values) {
-        node->draw(glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
-                   this->_mainDrawList);
-    }
+    // for (const auto& node : this->_loadedNodes | std::views::values) {
+    //     node->draw(glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
+    //                this->_mainDrawList);
+    // }
 
     // update scene data
-    static_cast<FreeflyCamera*>(this->_camera)->update();
+    dynamic_cast<FreeflyCamera*>(this->_camera)->update();
     this->_sceneDataUBO.view = this->_camera->getViewTransform();
     this->_sceneDataUBO.proj = this->_camera->getProjTransform(this->window);
 
@@ -966,6 +998,8 @@ void VulkanEngine::mainLoop(void) {
 void VulkanEngine::cleanup(void) {
     // wait for all operations to finish before shutting down
     vkDeviceWaitIdle(this->logicalDevice);
+
+    this->_sceneLoader.cleanup(); // destroy cached scene data
 
     // free framebuffers, image views, depth buffer, and swap chain
     this->cleanupSwapChain();
@@ -3337,37 +3371,50 @@ void VulkanEngine::copy_buffer_to_buffer(const VkCommandBuffer commandBuffer,
 }
 
 void VulkanEngine::loadModel(const std::filesystem::path& file) {
-    const auto meshes = SceneLoader::load_gltf_from_file(
-        file,
-        [this](const std::span<const uint32_t> indices,
-               const std::span<const vkutils::Vertex> vertices)
-            -> vkutils::GPUMeshBuffers {
-            return this->upload_mesh(indices, vertices);
-        });
-    if (!meshes.has_value()) {
-        throw std::runtime_error("Failed to load glTF meshes!");
+    if (!this->_loadedScenes.contains(file)) {
+        this->_loadedScenes[file] =
+            this->_sceneLoader.loadGLTF(this, file).value_or(nullptr);
     }
 
-    this->_testMeshes = meshes.value();
-    this->_meshLoaded = true;
-
-    // put meshes in nodes
-    this->_loadedNodes.clear();
-    for (const auto& mesh : this->_testMeshes) {
-        auto newNode = std::make_shared<sg::MeshNode>();
-
-        newNode->set_mesh(mesh);
-        newNode->set_model_transform(glm::mat4(1.f));
-
-        // multiple surfaces can refer to the same material, hence the pointers
-        for (auto& surface : newNode->get_mesh()->surfaces) {
-            surface.material = std::make_shared<vkutils::MaterialInstance>(
-                this->_defaultMaterial);
-        }
-
-        // we don't want ownership of this node, give it to the hashmap
-        this->_loadedNodes[mesh->name] = std::move(newNode);
+    if (!this->_loadedScenes.at(file)) {
+        throw std::runtime_error(std::format(
+            "Failed to load or cache glTF file: {}", file.string()));
     }
+
+    this->_currentScene = this->_loadedScenes.at(file);
+
+    // const auto meshes = SceneLoader::load_gltf_from_file(
+    //     file,
+    //     [this](const std::span<const uint32_t> indices,
+    //            const std::span<const vkutils::Vertex> vertices)
+    //         -> vkutils::GPUMeshBuffers {
+    //         return this->upload_mesh(indices, vertices);
+    //     });
+    //
+    // if (!meshes.has_value()) {
+    //     throw std::runtime_error("Failed to load glTF meshes!");
+    // }
+    //
+    // this->_testMeshes = meshes.value();
+    // this->_meshLoaded = true;
+    //
+    // // put meshes in nodes
+    // this->_loadedNodes.clear();
+    // for (const auto& mesh : this->_testMeshes) {
+    //     auto newNode = std::make_shared<sg::MeshNode>();
+    //
+    //     newNode->set_mesh(mesh);
+    //     newNode->setModelTransform(glm::mat4(1.f));
+    //
+    //     // multiple surfaces can refer to the same material, hence the
+    //     pointers for (auto& surface : newNode->get_mesh()->surfaces) {
+    //         surface.material = std::make_shared<vkutils::MaterialInstance>(
+    //             this->_defaultMaterial);
+    //     }
+    //
+    //     // we don't want ownership of this node, give it to the hashmap
+    //     this->_loadedNodes[mesh->name] = std::move(newNode);
+    // }
 }
 
 void VulkanEngine::createVertexBuffer(void) {
