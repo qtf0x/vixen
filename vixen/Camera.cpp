@@ -132,11 +132,13 @@ auto vxn::Camera::getProjTransform(const uint32_t framebufferWidth,
                                       this->_nearPlane, this->_farPlane);
             break;
         case ProjectionType::ORTHOGRAPHIC:
-            const auto hw = widthF / 2.f;
-            const auto hh = heightF / 2.f;
+            // const auto hw = widthF / 256.f;
+            // const auto hh = heightF / 256.f;
+            const auto hw = 1.f;
+            const auto hh = 1.f;
 
             this->_projectionTransform = glm::orthoRH_ZO(
-                -hw, hw, hh, -hh, this->_nearPlane, this->_farPlane);
+                -hw, hw, -hh, hh, this->_nearPlane, this->_farPlane);
             break;
         }
 
