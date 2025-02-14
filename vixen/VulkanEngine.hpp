@@ -79,6 +79,10 @@ class VulkanEngine {
   private:
     vkutils::EngineStats _engineStats = {};
 
+    bool _drawGrid = true;
+    Camera::ProjectionType _cameraProjection =
+        Camera::ProjectionType::PERSPECTIVE;
+
     std::vector<std::shared_ptr<vkutils::Mesh>> _testMeshes;
     bool _meshLoaded = false;
     std::unordered_set<std::filesystem::path> _glbFiles;

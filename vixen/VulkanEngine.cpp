@@ -351,7 +351,10 @@ void VulkanEngine::_update_scene() {
     // }
 
     // update scene data
-    dynamic_cast<FreeflyCamera*>(this->_camera)->update();
+    const auto cam = dynamic_cast<FreeflyCamera*>(this->_camera);
+    cam->setProjectionType(this->_cameraProjection);
+    cam->update();
+
     this->_sceneDataUBO.view = this->_camera->getViewTransform();
     this->_sceneDataUBO.proj = this->_camera->getProjTransform(
         this->swapChainExtent.width, this->swapChainExtent.height);
@@ -574,43 +577,43 @@ void VulkanEngine::_init_default_data() {
             .build();
 
     /* -- Create default material -- */
-    {
-        GLTFMetallicRoughness::Resources matResources = {
-            // default the descriptors
-            .colorImage = this->_defaultTextureWhite,
-            .colorSampler = this->_defaultSamplerLinear,
-            .metalRoughImage = this->_defaultTextureWhite,
-            .metalRoughSampler = this->_defaultSamplerLinear,
-        };
-
-        // create UBO for material constants
-        const auto [buffer, allocation, allocationInfo] =
-            vkutils::BufferBuilder(this->allocator)
-                .size(sizeof(GLTFMetallicRoughness::ConstantsUBO))
-                .usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
-                .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
-                .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
-                .managed_by(this->_globalObjects)
-                .build();
-
-        // write defaults to buffer
-        const auto bufferData =
-            static_cast<GLTFMetallicRoughness::ConstantsUBO*>(
-                allocationInfo.pMappedData);
-        bufferData->colorFactors = glm::vec4{1.f, 1.f, 1.f, 1.f};
-        bufferData->metalRoughFactors = {1.f, 0.f, 5.f, 0.f};
-
-        vmaFlushAllocation(this->allocator, allocation, allocationInfo.offset,
-                           allocationInfo.size);
-
-        // wire buffer to material
-        matResources.uniformBuffer = buffer;
-        matResources.uniformBufferOffset = 0;
-
-        this->_defaultMaterial = this->_metalRoughMaterial.create_material(
-            this->logicalDevice, vkutils::MaterialPass::OPAQUE, matResources,
-            this->_globalDescriptorAllocator);
-    }
+    // {
+    //     GLTFMetallicRoughness::Resources matResources = {
+    //         // default the descriptors
+    //         .colorImage = this->_defaultTextureWhite,
+    //         .colorSampler = this->_defaultSamplerLinear,
+    //         .metalRoughImage = this->_defaultTextureWhite,
+    //         .metalRoughSampler = this->_defaultSamplerLinear,
+    //     };
+    //
+    //     // create UBO for material constants
+    //     const auto [buffer, allocation, allocationInfo] =
+    //         vkutils::BufferBuilder(this->allocator)
+    //             .size(sizeof(GLTFMetallicRoughness::ConstantsUBO))
+    //             .usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
+    //             .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
+    //             .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
+    //             .managed_by(this->_globalObjects)
+    //             .build();
+    //
+    //     // write defaults to buffer
+    //     const auto bufferData =
+    //         static_cast<GLTFMetallicRoughness::ConstantsUBO*>(
+    //             allocationInfo.pMappedData);
+    //     bufferData->colorFactors = glm::vec4{1.f, 1.f, 1.f, 1.f};
+    //     bufferData->metalRoughFactors = {1.f, 0.f, 5.f, 0.f};
+    //
+    //     vmaFlushAllocation(this->allocator, allocation, allocationInfo.offset,
+    //                        allocationInfo.size);
+    //
+    //     // wire buffer to material
+    //     matResources.uniformBuffer = buffer;
+    //     matResources.uniformBufferOffset = 0;
+    //
+    //     this->_defaultMaterial = this->_metalRoughMaterial.create_material(
+    //         this->logicalDevice, vkutils::MaterialPass::OPAQUE, matResources,
+    //         this->_globalDescriptorAllocator);
+    // }
 }
 
 void VulkanEngine::_configureDescriptors() {
@@ -948,11 +951,27 @@ void VulkanEngine::mainLoop(void) {
         // ImGui window to control push constants
         if (ImGui::Begin("Controls")) {
             ImGui::SliderFloat("Render Scale", &this->_renderScale, 0.3f, 1.f);
+            ImGui::SliderFloat("Model Scale", &this->_modelScale, 0.1f, 100.f);
+
+            ImGui::Checkbox("Infinite grid", &this->_drawGrid);
+
+            ImGui::Spacing();
+            ImGui::Text("Camera projection technique:");
+            ImGui::RadioButton(
+                "Perspective", reinterpret_cast<int*>(&this->_cameraProjection),
+                static_cast<int>(Camera::ProjectionType::PERSPECTIVE));
+            ImGui::SameLine();
+            ImGui::RadioButton(
+                "Orthographic",
+                reinterpret_cast<int*>(&this->_cameraProjection),
+                static_cast<int>(Camera::ProjectionType::ORTHOGRAPHIC));
+            ImGui::Spacing();
 
             // enumerate model files
             for (const auto& entry :
                  std::filesystem::directory_iterator("assets/models/")) {
-                if (entry.path().extension() == ".glb") {
+                if (entry.path().extension() == ".glb" ||
+                    entry.path().extension() == ".gltf") {
                     this->_glbFiles.insert(entry.path());
                 }
             }
@@ -987,20 +1006,19 @@ void VulkanEngine::mainLoop(void) {
                 ImGui::EndCombo();
             }
 
-            ImGui::InputFloat("Model Scale", &this->_modelScale);
-
-            auto& selected =
-                this->_backgroundEffects.at(this->_currentBackgroundEffect);
-
-            ImGui::Text("Selected effect:", selected.name);
-
-            ImGui::SliderInt("Effect Index", &this->_currentBackgroundEffect, 0,
-                             this->_backgroundEffects.size() - 1);
-
-            ImGui::InputFloat4("data1", (float*)&selected.data.data1);
-            ImGui::InputFloat4("data2", (float*)&selected.data.data2);
-            ImGui::InputFloat4("data3", (float*)&selected.data.data3);
-            ImGui::InputFloat4("data4", (float*)&selected.data.data4);
+            // auto& selected =
+            //     this->_backgroundEffects.at(this->_currentBackgroundEffect);
+            //
+            // ImGui::Text("Selected effect:", selected.name);
+            //
+            // ImGui::SliderInt("Effect Index", &this->_currentBackgroundEffect,
+            // 0,
+            //                  this->_backgroundEffects.size() - 1);
+            //
+            // ImGui::InputFloat4("data1", (float*)&selected.data.data1);
+            // ImGui::InputFloat4("data2", (float*)&selected.data.data2);
+            // ImGui::InputFloat4("data3", (float*)&selected.data.data3);
+            // ImGui::InputFloat4("data4", (float*)&selected.data.data4);
         }
         ImGui::End();
 
@@ -3872,7 +3890,10 @@ void VulkanEngine::recordDynamicCommandBuffer(
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 
     this->_draw_geometry(commandBuffer);
-    this->_draw_grid(commandBuffer);
+
+    if (this->_drawGrid) {
+        this->_draw_grid(commandBuffer);
+    }
 
     /* -- Copy Staging Image to Swapchain -- */
 
