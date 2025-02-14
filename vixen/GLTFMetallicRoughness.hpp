@@ -23,7 +23,7 @@ class GLTFMetallicRoughness {
         // used to multiply the color image
         alignas(16) glm::vec4 colorFactors = glm::vec4{0.f};
 
-        // has metallic and rough parameters in R and B, respectively
+        // has roughness and metalness parameters in G and B, respectively
         alignas(16) glm::vec4 metalRoughFactors = glm::vec4{0.f};
     };
 
@@ -34,6 +34,12 @@ class GLTFMetallicRoughness {
 
         vkutils::AllocatedImage metalRoughImage = {};
         VkSampler metalRoughSampler = VK_NULL_HANDLE;
+
+        vkutils::AllocatedImage occlusionImage = {};
+        VkSampler occlusionSampler = VK_NULL_HANDLE;
+
+        vkutils::AllocatedImage normalImage = {};
+        VkSampler normalSampler = VK_NULL_HANDLE;
 
         VkBuffer uniformBuffer = VK_NULL_HANDLE;
         uint32_t uniformBufferOffset = 0;

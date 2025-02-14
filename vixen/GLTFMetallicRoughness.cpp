@@ -43,6 +43,10 @@ void GLTFMetallicRoughness::build_pipelines(VulkanEngine* const engine) {
             .add_binding(2, VK_DESCRIPTOR_TYPE_SAMPLER)
             .add_binding(3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) // metal-rough
             .add_binding(4, VK_DESCRIPTOR_TYPE_SAMPLER)
+            .add_binding(5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) // occlusion
+            .add_binding(6, VK_DESCRIPTOR_TYPE_SAMPLER)
+            .add_binding(7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) // normals
+            .add_binding(8, VK_DESCRIPTOR_TYPE_SAMPLER)
             .managed_by(engine->get_global_manager())
             .build();
 
@@ -133,6 +137,22 @@ vkutils::MaterialInstance GLTFMetallicRoughness::create_material(
     this->_descriptorWriter.write_image(
         4, VK_NULL_HANDLE, resources.metalRoughSampler,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_DESCRIPTOR_TYPE_SAMPLER);
+
+    this->_descriptorWriter.write_image(
+        5, resources.occlusionImage.imageView, VK_NULL_HANDLE,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+    this->_descriptorWriter.write_image(
+        6, VK_NULL_HANDLE, resources.occlusionSampler,
+        VK_IMAGE_LAYOUT_UNDEFINED, VK_DESCRIPTOR_TYPE_SAMPLER);
+
+    this->_descriptorWriter.write_image(
+        7, resources.normalImage.imageView, VK_NULL_HANDLE,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+    this->_descriptorWriter.write_image(
+        8, VK_NULL_HANDLE, resources.normalSampler, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_DESCRIPTOR_TYPE_SAMPLER);
 
     this->_descriptorWriter.update_set(device, matInstance.descriptorSet);
 

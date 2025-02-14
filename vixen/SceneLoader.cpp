@@ -163,9 +163,9 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                     },
                 .metalRoughFactors =
                     {
-                        loadedMaterial.pbrData.metallicFactor,
-                        loadedMaterial.pbrData.roughnessFactor,
                         0,
+                        loadedMaterial.pbrData.roughnessFactor,
+                        loadedMaterial.pbrData.metallicFactor,
                         0,
                     },
             };
@@ -177,6 +177,12 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
 
                 .metalRoughImage = engine->getDefaultTexture(),
                 .metalRoughSampler = engine->getDefaultSampler(),
+
+                .occlusionImage = engine->getDefaultTexture(),
+                .occlusionSampler = engine->getDefaultSampler(),
+
+                .normalImage = engine->getDefaultTexture(),
+                .normalSampler = engine->getDefaultSampler(),
 
                 // careful - offset into large buffer!
                 .uniformBuffer = scene->getMaterialBuffer().buffer,
@@ -195,6 +201,43 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                 resources.colorImage =
                     tmpTextures[loadedTexture.imageIndex.value()];
                 resources.colorSampler =
+                    scene->getSampler(loadedTexture.samplerIndex.value());
+            }
+
+            if (loadedMaterial.pbrData.metallicRoughnessTexture.has_value()) {
+                const auto loadedTexture =
+                    asset->textures[loadedMaterial.pbrData
+                                        .metallicRoughnessTexture.value()
+                                        .textureIndex];
+
+                // we already loaded textures and samplers, just reference them
+                resources.metalRoughImage =
+                    tmpTextures[loadedTexture.imageIndex.value()];
+                resources.metalRoughSampler =
+                    scene->getSampler(loadedTexture.samplerIndex.value());
+            }
+
+            if (loadedMaterial.occlusionTexture.has_value()) {
+                const auto loadedTexture =
+                    asset->textures[loadedMaterial.occlusionTexture.value()
+                                        .textureIndex];
+
+                // we already loaded textures and samplers, just reference them
+                resources.occlusionImage =
+                    tmpTextures[loadedTexture.imageIndex.value()];
+                resources.occlusionSampler =
+                    scene->getSampler(loadedTexture.samplerIndex.value());
+            }
+
+            if (loadedMaterial.normalTexture.has_value()) {
+                const auto loadedTexture =
+                    asset->textures[loadedMaterial.normalTexture.value()
+                                        .textureIndex];
+
+                // we already loaded textures and samplers, just reference them
+                resources.normalImage =
+                    tmpTextures[loadedTexture.imageIndex.value()];
+                resources.normalSampler =
                     scene->getSampler(loadedTexture.samplerIndex.value());
             }
 
@@ -442,15 +485,15 @@ auto SceneLoader::_loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
     std::visit(
         fastgltf::visitor{
             // load from external file
-            [&](fastgltf::sources::URI& file) {
+            [&](fastgltf::sources::URI file) {
                 assert(file.fileByteOffset == 0); // don't support offset
                 assert(file.uri.isLocalPath());   // only local files
 
                 builder = builder.from_file(file.uri.fspath());
             },
 
-            // already loaded (as with LoadExternalImages
-            [&](fastgltf::sources::Array& vec) {
+            // already loaded (as with LoadExternalImages)
+            [&](fastgltf::sources::Array vec) {
                 builder = builder.from_buffer(vec.bytes, 0, vec.bytes.size());
             },
 
@@ -462,17 +505,27 @@ auto SceneLoader::_loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
                 // we use LoadExternalBuffers, so that's all we care abt
                 std::visit(
                     fastgltf::visitor{
-                        [](auto& arg) { /* catch other variant types */ },
                         [&](fastgltf::sources::Array& vec) {
                             builder = builder.from_buffer(
                                 vec.bytes, bufferView.byteOffset,
                                 bufferView.byteLength);
-                        }},
+                        },
+
+                        [](auto& arg) {
+                            /* catch other variant types */
+                            std::print(
+                                std::cerr,
+                                "Could not resolve BufferView source type!\n");
+                        },
+                    },
                     buffer.data);
             },
 
-            [](auto& arg) { /* catch other variant types*/ },
-
+            [](auto& arg) {
+                /* catch other variant types*/
+                std::print(std::cerr,
+                           "Could not resolve texture source type!\n");
+            },
         },
         image.data);
 
