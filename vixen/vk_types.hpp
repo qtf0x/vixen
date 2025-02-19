@@ -164,6 +164,12 @@ struct GPUDrawPushConstants {
     alignas(16) glm::mat4 modelTransform{};
     // assuming same alignment as mat4/vec4
     alignas(16) VkDeviceAddress vertexBufferAddress = 0;
+    alignas(4) VkBool32 albedo;
+    alignas(4) VkBool32 roughness;
+    alignas(4) VkBool32 metallic;
+    alignas(4) VkBool32 occlusion;
+    alignas(4) VkBool32 emissive;
+    alignas(4) VkBool32 attenuaton;
 };
 
 /** Push constants for drawing the infinite grid. */
@@ -180,9 +186,14 @@ struct GPUSceneData {
     alignas(16) glm::mat4 proj;
     alignas(16) glm::mat4 viewProj;
 
-    alignas(16) glm::vec4 ambientColor;
-    alignas(16) glm::vec4 sunlightDirection; // w for sun power
-    alignas(16) glm::vec4 sunlightColor;
+    alignas(16) glm::vec4 camPos;
+
+    alignas(16) glm::vec4 lightPositions[4];
+    alignas(16) glm::vec4 lightColors[4];
+
+    // alignas(16) glm::vec4 ambientColor;
+    // alignas(16) glm::vec4 sunlightDirection; // w for sun power
+    // alignas(16) glm::vec4 sunlightColor;
 };
 
 /* Materials ---------------------------------------------------------------- */

@@ -62,6 +62,7 @@ class VulkanEngine {
 
     auto getErrorTexture() const -> vkutils::AllocatedImage;
     auto getDefaultTexture() const -> vkutils::AllocatedImage;
+    auto getDefaultEmissiveTexture() const -> vkutils::AllocatedImage;
     auto getDefaultSampler() const -> VkSampler;
 
     auto getGlobalAllocator() const -> VmaAllocator;
@@ -80,6 +81,12 @@ class VulkanEngine {
     vkutils::EngineStats _engineStats = {};
 
     bool _drawGrid = true;
+    VkBool32 _materialAlbedo = VK_TRUE;
+    VkBool32 _materialRoughness = VK_TRUE;
+    VkBool32 _materialMetallic = VK_TRUE;
+    VkBool32 _materialOcclusion = VK_TRUE;
+    VkBool32 _materialEmissive = VK_TRUE;
+    VkBool32 _lightAttenuation = VK_FALSE;
     Camera::ProjectionType _cameraProjection =
         Camera::ProjectionType::PERSPECTIVE;
 
@@ -159,7 +166,7 @@ class VulkanEngine {
     struct ComputeEffect;
     std::vector<ComputeEffect> _backgroundEffects;
     int _currentBackgroundEffect = 0;
-    float _modelScale = 1E-1f;
+    float _modelScale = 1.f;
 
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
     // uint32_t currentFrame = 0;

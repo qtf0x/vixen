@@ -184,6 +184,9 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                 .normalImage = engine->getDefaultTexture(),
                 .normalSampler = engine->getDefaultSampler(),
 
+                .emissiveImage = engine->getDefaultEmissiveTexture(),
+                .emissiveSampler = engine->getDefaultSampler(),
+
                 // careful - offset into large buffer!
                 .uniformBuffer = scene->getMaterialBuffer().buffer,
                 .uniformBufferOffset = static_cast<uint32_t>(
@@ -238,6 +241,18 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                 resources.normalImage =
                     tmpTextures[loadedTexture.imageIndex.value()];
                 resources.normalSampler =
+                    scene->getSampler(loadedTexture.samplerIndex.value());
+            }
+
+            if (loadedMaterial.emissiveTexture.has_value()) {
+                const auto loadedTexture =
+                    asset->textures[loadedMaterial.emissiveTexture.value()
+                                        .textureIndex];
+
+                // we already loaded textures and samplers, just reference them
+                resources.emissiveImage =
+                    tmpTextures[loadedTexture.imageIndex.value()];
+                resources.emissiveSampler =
                     scene->getSampler(loadedTexture.samplerIndex.value());
             }
 

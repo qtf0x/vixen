@@ -1,4 +1,10 @@
-#define PI 3.141592653589793238462643383279502884
+const float PI = 3.141592653589793238462643383279502884;
+
+vec3 CookTorranceBRDF(float D, vec3 F, float G, vec3 w_o, vec3 w_i, vec3 n) {
+    // add small number to prevent divide-by-zero
+    return (D * F * G) /
+           (4.0 * max(dot(n, w_o), 0.0) * max(dot(n, w_i), 0.0) + 0.0001);
+}
 
 /* Normal Distribution Functions -------------------------------------------- */
 
@@ -26,13 +32,17 @@ float SchlickGGX(vec3 normal, vec3 view, float roughnessMapped) {
            (normDotView * (1 - roughnessMapped) + roughnessMapped);
 }
 
-float SmithGeometry(vec3 normal, vec3 view, vec3 light, float roughnessMapped) {
+float SmithGeometry(vec3 normal, vec3 view, vec3 light, float roughness) {
     normal = normalize(normal);
     view = normalize(view);
     light = normalize(light);
 
-    return SchlickGGX(normal, view, roughnessMapped) * // geometry obstruction
-           SchlickGGX(normal, light, roughnessMapped); // geometry shadowing
+    // remap roughness for direct lighting
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+
+    return SchlickGGX(normal, view, k) * // geometry obstruction
+           SchlickGGX(normal, light, k); // geometry shadowing
 }
 
 /* Fresnel Equations -------------------------------------------------------- */

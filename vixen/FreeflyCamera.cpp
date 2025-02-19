@@ -30,6 +30,10 @@ auto FreeflyCamera::handleKeyEvent(GLFWwindow* const window, const int key,
         return;
     }
 
+    if (mods == GLFW_MOD_SHIFT) {
+        actionModifier *= 100.f;
+    }
+
     // TODO: Fix key coupling (hold A and D, release one, stops).
     switch (key) {
     case GLFW_KEY_W:

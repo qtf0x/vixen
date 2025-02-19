@@ -29,7 +29,7 @@ void GLTFMetallicRoughness::build_pipelines(VulkanEngine* const engine) {
 
     // push constants externally defined
     constexpr VkPushConstantRange pushRange = {
-        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
         .offset = 0,
         .size = sizeof(vkutils::GPUDrawPushConstants),
     };
@@ -47,6 +47,8 @@ void GLTFMetallicRoughness::build_pipelines(VulkanEngine* const engine) {
             .add_binding(6, VK_DESCRIPTOR_TYPE_SAMPLER)
             .add_binding(7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) // normals
             .add_binding(8, VK_DESCRIPTOR_TYPE_SAMPLER)
+            .add_binding(9, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) // emissive
+            .add_binding(10, VK_DESCRIPTOR_TYPE_SAMPLER)
             .managed_by(engine->get_global_manager())
             .build();
 
@@ -152,6 +154,14 @@ vkutils::MaterialInstance GLTFMetallicRoughness::create_material(
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
     this->_descriptorWriter.write_image(
         8, VK_NULL_HANDLE, resources.normalSampler, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_DESCRIPTOR_TYPE_SAMPLER);
+
+    this->_descriptorWriter.write_image(
+        9, resources.emissiveImage.imageView, VK_NULL_HANDLE,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+    this->_descriptorWriter.write_image(
+        10, VK_NULL_HANDLE, resources.emissiveSampler, VK_IMAGE_LAYOUT_UNDEFINED,
         VK_DESCRIPTOR_TYPE_SAMPLER);
 
     this->_descriptorWriter.update_set(device, matInstance.descriptorSet);

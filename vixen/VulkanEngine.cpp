@@ -306,6 +306,11 @@ auto VulkanEngine::getDefaultTexture() const -> vkutils::AllocatedImage {
     return this->_defaultTextureWhite;
 }
 
+auto VulkanEngine::getDefaultEmissiveTexture() const
+    -> vkutils::AllocatedImage {
+    return this->_defaultTextureBlack;
+}
+
 auto VulkanEngine::getDefaultSampler() const -> VkSampler {
     return this->_defaultSamplerLinear;
 }
@@ -370,9 +375,28 @@ void VulkanEngine::_update_scene() {
         this->_sceneDataUBO.proj * this->_sceneDataUBO.view;
 
     // some default lighting parameters
-    this->_sceneDataUBO.ambientColor = glm::vec4(.1f);
-    this->_sceneDataUBO.sunlightColor = glm::vec4(1.f);
-    this->_sceneDataUBO.sunlightDirection = glm::vec4(0.f, 1.f, 0.5f, 1.f);
+    // this->_sceneDataUBO.ambientColor = glm::vec4(.1f);
+    // this->_sceneDataUBO.sunlightColor = glm::vec4(1.f);
+    // this->_sceneDataUBO.sunlightDirection = glm::vec4(0.f, 1.f, 0.5f, 1.f);
+
+    const auto rot = glm::toMat4(
+        glm::angleAxis(this->frameCounter * (1E-3f * glm::tau<float>()),
+                       glm::vec3{0.f, 1.f, 0.f}));
+
+    this->_sceneDataUBO.lightPositions[0] = rot * glm::vec4{4.f, 4.f, 4.f, 1.f};
+    this->_sceneDataUBO.lightPositions[1] =
+        rot * glm::vec4{-4.f, 4.f, 4.f, 1.f};
+    this->_sceneDataUBO.lightPositions[2] =
+        rot * glm::vec4{4.f, 4.f, -4.f, 1.f};
+    this->_sceneDataUBO.lightPositions[3] =
+        rot * glm::vec4{-4.f, 4.f, -4.f, 1.f};
+
+    this->_sceneDataUBO.lightColors[0] = {1.f, 1.f, 1.f, 1.f};
+    this->_sceneDataUBO.lightColors[1] = {1.f, 1.f, 1.f, 1.f};
+    this->_sceneDataUBO.lightColors[2] = {1.f, 1.f, 1.f, 1.f};
+    this->_sceneDataUBO.lightColors[3] = {1.f, 1.f, 1.f, 1.f};
+
+    this->_sceneDataUBO.camPos = glm::vec4(this->_camera->getPosition(), 1.f);
 
     // stop the clock!
     const auto endTime = std::chrono::system_clock::now();
@@ -603,7 +627,8 @@ void VulkanEngine::_init_default_data() {
     //     bufferData->colorFactors = glm::vec4{1.f, 1.f, 1.f, 1.f};
     //     bufferData->metalRoughFactors = {1.f, 0.f, 5.f, 0.f};
     //
-    //     vmaFlushAllocation(this->allocator, allocation, allocationInfo.offset,
+    //     vmaFlushAllocation(this->allocator, allocation,
+    //     allocationInfo.offset,
     //                        allocationInfo.size);
     //
     //     // wire buffer to material
@@ -755,7 +780,8 @@ void VulkanEngine::_initMeshPipeline() {
         vkutils::PipelineLayoutBuilder(this->logicalDevice)
             // .descriptor_set_layout(this->_meshDescriptorSetLayout)
             .descriptor_set_layout(this->_singleImageDescriptorLayout)
-            .push_constant(VK_SHADER_STAGE_VERTEX_BIT,
+            .push_constant(VK_SHADER_STAGE_VERTEX_BIT |
+                               VK_SHADER_STAGE_FRAGMENT_BIT,
                            sizeof(vkutils::GPUDrawPushConstants))
             .managed_by(this->_globalObjects)
             .build();
@@ -905,6 +931,10 @@ void VulkanEngine::_init_imgui() {
     ImGui_ImplVulkan_Init(&initInfo);
     ImGui_ImplVulkan_CreateFontsTexture(); // upload font texture
 
+    // enable docking
+    // TODO
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+
     /* -- Register for deletion -- */
 
     this->_globalObjects.register_deletor(std::bind(
@@ -914,7 +944,7 @@ void VulkanEngine::_init_imgui() {
 
 void VulkanEngine::initCamera() {
     this->_camera = new FreeflyCamera();
-    this->_camera->initOrientation({6.f, -0.1f, -6.f}, glm::vec3(0.f),
+    this->_camera->initOrientation({0.f, 0.1f, 5.f}, glm::vec3(0.f),
                                    {0.f, 1.f, 0.f});
     this->_camera->initFrustum(Camera::ProjectionType::PERSPECTIVE,
                                glm::half_pi<float>(), 1E4f, 1E-1f);
@@ -945,6 +975,10 @@ void VulkanEngine::mainLoop(void) {
                         this->_engineStats.sceneUpdateTime);
             ImGui::Text("Triangles %i", this->_engineStats.triangleCount);
             ImGui::Text("Draw calls %i", this->_engineStats.drawcallCount);
+            ImGui::Text("Camera world-space position (%.3f, %.3f, %.3f)",
+                        this->_camera->getPosition().x,
+                        this->_camera->getPosition().y,
+                        this->_camera->getPosition().z);
         }
         ImGui::End();
 
@@ -952,6 +986,25 @@ void VulkanEngine::mainLoop(void) {
         if (ImGui::Begin("Controls")) {
             ImGui::SliderFloat("Render Scale", &this->_renderScale, 0.3f, 1.f);
             ImGui::SliderFloat("Model Scale", &this->_modelScale, 0.1f, 100.f);
+            ImGui::SameLine();
+            if (ImGui::Button("Reset")) {
+                this->_modelScale = 1.f;
+            }
+
+            ImGui::Spacing();
+            ImGui::Checkbox("Albedo map",
+                            reinterpret_cast<bool*>(&this->_materialAlbedo));
+            ImGui::Checkbox("Roughness map",
+                            reinterpret_cast<bool*>(&this->_materialRoughness));
+            ImGui::Checkbox("Metallic map",
+                            reinterpret_cast<bool*>(&this->_materialMetallic));
+            ImGui::Checkbox("Occlusion map",
+                            reinterpret_cast<bool*>(&this->_materialOcclusion));
+            ImGui::Checkbox("Emissive map",
+                            reinterpret_cast<bool*>(&this->_materialEmissive));
+            ImGui::Checkbox("Light attenuation (inverse-square law)",
+                            reinterpret_cast<bool*>(&this->_lightAttenuation));
+            ImGui::Spacing();
 
             ImGui::Checkbox("Infinite grid", &this->_drawGrid);
 
@@ -4280,11 +4333,18 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
             const vkutils::GPUDrawPushConstants pushConstants = {
                 .modelTransform = transform,
                 .vertexBufferAddress = vtxBufferAddr,
+                .albedo = this->_materialAlbedo,
+                .roughness = this->_materialRoughness,
+                .metallic = this->_materialMetallic,
+                .occlusion = this->_materialOcclusion,
+                .emissive = this->_materialEmissive,
+                .attenuaton = this->_lightAttenuation,
             };
 
             vkCmdPushConstants(commandBuffer, material->matPipeline->layout,
-                               VK_SHADER_STAGE_VERTEX_BIT, 0,
-                               sizeof(pushConstants), &pushConstants);
+                               VK_SHADER_STAGE_VERTEX_BIT |
+                                   VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0, sizeof(pushConstants), &pushConstants);
 
             vkCmdDrawIndexed(commandBuffer, idxCount, 1, firstIdx, 0, 0);
 

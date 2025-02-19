@@ -41,6 +41,9 @@ class GLTFMetallicRoughness {
         vkutils::AllocatedImage normalImage = {};
         VkSampler normalSampler = VK_NULL_HANDLE;
 
+        vkutils::AllocatedImage emissiveImage = {};
+        VkSampler emissiveSampler = VK_NULL_HANDLE;
+
         VkBuffer uniformBuffer = VK_NULL_HANDLE;
         uint32_t uniformBufferOffset = 0;
     };
