@@ -3535,6 +3535,176 @@ void VulkanEngine::loadModel(const std::filesystem::path& file) {
     // }
 }
 
+auto VulkanEngine::_loadObj(const std::string_view file) -> void {
+    const std::filesystem::path fpath(file);
+    if (fpath.empty() || !std::filesystem::exists(fpath) ||
+        std::filesystem::is_directory(fpath) ||
+        std::filesystem::is_empty(fpath)) {
+        throw std::runtime_error(
+            std::format("Empty or incompatible OBJ file {}", fpath.string()));
+    }
+
+    /* -- Load Data From File -- */
+
+    tinyobj::attrib_t attrib;
+    std::vector<tinyobj::shape_t> shapes;
+    std::vector<tinyobj::material_t> materials;
+    std::string warn, err;
+
+    // this function automatically triangulates all faces
+    if (!tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err,
+                          fpath.c_str())) {
+        throw std::runtime_error(warn + err);
+    }
+
+    /* -- Combine All Faces Into a Single Model -- */
+
+    std::vector<uint32_t> indices;
+    std::vector<vkutils::Vertex> vertices;
+
+    indices.reserve(shapes.size() * 3);
+
+    // use hash map to optimize vertex/index buffer
+    std::unordered_map<vkutils::Vertex, uint32_t> uniqueVertices;
+
+    for (const auto& shape : shapes) {
+        for (const auto& [vertex_index, normal_index, texcoord_index] :
+             shape.mesh.indices) {
+            vkutils::Vertex vtx = {
+                .pos =
+                    {
+                        // vertex array given as flat array, multiply index by 3
+                        attrib.vertices.at(3 * vertex_index + 0),
+                        attrib.vertices.at(3 * vertex_index + 1),
+                        attrib.vertices.at(3 * vertex_index + 2),
+                    },
+                .uv_x = attrib.texcoords.at(2 * texcoord_index + 0),
+                .normal =
+                    {
+                        attrib.normals.at(3 * normal_index + 0),
+                        attrib.normals.at(3 * normal_index + 1),
+                        attrib.normals.at(3 * normal_index + 2),
+                    },
+                // OBJ assumes 0 is bottom of image, Vulkan assumes opposite;
+                // flip vertical component
+                .uv_y = 1.f - attrib.texcoords.at(2 * texcoord_index + 1),
+                .color = {1.f, 1.f, 1.f, 1.f},
+            };
+
+            // only store unique vertices
+            if (!uniqueVertices.contains(vtx)) {
+                uniqueVertices[vtx] = static_cast<uint32_t>(vertices.size());
+                vertices.push_back(vtx);
+            }
+
+            indices.push_back(uniqueVertices.at(vtx));
+        }
+    }
+
+    vkutils::Mesh newMesh = {
+        .name = fpath.stem(),
+        .buffers = this->upload_mesh(indices, vertices),
+    };
+    newMesh.surfaces.push_back(vkutils::Surface{
+        .count = static_cast<std::uint32_t>(indices.size()),
+    });
+
+    this->_loadedObjects.insert_or_assign(fpath, newMesh);
+}
+
+void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
+    if (file.empty() || !std::filesystem::exists(file) ||
+        std::filesystem::is_directory(file) ||
+        std::filesystem::is_empty(file)) {
+        std::print(std::cerr, "Empty or incompatible environment map file {}",
+                   file.string());
+        return;
+    }
+
+    // if (this->_environmentMaps.contains(file)) {
+    //     std::print(std::clog, "Loading cached environment map {}", file);
+    //     return;
+    // }
+
+    // handles deleting the (HUGE!) HDRi texture when this funciton ends
+    vkutils::ObjectManager texMngr;
+
+    // the HDRi is used as a sampled image descriptor
+    const auto textureHDR =
+        vkutils::TextureBuilder(
+            this->logicalDevice, this->physicalDevice, this->allocator,
+            [this]<typename T0, typename T1>(T0&& type, T1&& cmdBuffer) {
+                this->immediate_submit(std::forward<T0>(type),
+                                       std::forward<T1>(cmdBuffer));
+            },
+            this->queueFamilies)
+            .managed_by(this->_globalObjects)
+            .from_file(file)
+            .format(this->_HDRiFormat)
+            .managed_by(texMngr)
+            .build();
+
+    vkutils::DescriptorWriter writer;
+    writer.write_image(1, textureHDR.imageView, VK_NULL_HANDLE,
+                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                       VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+
+    // we render into some fresh environment cubemaps
+    vkutils::EnvironmentMapHDR envMap = {};
+
+    envMap.radiance =
+        vkutils::ImageBuilder(this->allocator)
+            .extent(this->_HDRCubemapExtent)
+            .format(this->_HDRCubemapFormat)
+            .arrayLayers(6) // cubemap!
+            .flags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)
+            .usage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+            .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+            .managed_by(this->_globalObjects)
+            .build();
+
+    envMap.radiance.imageView = vkutils::ImageViewBuilder(this->logicalDevice)
+                                    .allocatedImage(envMap.radiance)
+                                    .aspect_color()
+                                    .managed_by(this->_globalObjects)
+                                    // shader can operate on cube array
+                                    .viewType(VK_IMAGE_VIEW_TYPE_CUBE)
+                                    .build();
+
+    writer.write_image(2, envMap.radiance.imageView, VK_NULL_HANDLE,
+                       VK_IMAGE_LAYOUT_GENERAL,
+                       VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+    writer.update_set(this->logicalDevice, this->_descriptorSetHDRCubemap);
+
+    this->immediate_submit(
+        // TODO: Async compute on dedicated queue
+        vkutils::CommandType::GRAPHICS_CMD,
+        [envMap, cubeFmt = this->_HDRCubemapFormat,
+         cubeExt = this->_HDRCubemapExtent, hdrFmt = this->_HDRiFormat,
+         hdr2cube = this->_pipelineHDRCubemap,
+         set = this->_descriptorSetHDRCubemap](const VkCommandBuffer cmdBuf) {
+            vkutils::transition_image_layout(cmdBuf, envMap.radiance.image,
+                                             cubeFmt, VK_IMAGE_LAYOUT_UNDEFINED,
+                                             VK_IMAGE_LAYOUT_GENERAL);
+
+            vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
+                              hdr2cube.pipeline);
+
+            vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                    hdr2cube.layout, 0, 1, &set, 0, nullptr);
+
+            vkCmdDispatch(cmdBuf, std::ceil(cubeExt.width / 4.f),
+                          std::ceil(cubeExt.height / 4.f), 1);
+
+            // radiance map is going to be used as a texture from here on out
+            vkutils::transition_image_layout(
+                cmdBuf, envMap.radiance.image, cubeFmt, VK_IMAGE_LAYOUT_GENERAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        });
+
+    this->_environmentMaps.insert_or_assign(file, envMap);
+} // namespace vxn
+
 void VulkanEngine::createVertexBuffer(void) {
     //    VkDeviceSize bufferSize = sizeof(vertices.at(0)) *
     //    vertices.size();
