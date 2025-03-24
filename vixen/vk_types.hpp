@@ -42,6 +42,14 @@
 
 namespace vxn::vkutils {
 
+struct EngineStats {
+    float frameTime = 0.f;
+    uint32_t triangleCount = 0;
+    uint32_t drawcallCount = 0;
+    float sceneUpdateTime = 0.f;
+    float meshDrawTime = 0.f;
+};
+
 /**
  * Holds data structures that are duplicated per frame in flight.
  */
@@ -122,7 +130,7 @@ struct AllocatedBuffer {
     VmaAllocation allocation = nullptr;
     VmaAllocationInfo allocationInfo = {};
 
-    VkDeviceAddress get_device_address(const VkDevice device) {
+    VkDeviceAddress get_device_address(VkDevice const device) const {
         const VkBufferDeviceAddressInfo addrInfo = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
             .buffer = this->buffer,
@@ -156,6 +164,12 @@ struct GPUDrawPushConstants {
     alignas(16) glm::mat4 modelTransform{};
     // assuming same alignment as mat4/vec4
     alignas(16) VkDeviceAddress vertexBufferAddress = 0;
+    alignas(4) VkBool32 albedo;
+    alignas(4) VkBool32 roughness;
+    alignas(4) VkBool32 metallic;
+    alignas(4) VkBool32 occlusion;
+    alignas(4) VkBool32 emissive;
+    alignas(4) VkBool32 attenuaton;
 };
 
 /** Push constants for drawing the infinite grid. */
@@ -172,9 +186,14 @@ struct GPUSceneData {
     alignas(16) glm::mat4 proj;
     alignas(16) glm::mat4 viewProj;
 
-    alignas(16) glm::vec4 ambientColor;
-    alignas(16) glm::vec4 sunlightDirection; // w for sun power
-    alignas(16) glm::vec4 sunlightColor;
+    alignas(16) glm::vec4 camPos;
+
+    alignas(16) glm::vec4 lightPositions[4];
+    alignas(16) glm::vec4 lightColors[4];
+
+    // alignas(16) glm::vec4 ambientColor;
+    // alignas(16) glm::vec4 sunlightDirection; // w for sun power
+    // alignas(16) glm::vec4 sunlightColor;
 };
 
 /* Materials ---------------------------------------------------------------- */

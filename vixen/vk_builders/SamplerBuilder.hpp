@@ -39,6 +39,7 @@ class SamplerBuilder {
 
     SamplerBuilder& mipmap_nearest();
     SamplerBuilder& mipmap_linear();
+    SamplerBuilder& mipmap_mode(VkSamplerMipmapMode mode);
 
     SamplerBuilder& address_modes(VkSamplerAddressMode modeU,
                                   VkSamplerAddressMode modeV,
@@ -91,7 +92,7 @@ class SamplerBuilder {
         .compareOp = VK_COMPARE_OP_ALWAYS,
 
         .minLod = 0.f,
-        .maxLod = 1.f,
+        .maxLod = VK_LOD_CLAMP_NONE,
 
         // color used for clamp-to-border transformation
         // can be black, white, or transparent, float or int

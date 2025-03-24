@@ -17,6 +17,7 @@
 #include <stb/stb_image.h>
 
 #include <algorithm> // for max
+#include <print>
 #include <stdexcept> // for invalid_argument
 
 #include <cmath>   // for floor, log2
@@ -27,7 +28,7 @@ namespace vxn::vkutils {
 enum class TextureBuilder::TextureSource : uint32_t {
     NONE = 0,
     FILE,
-    // BUFFER,
+    BUFFER,
     COLOR,
     CHECKERBOARD
 };
@@ -42,15 +43,19 @@ TextureBuilder::TextureBuilder(
       _immSubmit(immSubmit), _queueFamilies(queueFamilies),
       _source(TextureSource::NONE) {}
 
+bool TextureBuilder::hasSource() const {
+    return this->_source != TextureSource::NONE;
+}
+
 AllocatedImage TextureBuilder::build() {
     // load pixel data into staging buffer
     switch (this->_source) {
     case TextureSource::FILE:
         this->_load_from_file();
         break;
-    // case TextureSource::BUFFER:
-    //     this->_load_from_buffer();
-    //     break;
+    case TextureSource::BUFFER:
+        this->_load_from_buffer();
+        break;
     case TextureSource::COLOR:
         this->_load_solid_color();
         break;
@@ -137,11 +142,18 @@ TextureBuilder& TextureBuilder::from_file(const std::filesystem::path& file) {
     return *this;
 }
 
-// TextureBuilder& TextureBuilder::from_buffer(VkBuffer const pixelBuffer) {
-//     this->_pixelBuffer = pixelBuffer;
-//     this->_source = TextureSource::BUFFER;
-//     return *this;
-// }
+TextureBuilder&
+TextureBuilder::from_buffer(const std::span<const std::byte> bytes,
+                            const std::size_t offset,
+                            const std::size_t length) {
+    // copy the bytes!~
+    this->_bytes.insert(this->_bytes.begin(), bytes.cbegin(), bytes.cend());
+    this->_byteOffset = offset;
+    this->_byteLength = length;
+
+    this->_source = TextureSource::BUFFER;
+    return *this;
+}
 
 TextureBuilder& TextureBuilder::solid_color(const glm::vec4& color) {
     this->_color = color;
@@ -200,6 +212,22 @@ void TextureBuilder::_load_from_file() {
     int texWidth = 0, texHeight = 0, texChannels = 0;
     const auto pixels = stbi_load(this->_file.c_str(), &texWidth, &texHeight,
                                   &texChannels, STBI_rgb_alpha);
+
+    this->_textureExtent = {static_cast<uint32_t>(texWidth),
+                            static_cast<uint32_t>(texHeight), 1};
+    this->_upload_data(pixels);
+
+    // clean up after stb
+    stbi_image_free(pixels);
+}
+
+void TextureBuilder::_load_from_buffer() {
+    int texWidth = 0, texHeight = 0, texChannels = 0;
+    const auto pixels =
+        stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(
+                                  this->_bytes.data() + this->_byteOffset),
+                              static_cast<int>(this->_byteLength), &texWidth,
+                              &texHeight, &texChannels, 4);
 
     this->_textureExtent = {static_cast<uint32_t>(texWidth),
                             static_cast<uint32_t>(texHeight), 1};

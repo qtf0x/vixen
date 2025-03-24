@@ -1,5 +1,4 @@
 #include "VulkanEngine.hpp"
-#include "ArcballCamera.hpp"
 #include "DescriptorWriter.hpp"
 #include "Utils.hpp"
 #include "vk_builders/BufferBuilder.hpp"
@@ -54,6 +53,8 @@
 
 #include <imgui.h>
 // include main header before backends
+#include "ArcballCamera.hpp"
+#include "FreeflyCamera.hpp"
 #include "scene_graph/MeshNode.hpp"
 
 #include <imgui_impl_glfw.h>
@@ -280,8 +281,46 @@ VulkanEngine::upload_mesh(const std::span<const uint32_t> indices,
     return mesh;
 }
 
+auto VulkanEngine::uploadMaterial(
+    const vkutils::MaterialPass passType,
+    const GLTFMetallicRoughness::Resources& resources,
+    vkutils::DescriptorAllocatorGrowable& descriptorAllocator)
+    -> vkutils::MaterialInstance {
+    return this->_metalRoughMaterial.create_material(
+        this->logicalDevice, passType, resources, descriptorAllocator);
+}
+
 VkDevice VulkanEngine::get_logical_device() const {
     return this->logicalDevice;
+}
+
+VkPhysicalDevice VulkanEngine::get_physical_device() const {
+    return this->physicalDevice;
+}
+
+auto VulkanEngine::getErrorTexture() const -> vkutils::AllocatedImage {
+    return this->_errorTexture;
+}
+
+auto VulkanEngine::getDefaultTexture() const -> vkutils::AllocatedImage {
+    return this->_defaultTextureWhite;
+}
+
+auto VulkanEngine::getDefaultEmissiveTexture() const
+    -> vkutils::AllocatedImage {
+    return this->_defaultTextureBlack;
+}
+
+auto VulkanEngine::getDefaultSampler() const -> VkSampler {
+    return this->_defaultSamplerLinear;
+}
+
+auto VulkanEngine::getGlobalAllocator() const -> VmaAllocator {
+    return this->allocator;
+}
+
+auto VulkanEngine::getQueueFamilies() const -> vkutils::QueueFamilyIndices {
+    return this->queueFamilies;
 }
 
 vkutils::ObjectManager& VulkanEngine::get_global_manager() {
@@ -301,31 +340,71 @@ vkutils::AllocatedImage VulkanEngine::get_depth_image() const {
 }
 
 void VulkanEngine::_update_scene() {
+    // start the clock!
+    const auto startTime = std::chrono::system_clock::now();
+
     // update model transforms for all meshes
     this->_mainDrawList.opaqueSurfaces.clear();
+    this->_mainDrawList.transparentSurfaces.clear();
+    this->_currentScene->draw(
+        glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
+        this->_mainDrawList);
 
-    for (const auto& node : this->_loadedNodes | std::views::values) {
-        node->draw(glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
-                   this->_mainDrawList);
-    }
+    // for (const auto& node : this->_loadedNodes | std::views::values) {
+    //     node->draw(glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
+    //                this->_mainDrawList);
+    // }
 
     // update scene data
-    this->_sceneDataUBO.view = this->camera.getViewMatrix();
+    const auto cam = dynamic_cast<FreeflyCamera*>(this->_camera);
+    cam->setProjectionType(this->_cameraProjection);
+    cam->update();
 
-    this->_sceneDataUBO.proj =
-        glm::perspective(glm::radians(45.f),
-                         this->swapChainExtent.width /
-                             static_cast<float>(this->swapChainExtent.height),
-                         1e4f, 1e-1f);
-    this->_sceneDataUBO.proj[1][1] *= -1;
+    this->_sceneDataUBO.view = this->_camera->getViewTransform();
+    this->_sceneDataUBO.proj = this->_camera->getProjTransform(
+        this->swapChainExtent.width, this->swapChainExtent.height);
+
+    // this->_sceneDataUBO.proj = glm::perspectiveRH_ZO(
+    //     glm::radians(45.f),
+    //     this->swapChainExtent.width /
+    //         static_cast<float>(this->swapChainExtent.height),
+    //     1e4f, 1e-1f);
+    // this->_sceneDataUBO.proj[1][1] *= -1;
 
     this->_sceneDataUBO.viewProj =
         this->_sceneDataUBO.proj * this->_sceneDataUBO.view;
 
     // some default lighting parameters
-    this->_sceneDataUBO.ambientColor = glm::vec4(.1f);
-    this->_sceneDataUBO.sunlightColor = glm::vec4(1.f);
-    this->_sceneDataUBO.sunlightDirection = glm::vec4(0.f, 1.f, 0.5f, 1.f);
+    // this->_sceneDataUBO.ambientColor = glm::vec4(.1f);
+    // this->_sceneDataUBO.sunlightColor = glm::vec4(1.f);
+    // this->_sceneDataUBO.sunlightDirection = glm::vec4(0.f, 1.f, 0.5f, 1.f);
+
+    const auto rot = glm::toMat4(
+        glm::angleAxis(this->frameCounter * (1E-3f * glm::tau<float>()),
+                       glm::vec3{0.f, 1.f, 0.f}));
+
+    this->_sceneDataUBO.lightPositions[0] = rot * glm::vec4{4.f, 4.f, 4.f, 1.f};
+    this->_sceneDataUBO.lightPositions[1] =
+        rot * glm::vec4{-4.f, 4.f, 4.f, 1.f};
+    this->_sceneDataUBO.lightPositions[2] =
+        rot * glm::vec4{4.f, 4.f, -4.f, 1.f};
+    this->_sceneDataUBO.lightPositions[3] =
+        rot * glm::vec4{-4.f, 4.f, -4.f, 1.f};
+
+    this->_sceneDataUBO.lightColors[0] = {1.f, 1.f, 1.f, 1.f};
+    this->_sceneDataUBO.lightColors[1] = {1.f, 1.f, 1.f, 1.f};
+    this->_sceneDataUBO.lightColors[2] = {1.f, 1.f, 1.f, 1.f};
+    this->_sceneDataUBO.lightColors[3] = {1.f, 1.f, 1.f, 1.f};
+
+    this->_sceneDataUBO.camPos = glm::vec4(this->_camera->getPosition(), 1.f);
+
+    // stop the clock!
+    const auto endTime = std::chrono::system_clock::now();
+
+    const auto elapsedMicroS =
+        std::chrono::duration_cast<std::chrono::microseconds>(endTime -
+                                                              startTime);
+    this->_engineStats.sceneUpdateTime = elapsedMicroS.count() / 1'000.0;
 }
 
 void VulkanEngine::initWindow(void) {
@@ -347,6 +426,7 @@ void VulkanEngine::initWindow(void) {
     glfwSetScrollCallback(this->window, this->mouseScrollCallback);
     glfwSetMouseButtonCallback(this->window, this->mouseButtonCallback);
     glfwSetCursorPosCallback(this->window, this->mouseMoveCallback);
+    glfwSetKeyCallback(this->window, this->keyCallback);
 }
 
 void VulkanEngine::initVulkan(void) {
@@ -521,43 +601,44 @@ void VulkanEngine::_init_default_data() {
             .build();
 
     /* -- Create default material -- */
-    {
-        GLTFMetallicRoughness::Resources matResources = {
-            // default the descriptors
-            .colorImage = this->_defaultTextureWhite,
-            .colorSampler = this->_defaultSamplerLinear,
-            .metalRoughImage = this->_defaultTextureWhite,
-            .metalRoughSampler = this->_defaultSamplerLinear,
-        };
-
-        // create UBO for material constants
-        const auto [buffer, allocation, allocationInfo] =
-            vkutils::BufferBuilder(this->allocator)
-                .size(sizeof(GLTFMetallicRoughness::ConstantsUBO))
-                .usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
-                .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
-                .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
-                .managed_by(this->_globalObjects)
-                .build();
-
-        // write defaults to buffer
-        const auto bufferData =
-            static_cast<GLTFMetallicRoughness::ConstantsUBO*>(
-                allocationInfo.pMappedData);
-        bufferData->colorFactors = glm::vec4{1.f, 1.f, 1.f, 1.f};
-        bufferData->metalRoughFactors = {1.f, 0.f, 5.f, 0.f};
-
-        vmaFlushAllocation(this->allocator, allocation, allocationInfo.offset,
-                           allocationInfo.size);
-
-        // wire buffer to material
-        matResources.uniformBuffer = buffer;
-        matResources.uniformBufferOffset = 0;
-
-        this->_defaultMaterial = this->_metalRoughMaterial.create_material(
-            this->logicalDevice, vkutils::MaterialPass::OPAQUE, matResources,
-            this->_globalDescriptorAllocator);
-    }
+    // {
+    //     GLTFMetallicRoughness::Resources matResources = {
+    //         // default the descriptors
+    //         .colorImage = this->_defaultTextureWhite,
+    //         .colorSampler = this->_defaultSamplerLinear,
+    //         .metalRoughImage = this->_defaultTextureWhite,
+    //         .metalRoughSampler = this->_defaultSamplerLinear,
+    //     };
+    //
+    //     // create UBO for material constants
+    //     const auto [buffer, allocation, allocationInfo] =
+    //         vkutils::BufferBuilder(this->allocator)
+    //             .size(sizeof(GLTFMetallicRoughness::ConstantsUBO))
+    //             .usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
+    //             .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
+    //             .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
+    //             .managed_by(this->_globalObjects)
+    //             .build();
+    //
+    //     // write defaults to buffer
+    //     const auto bufferData =
+    //         static_cast<GLTFMetallicRoughness::ConstantsUBO*>(
+    //             allocationInfo.pMappedData);
+    //     bufferData->colorFactors = glm::vec4{1.f, 1.f, 1.f, 1.f};
+    //     bufferData->metalRoughFactors = {1.f, 0.f, 5.f, 0.f};
+    //
+    //     vmaFlushAllocation(this->allocator, allocation,
+    //     allocationInfo.offset,
+    //                        allocationInfo.size);
+    //
+    //     // wire buffer to material
+    //     matResources.uniformBuffer = buffer;
+    //     matResources.uniformBufferOffset = 0;
+    //
+    //     this->_defaultMaterial = this->_metalRoughMaterial.create_material(
+    //         this->logicalDevice, vkutils::MaterialPass::OPAQUE, matResources,
+    //         this->_globalDescriptorAllocator);
+    // }
 }
 
 void VulkanEngine::_configureDescriptors() {
@@ -699,7 +780,8 @@ void VulkanEngine::_initMeshPipeline() {
         vkutils::PipelineLayoutBuilder(this->logicalDevice)
             // .descriptor_set_layout(this->_meshDescriptorSetLayout)
             .descriptor_set_layout(this->_singleImageDescriptorLayout)
-            .push_constant(VK_SHADER_STAGE_VERTEX_BIT,
+            .push_constant(VK_SHADER_STAGE_VERTEX_BIT |
+                               VK_SHADER_STAGE_FRAGMENT_BIT,
                            sizeof(vkutils::GPUDrawPushConstants))
             .managed_by(this->_globalObjects)
             .build();
@@ -849,6 +931,10 @@ void VulkanEngine::_init_imgui() {
     ImGui_ImplVulkan_Init(&initInfo);
     ImGui_ImplVulkan_CreateFontsTexture(); // upload font texture
 
+    // enable docking
+    // TODO
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+
     /* -- Register for deletion -- */
 
     this->_globalObjects.register_deletor(std::bind(
@@ -857,14 +943,24 @@ void VulkanEngine::_init_imgui() {
 } // VulkanEngine::_init_imgui()
 
 void VulkanEngine::initCamera() {
-    this->camera =
-        vxn::ArcballCam({35.f, 20.f, -35.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f});
+    this->_camera = new FreeflyCamera();
+    this->_camera->initOrientation({0.f, 0.1f, 5.f}, glm::vec3(0.f),
+                                   {0.f, 1.f, 0.f});
+    this->_camera->initFrustum(Camera::ProjectionType::PERSPECTIVE,
+                               glm::half_pi<float>(), 1E4f, 1E-1f);
+
+    // this->camera =
+    //     vxn::ArcballCam({35.f, 20.f, -35.f}, {0.f, 1.f, 0.f}, {0.f, 1.f,
+    //     0.f});
     // this->camera = ArcballCam(0.f, 3.f * glm::pi<float>() / 4.f, 90.f);
 }
 
 void VulkanEngine::mainLoop(void) {
     // keep the window open, until it shouldn't be
     while (!glfwWindowShouldClose(this->window)) {
+        // start the clock!
+        const auto startTime = std::chrono::system_clock::now();
+
         glfwPollEvents();
 
         // imgui new frame
@@ -872,14 +968,63 @@ void VulkanEngine::mainLoop(void) {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
+        if (ImGui::Begin("Stats")) {
+            ImGui::Text("Frametime %f ms", this->_engineStats.frameTime);
+            ImGui::Text("Draw time %f ms", this->_engineStats.meshDrawTime);
+            ImGui::Text("Update time %f ms",
+                        this->_engineStats.sceneUpdateTime);
+            ImGui::Text("Triangles %i", this->_engineStats.triangleCount);
+            ImGui::Text("Draw calls %i", this->_engineStats.drawcallCount);
+            ImGui::Text("Camera world-space position (%.3f, %.3f, %.3f)",
+                        this->_camera->getPosition().x,
+                        this->_camera->getPosition().y,
+                        this->_camera->getPosition().z);
+        }
+        ImGui::End();
+
         // ImGui window to control push constants
         if (ImGui::Begin("Controls")) {
             ImGui::SliderFloat("Render Scale", &this->_renderScale, 0.3f, 1.f);
+            ImGui::SliderFloat("Model Scale", &this->_modelScale, 0.1f, 100.f);
+            ImGui::SameLine();
+            if (ImGui::Button("Reset")) {
+                this->_modelScale = 1.f;
+            }
+
+            ImGui::Spacing();
+            ImGui::Checkbox("Albedo map",
+                            reinterpret_cast<bool*>(&this->_materialAlbedo));
+            ImGui::Checkbox("Roughness map",
+                            reinterpret_cast<bool*>(&this->_materialRoughness));
+            ImGui::Checkbox("Metallic map",
+                            reinterpret_cast<bool*>(&this->_materialMetallic));
+            ImGui::Checkbox("Occlusion map",
+                            reinterpret_cast<bool*>(&this->_materialOcclusion));
+            ImGui::Checkbox("Emissive map",
+                            reinterpret_cast<bool*>(&this->_materialEmissive));
+            ImGui::Checkbox("Light attenuation (inverse-square law)",
+                            reinterpret_cast<bool*>(&this->_lightAttenuation));
+            ImGui::Spacing();
+
+            ImGui::Checkbox("Infinite grid", &this->_drawGrid);
+
+            ImGui::Spacing();
+            ImGui::Text("Camera projection technique:");
+            ImGui::RadioButton(
+                "Perspective", reinterpret_cast<int*>(&this->_cameraProjection),
+                static_cast<int>(Camera::ProjectionType::PERSPECTIVE));
+            ImGui::SameLine();
+            ImGui::RadioButton(
+                "Orthographic",
+                reinterpret_cast<int*>(&this->_cameraProjection),
+                static_cast<int>(Camera::ProjectionType::ORTHOGRAPHIC));
+            ImGui::Spacing();
 
             // enumerate model files
             for (const auto& entry :
                  std::filesystem::directory_iterator("assets/models/")) {
-                if (entry.path().extension() == ".glb") {
+                if (entry.path().extension() == ".glb" ||
+                    entry.path().extension() == ".gltf") {
                     this->_glbFiles.insert(entry.path());
                 }
             }
@@ -914,20 +1059,19 @@ void VulkanEngine::mainLoop(void) {
                 ImGui::EndCombo();
             }
 
-            ImGui::InputFloat("Model Scale", &this->_modelScale);
-
-            auto& selected =
-                this->_backgroundEffects.at(this->_currentBackgroundEffect);
-
-            ImGui::Text("Selected effect:", selected.name);
-
-            ImGui::SliderInt("Effect Index", &this->_currentBackgroundEffect, 0,
-                             this->_backgroundEffects.size() - 1);
-
-            ImGui::InputFloat4("data1", (float*)&selected.data.data1);
-            ImGui::InputFloat4("data2", (float*)&selected.data.data2);
-            ImGui::InputFloat4("data3", (float*)&selected.data.data3);
-            ImGui::InputFloat4("data4", (float*)&selected.data.data4);
+            // auto& selected =
+            //     this->_backgroundEffects.at(this->_currentBackgroundEffect);
+            //
+            // ImGui::Text("Selected effect:", selected.name);
+            //
+            // ImGui::SliderInt("Effect Index", &this->_currentBackgroundEffect,
+            // 0,
+            //                  this->_backgroundEffects.size() - 1);
+            //
+            // ImGui::InputFloat4("data1", (float*)&selected.data.data1);
+            // ImGui::InputFloat4("data2", (float*)&selected.data.data2);
+            // ImGui::InputFloat4("data3", (float*)&selected.data.data3);
+            // ImGui::InputFloat4("data4", (float*)&selected.data.data4);
         }
         ImGui::End();
 
@@ -949,12 +1093,23 @@ void VulkanEngine::mainLoop(void) {
             this->framebufferResized = false;
             this->recreateSwapChain();
         }
+
+        // stop the clock!
+        const auto endTime = std::chrono::system_clock::now();
+
+        // measure as us, multiply to ms (gives us 3 decimal places)
+        const auto elapsedMicroS =
+            std::chrono::duration_cast<std::chrono::microseconds>(endTime -
+                                                                  startTime);
+        this->_engineStats.frameTime = elapsedMicroS.count() / 1'000.0;
     }
 }
 
 void VulkanEngine::cleanup(void) {
     // wait for all operations to finish before shutting down
     vkDeviceWaitIdle(this->logicalDevice);
+
+    this->_sceneLoader.cleanup(); // destroy cached scene data
 
     // free framebuffers, image views, depth buffer, and swap chain
     this->cleanupSwapChain();
@@ -1071,56 +1226,76 @@ VkResult VulkanEngine::CreateDebugUtilsMessengerEXT(
 
 void VulkanEngine::framebufferResizeCallback(GLFWwindow* window, int width,
                                              int height) {
-    auto app =
-        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
+    auto app = static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
     app->framebufferResized = true;
+
+    // pass through correct dimensions, not what's reported by GLFW
+    // dynamic_cast<FreeflyCamera*>(app->_camera)
+    //     ->handleFramebufferResizeEvent(window, app->swapChainExtent.width,
+    //                                    app->swapChainExtent.height);
 }
 
 void VulkanEngine::mouseScrollCallback(GLFWwindow* window, double xoffset,
                                        double yoffset) {
-    auto app =
-        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
-    app->camera.zoom(yoffset * 0.2f);
+    auto app = static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
+    // app->_camera->zoom(yoffset * 0.2f);
 }
 
 void VulkanEngine::mouseButtonCallback(GLFWwindow* window, int button,
                                        int action, int mods) {
-    auto app =
-        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
+    auto app = static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
 
-    if (button == GLFW_MOUSE_BUTTON_LEFT) {
-        app->mouseLeftButtonState = action;
-    }
+    dynamic_cast<FreeflyCamera*>(app->_camera)
+        ->handleMouseButtonEvent(window, button, action, mods);
+
+    // if (button == GLFW_MOUSE_BUTTON_LEFT) {
+    //     app->mouseLeftButtonState = action;
+    // }
 }
 
 void VulkanEngine::mouseMoveCallback(GLFWwindow* window, double xpos,
                                      double ypos) {
     const auto app =
-        reinterpret_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
+        static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
 
-    if (app->mouseLeftButtonState == GLFW_PRESS) {
-        int viewPortWidth = 0, viewPortHeight = 0;
-        glfwGetFramebufferSize(window, &viewPortWidth, &viewPortHeight);
-
-        // theta can do full rotation, phi can do half
-        const float thetaStep =
-            (glm::tau<float>() / static_cast<float>(viewPortWidth));
-        const float phiStep =
-            (glm::pi<float>() / static_cast<float>(viewPortHeight));
-
-        // how much did the user move the mouse?
-        const float dTheta =
-            static_cast<float>(xpos - app->cursorX) * thetaStep;
-        const float dPhi = static_cast<float>(ypos - app->cursorY) * phiStep;
-
-        app->camera.rotate(dTheta, dPhi);
-
-        // app->camera.rotate((xpos - app->cursorX) * 5e-3f,
-        //                    (ypos - app->cursorY) * 5e-3f);
+    // let ImGui capture the mouse when user is dragging windows around
+    if (!ImGui::GetIO().WantCaptureMouse) {
+        dynamic_cast<FreeflyCamera*>(app->_camera)
+            ->handleMouseMoveEvent(window, xpos, ypos);
     }
 
-    app->cursorX = xpos;
-    app->cursorY = ypos;
+    // if (app->mouseLeftButtonState == GLFW_PRESS) {
+    //     int viewPortWidth = 0, viewPortHeight = 0;
+    //     glfwGetFramebufferSize(window, &viewPortWidth, &viewPortHeight);
+    //
+    //     // theta can do full rotation, phi can do half
+    //     const float thetaStep =
+    //         (glm::tau<float>() / static_cast<float>(viewPortWidth));
+    //     const float phiStep =
+    //         (glm::pi<float>() / static_cast<float>(viewPortHeight));
+    //
+    //     // how much did the user move the mouse?
+    //     const float dTheta =
+    //         static_cast<float>(xpos - app->cursorX) * thetaStep;
+    //     const float dPhi = static_cast<float>(ypos - app->cursorY) * phiStep;
+    //
+    //     static_cast<FreeflyCamera*>(app->_camera)->rotate(dTheta, dPhi);
+    //
+    //     // app->camera.rotate((xpos - app->cursorX) * 5e-3f,
+    //     //                    (ypos - app->cursorY) * 5e-3f);
+    // }
+
+    // app->cursorX = xpos;
+    // app->cursorY = ypos;
+}
+
+void VulkanEngine::keyCallback(GLFWwindow* window, int key, int scancode,
+                               int action, int mods) {
+    const auto app =
+        static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
+
+    dynamic_cast<FreeflyCamera*>(app->_camera)
+        ->handleKeyEvent(window, key, scancode, action, mods);
 }
 
 void VulkanEngine::DestroyDebugUtilsMessengerEXT(
@@ -3314,37 +3489,50 @@ void VulkanEngine::copy_buffer_to_buffer(const VkCommandBuffer commandBuffer,
 }
 
 void VulkanEngine::loadModel(const std::filesystem::path& file) {
-    const auto meshes = SceneLoader::load_gltf_from_file(
-        file,
-        [this](const std::span<const uint32_t> indices,
-               const std::span<const vkutils::Vertex> vertices)
-            -> vkutils::GPUMeshBuffers {
-            return this->upload_mesh(indices, vertices);
-        });
-    if (!meshes.has_value()) {
-        throw std::runtime_error("Failed to load glTF meshes!");
+    if (!this->_loadedScenes.contains(file)) {
+        this->_loadedScenes[file] =
+            this->_sceneLoader.loadGLTF(this, file).value_or(nullptr);
     }
 
-    this->_testMeshes = meshes.value();
-    this->_meshLoaded = true;
-
-    // put meshes in nodes
-    this->_loadedNodes.clear();
-    for (const auto& mesh : this->_testMeshes) {
-        auto newNode = std::make_shared<sg::MeshNode>();
-
-        newNode->set_mesh(mesh);
-        newNode->set_model_transform(glm::mat4(1.f));
-
-        // multiple surfaces can refer to the same material, hence the pointers
-        for (auto& surface : newNode->get_mesh()->surfaces) {
-            surface.material = std::make_shared<vkutils::MaterialInstance>(
-                this->_defaultMaterial);
-        }
-
-        // we don't want ownership of this node, give it to the hashmap
-        this->_loadedNodes[mesh->name] = std::move(newNode);
+    if (!this->_loadedScenes.at(file)) {
+        throw std::runtime_error(std::format(
+            "Failed to load or cache glTF file: {}", file.string()));
     }
+
+    this->_currentScene = this->_loadedScenes.at(file);
+
+    // const auto meshes = SceneLoader::load_gltf_from_file(
+    //     file,
+    //     [this](const std::span<const uint32_t> indices,
+    //            const std::span<const vkutils::Vertex> vertices)
+    //         -> vkutils::GPUMeshBuffers {
+    //         return this->upload_mesh(indices, vertices);
+    //     });
+    //
+    // if (!meshes.has_value()) {
+    //     throw std::runtime_error("Failed to load glTF meshes!");
+    // }
+    //
+    // this->_testMeshes = meshes.value();
+    // this->_meshLoaded = true;
+    //
+    // // put meshes in nodes
+    // this->_loadedNodes.clear();
+    // for (const auto& mesh : this->_testMeshes) {
+    //     auto newNode = std::make_shared<sg::MeshNode>();
+    //
+    //     newNode->set_mesh(mesh);
+    //     newNode->setModelTransform(glm::mat4(1.f));
+    //
+    //     // multiple surfaces can refer to the same material, hence the
+    //     pointers for (auto& surface : newNode->get_mesh()->surfaces) {
+    //         surface.material = std::make_shared<vkutils::MaterialInstance>(
+    //             this->_defaultMaterial);
+    //     }
+    //
+    //     // we don't want ownership of this node, give it to the hashmap
+    //     this->_loadedNodes[mesh->name] = std::move(newNode);
+    // }
 }
 
 void VulkanEngine::createVertexBuffer(void) {
@@ -3755,7 +3943,10 @@ void VulkanEngine::recordDynamicCommandBuffer(
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 
     this->_draw_geometry(commandBuffer);
-    this->_draw_grid(commandBuffer);
+
+    if (this->_drawGrid) {
+        this->_draw_grid(commandBuffer);
+    }
 
     /* -- Copy Staging Image to Swapchain -- */
 
@@ -3844,7 +4035,7 @@ void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
         // camera above, looking down at 45 degree angle
         //.view = glm::lookAt(glm::vec3(2.f), glm::vec3(0.f),
         //                    glm::vec3(0.f, 0.f, 1.f)),
-        .view = this->camera.getViewMatrix(),
+        .view = this->_camera->getViewTransform(),
 
         // 45 degree vFOV
         .proj = glm::perspective(glm::radians(45.f),
@@ -3867,7 +4058,7 @@ void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
 
 vkutils::GPUDrawPushConstants VulkanEngine::_update_push_constants() const {
     const auto model = glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale));
-    const auto view = this->camera.getViewMatrix();
+    const auto view = this->_camera->getViewTransform();
     // const auto view =
     //     glm::lookAt(glm::vec3(35.f, 20.f, -35.f), glm::vec3(0.f, 1.f, 0.f),
     //                 glm::vec3(0.f, 1.f, 0.f));
@@ -3900,14 +4091,17 @@ vkutils::GridPushConstants VulkanEngine::_grid_push_constants() const {
     constexpr float near = 1'000.f;
     constexpr float far = 0.1f;
 
-    const auto view = this->camera.getViewMatrix();
-    auto proj =
-        glm::perspective(glm::radians(45.f),
-                         this->swapChainExtent.width /
-                             static_cast<float>(this->swapChainExtent.height),
-                         near, far);
+    const auto view = this->_camera->getViewTransform();
+    const auto proj = this->_camera->getProjTransform(
+        this->swapChainExtent.width, this->swapChainExtent.height);
 
-    proj[1][1] *= -1;
+    // auto proj = glm::perspectiveRH_ZO(
+    //     glm::radians(45.f),
+    //     this->swapChainExtent.width /
+    //         static_cast<float>(this->swapChainExtent.height),
+    //     near, far);
+    //
+    // proj[1][1] *= -1;
 
     return {
         .viewMtx = view,
@@ -3980,6 +4174,11 @@ void VulkanEngine::_draw_background(const VkCommandBuffer commandBuffer) {
 }
 
 auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
+    // reset counters, start clock
+    const auto startTime = std::chrono::system_clock::now();
+    this->_engineStats.drawcallCount = 0;
+    this->_engineStats.triangleCount = 0;
+
     // begin a render pass attached to our staging image
     VkRenderingAttachmentInfo colorAttachment{};
     colorAttachment = {
@@ -4107,15 +4306,16 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
 
     { // draw all the surfaces provided by the scene graph
-        std::array descSets = {
-            sceneDataDescriptorSet,
-            static_cast<VkDescriptorSet>(VK_NULL_HANDLE),
-        };
+        auto drawSurface = [&](const sg::RenderObject obj) {
+            std::array descSets = {
+                sceneDataDescriptorSet,
+                static_cast<VkDescriptorSet>(VK_NULL_HANDLE),
+            };
 
-        // TODO: Probably shouldn't re-bind data every draw...
-        for (const auto& [idxCount, firstIdx, idxBuffer, vtxBufferAddr,
-                          material, transform] :
-             this->_mainDrawList.opaqueSurfaces) {
+            // TODO: Probably shouldn't re-bind data every draw...
+            const auto [idxCount, firstIdx, idxBuffer, vtxBufferAddr, material,
+                        transform] = obj;
+
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                               material->matPipeline->pipeline);
 
@@ -4133,13 +4333,32 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
             const vkutils::GPUDrawPushConstants pushConstants = {
                 .modelTransform = transform,
                 .vertexBufferAddress = vtxBufferAddr,
+                .albedo = this->_materialAlbedo,
+                .roughness = this->_materialRoughness,
+                .metallic = this->_materialMetallic,
+                .occlusion = this->_materialOcclusion,
+                .emissive = this->_materialEmissive,
+                .attenuaton = this->_lightAttenuation,
             };
 
             vkCmdPushConstants(commandBuffer, material->matPipeline->layout,
-                               VK_SHADER_STAGE_VERTEX_BIT, 0,
-                               sizeof(pushConstants), &pushConstants);
+                               VK_SHADER_STAGE_VERTEX_BIT |
+                                   VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0, sizeof(pushConstants), &pushConstants);
 
             vkCmdDrawIndexed(commandBuffer, idxCount, 1, firstIdx, 0, 0);
+
+            // count triangles, draw calls
+            ++this->_engineStats.drawcallCount;
+            this->_engineStats.triangleCount += obj.idxCount / 3;
+        };
+
+        // draw all the opaque surfaces first to avoid depth buffer glitches
+        for (auto& surface : this->_mainDrawList.opaqueSurfaces) {
+            drawSurface(surface);
+        }
+        for (auto& surface : this->_mainDrawList.transparentSurfaces) {
+            drawSurface(surface);
         }
     }
 
@@ -4158,6 +4377,14 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
     //                  this->_testMeshes.at(0)->surfaces.at(0).startIdx, 0, 0);
 
     vkCmdEndRendering(commandBuffer);
+
+    // stop the clock!
+    const auto endTime = std::chrono::system_clock::now();
+
+    const auto elapsedMicroS =
+        std::chrono::duration_cast<std::chrono::microseconds>(endTime -
+                                                              startTime);
+    this->_engineStats.meshDrawTime = elapsedMicroS.count() / 1'000.0;
 }
 
 void VulkanEngine::_draw_grid(const VkCommandBuffer commandBuffer) const {

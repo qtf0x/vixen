@@ -6,7 +6,7 @@
 // #define GLFW_EXPOSE_NATIVE_WAYLAND
 // #include <GLFW/glfw3native.h>
 
-#include "ArcballCam.hpp"
+#include "Camera.hpp"
 #include "DescriptorAllocator.hpp"
 #include "DescriptorAllocatorGrowable.hpp"
 #include "GLTFMetallicRoughness.hpp"
@@ -14,14 +14,14 @@
 #include "vk_builders/ObjectManager.hpp"
 #include "vk_types.hpp"
 
-#include "scene_graph/types.hpp"
 #include "scene_graph/Node.hpp"
+#include "scene_graph/types.hpp"
 
 #include <functional>
 #include <memory> // for shared_ptr
 #include <string>
-#include <unordered_set>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace vxn {
 
@@ -51,7 +51,23 @@ class VulkanEngine {
     upload_mesh(std::span<const uint32_t> indices,
                 std::span<const vkutils::Vertex> vertices);
 
+    auto
+    uploadMaterial(vkutils::MaterialPass passType,
+                   const GLTFMetallicRoughness::Resources& resources,
+                   vkutils::DescriptorAllocatorGrowable& descriptorAllocator)
+        -> vkutils::MaterialInstance;
+
     VkDevice get_logical_device() const;
+    VkPhysicalDevice get_physical_device() const;
+
+    auto getErrorTexture() const -> vkutils::AllocatedImage;
+    auto getDefaultTexture() const -> vkutils::AllocatedImage;
+    auto getDefaultEmissiveTexture() const -> vkutils::AllocatedImage;
+    auto getDefaultSampler() const -> VkSampler;
+
+    auto getGlobalAllocator() const -> VmaAllocator;
+
+    auto getQueueFamilies() const -> vkutils::QueueFamilyIndices;
 
     vkutils::ObjectManager& get_global_manager();
 
@@ -62,14 +78,31 @@ class VulkanEngine {
     vkutils::AllocatedImage get_depth_image() const;
 
   private:
+    vkutils::EngineStats _engineStats = {};
+
+    bool _drawGrid = true;
+    VkBool32 _materialAlbedo = VK_TRUE;
+    VkBool32 _materialRoughness = VK_TRUE;
+    VkBool32 _materialMetallic = VK_TRUE;
+    VkBool32 _materialOcclusion = VK_TRUE;
+    VkBool32 _materialEmissive = VK_TRUE;
+    VkBool32 _lightAttenuation = VK_FALSE;
+    Camera::ProjectionType _cameraProjection =
+        Camera::ProjectionType::PERSPECTIVE;
+
     std::vector<std::shared_ptr<vkutils::Mesh>> _testMeshes;
     bool _meshLoaded = false;
     std::unordered_set<std::filesystem::path> _glbFiles;
     std::filesystem::path _selectedGlb;
 
     // scene graph constructs
+    SceneLoader _sceneLoader = {};
     sg::DrawList _mainDrawList = {};
     std::unordered_map<std::string, std::shared_ptr<sg::Node>> _loadedNodes;
+
+    std::unordered_map<std::filesystem::path, std::shared_ptr<LoadedGLTF>>
+        _loadedScenes;
+    std::shared_ptr<LoadedGLTF> _currentScene = {};
 
     void _update_scene();
 
@@ -133,13 +166,13 @@ class VulkanEngine {
     struct ComputeEffect;
     std::vector<ComputeEffect> _backgroundEffects;
     int _currentBackgroundEffect = 0;
-    float _modelScale = 1E-1f;
+    float _modelScale = 1.f;
 
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
     // uint32_t currentFrame = 0;
     uint32_t frameCounter = 0;
 
-    vxn::ArcballCam camera;
+    Camera* _camera = nullptr;
     int mouseLeftButtonState = 0;
     double cursorX = 0.f, cursorY = 0.f;
 
@@ -297,6 +330,9 @@ class VulkanEngine {
                                     int mods);
 
     static void mouseMoveCallback(GLFWwindow* window, double xpos, double ypos);
+
+    static void keyCallback(GLFWwindow* window, int key, int scancode,
+                            int action, int mods);
 
     /**
      * Wrapper to load and call vkCreateDebugUtilsMessengerEXT. Since it's

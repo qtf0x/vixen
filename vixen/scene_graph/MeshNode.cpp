@@ -17,7 +17,7 @@ void MeshNode::draw(const glm::mat4 topMtx, DrawList& draws) {
 
     // each surface in the mesh represented by a single RenderObject
     for (const auto& surface : this->_mesh->surfaces) {
-        draws.opaqueSurfaces.push_back(RenderObject{
+        RenderObject obj = {
             .idxCount = surface.count,
             .firstIdx = surface.startIdx,
             .idxBuffer = this->_mesh->buffers.indexBuffer.buffer,
@@ -25,7 +25,14 @@ void MeshNode::draw(const glm::mat4 topMtx, DrawList& draws) {
 
             .material = surface.material.get(),
             .transform = composedTransform,
-        });
+        };
+
+        if (obj.material->passType == vkutils::MaterialPass::OPAQUE) {
+            draws.opaqueSurfaces.push_back(obj);
+        } else if (obj.material->passType ==
+                   vkutils::MaterialPass::TRANSPARENT) {
+            draws.transparentSurfaces.push_back(obj);
+        }
     }
 
     // call parent override
@@ -36,8 +43,6 @@ void MeshNode::set_mesh(const std::shared_ptr<vkutils::Mesh> mesh) {
     this->_mesh = mesh;
 }
 
-std::shared_ptr<vkutils::Mesh> MeshNode::get_mesh() {
-    return this->_mesh;
-}
+std::shared_ptr<vkutils::Mesh> MeshNode::get_mesh() { return this->_mesh; }
 
 } // namespace vxn::sg
