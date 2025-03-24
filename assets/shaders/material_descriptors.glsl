@@ -1,23 +1,6 @@
-/* Set 0 - Global Scene Data ------------------------------------------------ */
-
-layout (std140, set = 0, binding = 0) uniform SceneData {
-    mat4 view;
-    mat4 proj;
-    mat4 viewProj;
-
-    vec4 camPos;
-
-    vec4 lightPositions[4];
-    vec4 lightColors[4];
-
-//    vec4 ambientColor;
-//    vec4 sunlightDir; // w for sun power
-//    vec4 sunlightPower;
-} sceneData;
-
 /* Set 1 - Per-Material Data ------------------------------------------------ */
 
-layout (set = 1, binding = 0) uniform GLTFMaterialData {
+layout (std140, set = 1, binding = 0) uniform GLTFMaterialData {
     vec4 colorFactors;
     vec4 metalRoughFactors;
 } materialData;
