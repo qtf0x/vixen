@@ -51,7 +51,7 @@ class ImageViewBuilder {
      * This object's lifetime will be managed by the specified object manager
      * (i.e., destruction will occur when the manager gets flushed).
      */
-    ImageViewBuilder& managed_by(const std::shared_ptr<ObjectManager> manager);
+    ImageViewBuilder& managed_by(ObjectManager& manager);
 
     /**
      * Helper to match image view to already-allocated image object. Extracts
@@ -90,7 +90,7 @@ class ImageViewBuilder {
     VkDevice _device = VK_NULL_HANDLE;
 
     const VkAllocationCallbacks* _allocator = nullptr;
-    std::shared_ptr<ObjectManager> _manager = nullptr;
+    ObjectManager* _manager = nullptr;
 
     /** Used to track whether the three required options have been set. */
     std::bitset<3> _requiredOptions{false};

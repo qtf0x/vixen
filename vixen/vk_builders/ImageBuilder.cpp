@@ -1,56 +1,63 @@
+/**
+ * @file ImageBuilder.cpp
+ * @author Vincent Marias <qtf0x@pm.me>
+ * @brief Part of the VixEn rendering engine.
+ *
+ * @desc See ImageBuilder.hpp.
+ */
+
 #include "ImageBuilder.hpp"
 
 #include <format>
-#include <functional> // for bind
-#include <stdexcept>  // for logic_error, runtime_error
+#include <stdexcept> // for invalid_argument
 
 namespace vxn::vkutils {
 
-// for indexing _requiredOptions
-enum : uint32_t { OPTION_FORMAT, OPTION_EXTENT };
+ImageBuilder::ImageBuilder(const VmaAllocator allocator)
+    : AllocatedObject(allocator) {};
 
 AllocatedImage ImageBuilder::build() const {
-    // check for all required options
-    if (!this->_requiredOptions.all()) {
-        throw std::logic_error(std::format(
-            "Required options not set for ImageBuilder: {} {}",
-            this->_requiredOptions.test(OPTION_FORMAT) ? "" : "format",
-            this->_requiredOptions.test(OPTION_EXTENT) ? "" : "extent"));
+    if (this->_createInfo.format == VK_FORMAT_UNDEFINED) {
+        throw std::invalid_argument(
+            "Cannot allocate image with undefined format");
+    }
+    if (this->_createInfo.extent.width <= 0 ||
+        this->_createInfo.extent.height <= 0) {
+        throw std::invalid_argument("Cannot allocate image with 0-dimensions");
     }
 
     // attempt to create object
     AllocatedImage image{};
     VK_CHECK(vmaCreateImage(this->_allocator, &this->_createInfo,
                             &this->_allocInfo, &image.image, &image.allocation,
-                            nullptr),
-             "vmaCreateImage");
+                            nullptr));
 
     // AllocatedImage stores a few key details for later
     image.extent = this->_createInfo.extent;
     image.format = this->_createInfo.format;
+    image.samples = this->_createInfo.samples;
+    image.mipLevels = this->_createInfo.mipLevels;
 
     // push delete functor
     if (this->_manager) {
-        this->_manager->register_deletor(std::bind(
-            vmaDestroyImage, this->_allocator, image.image, image.allocation));
+        this->_manager->register_deletor([allocator = this->_allocator,
+                                          image = image.image,
+                                          allocation = image.allocation]() {
+            vmaDestroyImage(allocator, image, allocation);
+        });
     }
 
     return image;
 }
 
-/* Option Setters ----------------------------------------------------------- */
+/* Miscellany --------------------------------------------------------------- */
 
-ImageBuilder&
-ImageBuilder::managed_by(const std::shared_ptr<ObjectManager> manager) {
-    this->_manager = manager;
+ImageBuilder& ImageBuilder::managed_by(ObjectManager& manager) {
+    this->_manager = &manager;
     return *this;
 }
 
-ImageBuilder&
-ImageBuilder::allocationInfo(const VmaAllocationCreateInfo allocInfo) {
-    this->_allocInfo = allocInfo;
-    return *this;
-}
+ImageBuilder& ImageBuilder::_return_this() { return *this; }
 
 /* Image Create Info -------------------------------------------------------- */
 
@@ -64,52 +71,33 @@ ImageBuilder& ImageBuilder::flags(const VkImageCreateFlags flags) {
     return *this;
 }
 
-ImageBuilder& ImageBuilder::flag(const VkImageCreateFlagBits flag_bit) {
-    this->_createInfo.flags |= flag_bit;
+ImageBuilder& ImageBuilder::type(const VkImageType type) {
+    this->_createInfo.imageType = type;
     return *this;
 }
 
-ImageBuilder& ImageBuilder::imageType(const VkImageType imageType) {
-    this->_createInfo.imageType = imageType;
-    return *this;
-}
-
-/* -- REQUIRED -- */
 ImageBuilder& ImageBuilder::format(const VkFormat format) {
     this->_createInfo.format = format;
-    this->_requiredOptions.set(OPTION_FORMAT);
     return *this;
 }
 
-/* -- REQUIRED -- */
 ImageBuilder& ImageBuilder::extent(const VkExtent3D extent) {
     this->_createInfo.extent = extent;
-    this->_requiredOptions.set(OPTION_EXTENT);
     return *this;
 }
 
-/* -- REQUIRED -- */
 ImageBuilder& ImageBuilder::extent(const uint32_t width,
                                    const uint32_t height) {
-    this->_createInfo.extent.width = width;
-    this->_createInfo.extent.height = height;
-    this->_requiredOptions.set(OPTION_EXTENT);
+    this->_createInfo.extent = {width, height, 1};
     return *this;
 }
 
-/* -- REQUIRED -- */
 ImageBuilder& ImageBuilder::extent(const VkExtent2D extent) {
-    this->extent(extent.width, extent.height);
+    this->_createInfo.extent = {extent.width, extent.height, 1};
     return *this;
 }
-
 ImageBuilder& ImageBuilder::mipLevels(const uint32_t mipLevels) {
     this->_createInfo.mipLevels = mipLevels;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::arrayLayers(const uint32_t arrayLayers) {
-    this->_createInfo.arrayLayers = arrayLayers;
     return *this;
 }
 
@@ -128,44 +116,28 @@ ImageBuilder& ImageBuilder::usage(const VkImageUsageFlags usage) {
     return *this;
 }
 
-ImageBuilder& ImageBuilder::usage(const VkImageUsageFlagBits usage_bit) {
-    this->_createInfo.usage |= usage_bit;
-    return *this;
-}
+ImageBuilder& ImageBuilder::share_concurrent(
+    const std::span<const uint32_t> queueFamilyIndices) {
+    this->_createInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
 
-ImageBuilder& ImageBuilder::sharingMode(const VkSharingMode sharingMode) {
-    this->_createInfo.sharingMode = sharingMode;
-    return *this;
-}
+    // copy the data so we don't rely on external memory
+    this->_queueFamilyIndices.insert(this->_queueFamilyIndices.begin(),
+                                     queueFamilyIndices.cbegin(),
+                                     queueFamilyIndices.cend());
 
-ImageBuilder& ImageBuilder::sharingMode_exclusive() {
-    this->sharingMode(VK_SHARING_MODE_EXCLUSIVE);
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::sharingMode_concurrent() {
-    this->sharingMode(VK_SHARING_MODE_CONCURRENT);
-    return *this;
-}
-
-ImageBuilder&
-ImageBuilder::queueFamilyIndexCount(const uint32_t queueFamilyIndexCount) {
-    this->_createInfo.queueFamilyIndexCount = queueFamilyIndexCount;
-    return *this;
-}
-
-ImageBuilder&
-ImageBuilder::pQueueFamilyIndices(const uint32_t* const pQueueFamilyIndices) {
-    this->_createInfo.pQueueFamilyIndices = pQueueFamilyIndices;
-    return *this;
-}
-
-ImageBuilder& ImageBuilder::queueFamilyIndices(
-    const std::vector<uint32_t>& queueFamilyIndices) {
+    // update size/pointer in create info
     this->_createInfo.queueFamilyIndexCount =
-        static_cast<uint32_t>(queueFamilyIndices.size());
-    this->_createInfo.pQueueFamilyIndices = queueFamilyIndices.data();
+        static_cast<uint32_t>(this->_queueFamilyIndices.size());
+    this->_createInfo.pQueueFamilyIndices = this->_queueFamilyIndices.data();
+
     return *this;
+}
+
+ImageBuilder& ImageBuilder::share_concurrent(
+    const std::initializer_list<const uint32_t> queueFamilyIndices) {
+    // construct span over initializer list (for API convenience)
+    return this->share_concurrent(
+        {queueFamilyIndices.begin(), queueFamilyIndices.end()});
 }
 
 ImageBuilder& ImageBuilder::initialLayout(const VkImageLayout initialLayout) {

@@ -51,8 +51,7 @@ class DescriptorSetLayoutBuilder {
      * This object's lifetime will be managed by the specified object manager
      * (i.e., destruction will occur when the manager gets flushed).
      */
-    DescriptorSetLayoutBuilder&
-    managed_by(const std::shared_ptr<ObjectManager> manager);
+    DescriptorSetLayoutBuilder& managed_by(ObjectManager& manager);
 
     /* Create Info ---------------------------------------------------------- */
 
@@ -78,7 +77,7 @@ class DescriptorSetLayoutBuilder {
     VkDevice _device = VK_NULL_HANDLE;
 
     const VkAllocationCallbacks* _allocator = nullptr;
-    std::shared_ptr<ObjectManager> _manager = nullptr;
+    ObjectManager* _manager = nullptr;
 
     /** Bindings descriptions to include in layout. */
     std::vector<VkDescriptorSetLayoutBinding> _bindings;

@@ -22,19 +22,19 @@ class DescriptorAllocator {
      */
     void init_pool(const VkDevice device, const uint32_t maxSets,
                    const std::span<const PoolSizeRatio> poolRatios,
-                   const std::shared_ptr<ObjectManager> manager = nullptr,
+                   ObjectManager& manager,
                    const VkDescriptorPoolCreateFlags poolFlags = 0);
 
     /**
      * Resets the entire descriptor pool, destroying all descriptor sets
      * allocated from it.
      */
-    void reset_pool();
+    void reset_pool() const;
 
     /**
      * Attempt to allocate a descriptor set using the given layout.
      */
-    VkDescriptorSet allocate(const VkDescriptorSetLayout layout);
+    VkDescriptorSet allocate(const VkDescriptorSetLayout layout) const;
 
   private:
     /** Logical device to use for creation/deletion of object */

@@ -24,12 +24,7 @@ namespace vxn::vkutils {
 
 class GraphicsPipelineBuilder {
   public:
-    GraphicsPipelineBuilder(const VkDevice device) : _device{device} {
-        if (!device) {
-            throw std::invalid_argument(
-                "Invalid device handle passed to GraphicsPipelineBuilder");
-        }
-    };
+    explicit GraphicsPipelineBuilder(VkDevice device);
 
     /**
      * Builds the VkPipeline object by calling the appropriate driver
@@ -37,7 +32,7 @@ class GraphicsPipelineBuilder {
      * Will also throw if one of the required options isn't set, and error
      * message will describe which one was missed.
      */
-    VkPipeline build() const;
+    VkPipeline build();
 
     /**
      * Sets an allocator callback to be used for object creation and
@@ -49,8 +44,7 @@ class GraphicsPipelineBuilder {
      * This object's lifetime will be managed by the specified object manager
      * (i.e., destruction will occur when the manager gets flushed).
      */
-    GraphicsPipelineBuilder&
-    managed_by(const std::shared_ptr<ObjectManager> manager);
+    GraphicsPipelineBuilder& managed_by(ObjectManager& manager);
 
     /* Create Info ---------------------------------------------------------- */
 
@@ -94,7 +88,7 @@ class GraphicsPipelineBuilder {
     VkDevice _device = VK_NULL_HANDLE;
 
     const VkAllocationCallbacks* _allocator = nullptr;
-    std::shared_ptr<ObjectManager> _manager = nullptr;
+    ObjectManager* _manager = nullptr;
 
     /** Used to track whether the three required options have been set. */
     std::bitset<9> _requiredOptions{false};
@@ -103,7 +97,7 @@ class GraphicsPipelineBuilder {
     /* Dynamic Rendering */
     /* ----------------- */
 
-    std::array<VkFormat, 1> _colorFormats = {VK_FORMAT_UNDEFINED};
+    VkFormat _colorAttachmentFormat = VK_FORMAT_UNDEFINED;
 
     VkPipelineRenderingCreateInfo _renderInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
@@ -112,9 +106,8 @@ class GraphicsPipelineBuilder {
         .viewMask = 0,
 
         // can use multiple attachments for, e.g., deferred rendering
-        .colorAttachmentCount =
-            static_cast<uint32_t>(this->_colorFormats.size()),
-        .pColorAttachmentFormats = this->_colorFormats.data(),
+        .colorAttachmentCount = 0,
+        .pColorAttachmentFormats = nullptr,
 
         .depthAttachmentFormat = VK_FORMAT_UNDEFINED,
         .stencilAttachmentFormat = VK_FORMAT_UNDEFINED,
@@ -193,9 +186,8 @@ class GraphicsPipelineBuilder {
     // describes the region of the framebuffer output will be rendered to
     VkViewport _viewport = {
         // viewport is usually just the entire framebuffer
-        .x = 0.f,        .y = 0.f,        .width = 0.f, .height = 0.f,
-
-        .minDepth = 0.f, .maxDepth = 1.f,
+        .x = 0.f,      .y = 0.f,        .width = 0.f,
+        .height = 0.f, .minDepth = 0.f, .maxDepth = 1.f,
     };
 
     VkRect2D _scissor = {
@@ -213,9 +205,9 @@ class GraphicsPipelineBuilder {
         // note: some GPUs allow multiple viewports/scissors, so those members
         // accept arrays
         .viewportCount = 1,
-        .pViewports = &this->_viewport,
+        .pViewports = nullptr,
         .scissorCount = 1,
-        .pScissors = &this->_scissor,
+        .pScissors = nullptr,
     };
 
     // Rasterizer
@@ -335,7 +327,7 @@ class GraphicsPipelineBuilder {
         .logicOp = VK_LOGIC_OP_COPY, // optional
 
         .attachmentCount = 1,
-        .pAttachments = &this->_colorBlendAttachment,
+        .pAttachments = nullptr, // &this->_colorBlendAttachment in build
 
         // these constants can be accessed from the color blend attachment via
         // certain values of the VkBlendFactor enum (e.g.,
@@ -355,7 +347,7 @@ class GraphicsPipelineBuilder {
 
     VkGraphicsPipelineCreateInfo _createInfo = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-        .pNext = &this->_renderInfo,
+        .pNext = nullptr, // set to &this->_renderInfo in build
         .flags = 0,
 
         // programmable stages
@@ -363,15 +355,15 @@ class GraphicsPipelineBuilder {
         .pStages = nullptr,
 
         // fixed-function stages
-        .pVertexInputState = &this->_vertexInputState,
-        .pInputAssemblyState = &this->_inputAssemblyState,
-        .pTessellationState = &this->_tessellationState,
-        .pViewportState = &this->_viewportState,
-        .pRasterizationState = &this->_rasterizationState,
-        .pMultisampleState = &this->_multisampleState,
-        .pDepthStencilState = &this->_depthStencilState,
-        .pColorBlendState = &this->_colorBlendState,
-        .pDynamicState = &this->_dynamicState,
+        .pVertexInputState = nullptr,   // &this->_vertexInputState in build
+        .pInputAssemblyState = nullptr, // &this->_inputAssemblyState in build
+        .pTessellationState = nullptr,  // &this->_tessellationState in build
+        .pViewportState = nullptr,      // &this->_viewportState in build
+        .pRasterizationState = nullptr, // &this->_rasterizationState in build
+        .pMultisampleState = nullptr,   // &this->_multisampleState in build
+        .pDepthStencilState = nullptr,  // &this->_depthStencilState in build
+        .pColorBlendState = nullptr,    // &this->_colorBlendState in build
+        .pDynamicState = nullptr,       // &this->_dynamicState in build
 
         // pipeline layout
         .layout = VK_NULL_HANDLE,
