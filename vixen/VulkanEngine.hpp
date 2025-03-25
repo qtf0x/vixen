@@ -1,8 +1,15 @@
 #pragma once
 
-#define VK_USE_PLATFORM_WAYLAND_KHR
-#define GLFW_INCLUDE_VULKAN // GLFW will include vulkan.h itself
-#include <GLFW/glfw3.h>
+// ImGui will handle including GLFW and Vulkan
+// #include <imgui.h>
+// include main header before backends
+#include <imgui_impl_vulkan.h>
+#include <imgui_impl_glfw.h>
+// #include <imgui_stdlib.h> // for std::string support
+
+// #define VK_USE_PLATFORM_WAYLAND_KHR
+// #define GLFW_INCLUDE_VULKAN // GLFW will include vulkan.h itself
+// #include <GLFW/glfw3.h>
 // #define GLFW_EXPOSE_NATIVE_WAYLAND
 // #include <GLFW/glfw3native.h>
 
@@ -86,7 +93,7 @@ class VulkanEngine {
     VkBool32 _materialMetallic = VK_TRUE;
     VkBool32 _materialOcclusion = VK_TRUE;
     VkBool32 _materialEmissive = VK_TRUE;
-    VkBool32 _lightAttenuation = VK_FALSE;
+    VkBool32 _lightAttenuation = VK_TRUE;
     Camera::ProjectionType _cameraProjection =
         Camera::ProjectionType::PERSPECTIVE;
 
@@ -103,6 +110,9 @@ class VulkanEngine {
     std::unordered_map<std::filesystem::path, std::shared_ptr<LoadedGLTF>>
         _loadedScenes;
     std::shared_ptr<LoadedGLTF> _currentScene = {};
+
+    std::unordered_map<std::filesystem::path, vkutils::Mesh>
+        _loadedObjects;
 
     void _update_scene();
 
@@ -144,6 +154,12 @@ class VulkanEngine {
 
     VkDescriptorSetLayout _singleImageDescriptorLayout = VK_NULL_HANDLE;
 
+    VkDescriptorSetLayout _descriptorLayoutHDRCubemap = VK_NULL_HANDLE;
+    VkDescriptorSet _descriptorSetHDRCubemap = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout _singleCubemapLayout = VK_NULL_HANDLE;
+    // VkDescriptorSet _singleCubemapSet = VK_NULL_HANDLE;
+
     // pipelines
     VkPipelineLayout _meshPipelineLayout = VK_NULL_HANDLE;
     VkPipeline _meshPipeline = VK_NULL_HANDLE;
@@ -151,21 +167,35 @@ class VulkanEngine {
     VkPipelineLayout _gridPipelineLayout = VK_NULL_HANDLE;
     VkPipeline _gridPipeline = VK_NULL_HANDLE;
 
+    vkutils::Pipeline _pipelineHDRCubemap = {};
+    vkutils::Pipeline _pipelineIrradianceConvolution = {};
+
+    vkutils::Pipeline _skyboxPipeline = {};
+
+    VkFormat _HDRiFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+    VkFormat _HDRCubemapFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+    VkExtent2D _HDRCubemapExtent = {2048, 2048};
+
+    std::unordered_map<std::filesystem::path, vkutils::EnvironmentMapHDR>
+        _environmentMaps;
+
     vkutils::GPUMeshBuffers _loadedModel = {};
 
     void _initPipelines();
     void _initBackgroundPipelines();
     void _initMeshPipeline();
     void _initGridPipeline();
+    void _initHDRPipelines();
+    void _initSkyboxPipeline();
 
     // materials
     vkutils::MaterialInstance _defaultMaterial = {};
     GLTFMetallicRoughness _metalRoughMaterial = {};
 
     // Compute Effects and Push Constants
-    struct ComputeEffect;
-    std::vector<ComputeEffect> _backgroundEffects;
-    int _currentBackgroundEffect = 0;
+    // struct ComputeEffect;
+    // std::vector<ComputeEffect> _backgroundEffects;
+    // int _currentBackgroundEffect = 0;
     float _modelScale = 1.f;
 
     static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
@@ -266,9 +296,6 @@ class VulkanEngine {
     VkImageView colorImageView = VK_NULL_HANDLE;
 
     /* -- Assets and Data -- */
-
-    std::vector<vkutils::Vertex> vertices;
-    std::vector<uint32_t> indices;
 
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
 
@@ -624,6 +651,10 @@ class VulkanEngine {
      */
     void loadModel(const std::filesystem::path& file);
 
+    auto _loadObj(std::string_view file) -> void;
+
+    void _loadEnvironmentMap(const std::filesystem::path& file);
+
     /**
      * Create AoS vertex buffer.
      */
@@ -694,6 +725,8 @@ class VulkanEngine {
     auto _draw_geometry(VkCommandBuffer commandBuffer) -> void;
 
     void _draw_grid(const VkCommandBuffer commandBuffer) const;
+
+    auto _draw_skybox(const VkCommandBuffer cmdBuf) -> void const;
 
     /**
      * Acquire an image from the swap chain, record and execute a command
