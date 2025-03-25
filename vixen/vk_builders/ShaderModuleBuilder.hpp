@@ -27,15 +27,16 @@ namespace vxn::vkutils {
 class ShaderModuleBuilder {
   public:
     ShaderModuleBuilder(const VkDevice device,
-                        const std::filesystem::path& spirvLoc)
+                        const std::filesystem::path& spirvLoc = "")
         : _device{device}, _spirvLoc{spirvLoc} {
-        if (!device || spirvLoc.empty()) {
+        if (!device) {
             throw std::invalid_argument(
-                "Invalid device handle or SPIR-V filepath passed to "
-                "ShaderModuleBuilder");
+                "Invalid device handle passed to ShaderModuleBuilder");
         }
 
-        this->_update_shader_code();
+        if (!spirvLoc.empty()) {
+            this->_update_shader_code();
+        }
     };
 
     /**
