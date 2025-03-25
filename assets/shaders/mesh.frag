@@ -2,7 +2,8 @@
 
 #extension GL_GOOGLE_include_directive : require
 
-#include "descriptors.glsl"
+#include "scene_descriptors.glsl"
+#include "material_descriptors.glsl"
 #include "push_constants.glsl"
 #include "pbr.glsl"
 
@@ -23,8 +24,7 @@ vec3 emissive = vec3(0.0); // except emissive, obv
 void main() {
     // check for global material settings
     if (registers.albedo) {
-        // convert sRGB -> linear space
-        albedo *= pow(texture(sampler2D(colorTexture, colorSampler), inUV).rgb, vec3(2.2));
+        albedo *= texture(sampler2D(colorTexture, colorSampler), inUV).rgb;
         albedo *= materialData.colorFactors.xyz;
     }
     if (registers.roughness) {
@@ -43,6 +43,8 @@ void main() {
     }
 
     vec3 n = normalize(inNormal);
+//    vec3 n = texture(sampler2D(normalTexture, normalSampler), inUV).xyz;
+//    n = normalize(n * 2.0 - 1.0); // back to [-1, 1]
     vec3 w_o = normalize(sceneData.camPos.xyz - inWorldPos);
 
     // solve rendering equation integral for direct lighting
@@ -55,7 +57,9 @@ void main() {
         float distance = length(sceneData.lightPositions[i].xyz - inWorldPos);
         float attenuation = 1.0;
         if (registers.attenuation) {
-            attenuation = 1.0 / (distance * distance);// inverse-square law
+            attenuation = 1.0 / (1.0 + distance * distance); // inverse-square law
+        } else {
+            //attenuation = 1.0 / distance; // linear attenuation (shit)
         }
         vec3 L_i = sceneData.lightColors[i].rgb * attenuation;
 
@@ -86,7 +90,7 @@ void main() {
 
     // tone mapping and gamma correction
     color /= color + vec3(1.0);
-    color = pow(color, vec3(1.0/2.2));
+//        color = pow(color, vec3(1.0/2.2));
 
     outColor = vec4(color, 1.0);
 }
