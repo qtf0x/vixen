@@ -2,7 +2,8 @@
 
 #extension GL_GOOGLE_include_directive : require
 
-#include "descriptors.glsl"
+#include "scene_descriptors.glsl"
+#include "material_descriptors.glsl"
 #include "push_constants.glsl"
 
 layout (location = 0) out vec3 outWorldPos;
