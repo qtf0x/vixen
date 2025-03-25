@@ -1,5 +1,7 @@
 #pragma once
 
+#include "types.hpp"
+
 #include <array>
 #include <deque>
 #include <format>
@@ -194,6 +196,16 @@ struct GPUSceneData {
     // alignas(16) glm::vec4 ambientColor;
     // alignas(16) glm::vec4 sunlightDirection; // w for sun power
     // alignas(16) glm::vec4 sunlightColor;
+};
+
+struct Pipeline {
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+};
+
+struct EnvironmentMapHDR {
+    AllocatedImage radiance= {};
+    AllocatedImage diffuseIrradiance= {};
 };
 
 /* Materials ---------------------------------------------------------------- */
