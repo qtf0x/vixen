@@ -495,6 +495,7 @@ auto SceneLoader::_loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
                                          std::forward<T1>(cmdBuffer));
             },
             engine->getQueueFamilies())
+            .mip_mapped()
             .managed_by(this->_manager);
 
     std::visit(
