@@ -42,6 +42,7 @@ class TextureBuilder {
 
     TextureBuilder& mip_mapped();
     TextureBuilder& sample_count(VkSampleCountFlags samples);
+    TextureBuilder& format(VkFormat format);
 
   private:
     VkDevice _device = VK_NULL_HANDLE;
@@ -68,6 +69,7 @@ class TextureBuilder {
     uint32_t _mipLevels = 1;
     VkSampleCountFlags _samples = VK_SAMPLE_COUNT_1_BIT;
     VkExtent3D _textureExtent = {0, 0, 0};
+    VkFormat _format = VK_FORMAT_R8G8B8A8_SRGB;
 
     /* Helper methods ------------------------------------------------------- */
 

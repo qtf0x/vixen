@@ -22,6 +22,7 @@
 
 #include <cmath>   // for floor, log2
 #include <cstring> // for memcpy
+#include <iostream>
 
 namespace vxn::vkutils {
 
@@ -69,16 +70,18 @@ AllocatedImage TextureBuilder::build() {
 
     // now that we know the extent, can calculate mip levels
     // Note: +1 so that original image has a mip level.
-    this->_mipLevels =
-        static_cast<uint32_t>(std::floor(std::log2(std::max(
-            this->_textureExtent.width, this->_textureExtent.height)))) +
-        1;
+    if (this->_mipMapped) {
+        this->_mipLevels =
+            static_cast<uint32_t>(std::floor(std::log2(std::max(
+                this->_textureExtent.width, this->_textureExtent.height)))) +
+            1;
+    }
 
     // create image object backed by device-local memory
     auto texture =
         ImageBuilder(this->_allocator)
             .extent(this->_textureExtent)
-            .format(VK_FORMAT_R8G8B8A8_SRGB)
+            .format(this->_format)
             .mipLevels(this->_mipLevels)
             .usage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                    VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
@@ -178,6 +181,11 @@ TextureBuilder& TextureBuilder::sample_count(const VkSampleCountFlags samples) {
     return *this;
 }
 
+TextureBuilder& TextureBuilder::format(VkFormat format) {
+    this->_format = format;
+    return *this;
+}
+
 /* Helper methods ----------------------------------------------------------- */
 
 void TextureBuilder::_upload_data(const void* const data) {
@@ -187,10 +195,21 @@ void TextureBuilder::_upload_data(const void* const data) {
 
     /* -- Copy Pixels to Host-Visible Staging Buffer -- */
 
-    // 4 bytes per pixel (RGBA)
-    const VkDeviceSize textureSizeBytes = this->_textureExtent.width *
-                                          this->_textureExtent.height *
-                                          this->_textureExtent.depth * 4;
+    VkDeviceSize textureSizeBytes = this->_textureExtent.width *
+                                    this->_textureExtent.height *
+                                    this->_textureExtent.depth;
+
+    switch (this->_format) {
+    case VK_FORMAT_R32G32B32A32_SFLOAT:
+        textureSizeBytes *= 16;
+        break;
+    case VK_FORMAT_R8G8B8A8_SRGB:
+        textureSizeBytes *= 4; // 4 bytes per pixel (RGBA)
+        break;
+    default:
+        throw std::runtime_error(std::format("Texture format not supported {}",
+                                             string_VkFormat(this->_format)));
+    }
 
     this->_pixelBuffer = BufferBuilder(this->_allocator)
                              .size(textureSizeBytes)
@@ -210,8 +229,21 @@ void TextureBuilder::_upload_data(const void* const data) {
 
 void TextureBuilder::_load_from_file() {
     int texWidth = 0, texHeight = 0, texChannels = 0;
-    const auto pixels = stbi_load(this->_file.c_str(), &texWidth, &texHeight,
-                                  &texChannels, STBI_rgb_alpha);
+    void* pixels = nullptr;
+
+    switch (this->_format) {
+    case VK_FORMAT_R32G32B32A32_SFLOAT:
+        pixels = stbi_loadf(this->_file.c_str(), &texWidth, &texHeight,
+                            &texChannels, STBI_rgb_alpha);
+        break;
+    case VK_FORMAT_R8G8B8A8_SRGB:
+        pixels = stbi_load(this->_file.c_str(), &texWidth, &texHeight,
+                           &texChannels, STBI_rgb_alpha);
+        break;
+    default:
+        throw std::runtime_error(std::format("Texture format not supported {}",
+                                             string_VkFormat(this->_format)));
+    }
 
     this->_textureExtent = {static_cast<uint32_t>(texWidth),
                             static_cast<uint32_t>(texHeight), 1};
@@ -223,11 +255,27 @@ void TextureBuilder::_load_from_file() {
 
 void TextureBuilder::_load_from_buffer() {
     int texWidth = 0, texHeight = 0, texChannels = 0;
-    const auto pixels =
-        stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(
-                                  this->_bytes.data() + this->_byteOffset),
-                              static_cast<int>(this->_byteLength), &texWidth,
-                              &texHeight, &texChannels, 4);
+    void* pixels = nullptr;
+
+    switch (this->_format) {
+    case VK_FORMAT_R32G32B32A32_SFLOAT:
+        pixels = stbi_loadf_from_memory(
+            reinterpret_cast<const stbi_uc*>(this->_bytes.data() +
+                                             this->_byteOffset),
+            static_cast<int>(this->_byteLength), &texWidth, &texHeight,
+            &texChannels, STBI_rgb_alpha);
+        break;
+    case VK_FORMAT_R8G8B8A8_SRGB:
+        pixels = stbi_load_from_memory(
+            reinterpret_cast<const stbi_uc*>(this->_bytes.data() +
+                                             this->_byteOffset),
+            static_cast<int>(this->_byteLength), &texWidth, &texHeight,
+            &texChannels, STBI_rgb_alpha);
+        break;
+    default:
+        throw std::runtime_error(std::format("Texture format not supported {}",
+                                             string_VkFormat(this->_format)));
+    }
 
     this->_textureExtent = {static_cast<uint32_t>(texWidth),
                             static_cast<uint32_t>(texHeight), 1};
@@ -240,6 +288,9 @@ void TextureBuilder::_load_from_buffer() {
 void TextureBuilder::_load_solid_color() {
     const auto color = glm::packUnorm4x8(this->_color);
     this->_textureExtent = {1, 1, 1};
+
+    // override user format setting
+    this->_format = VK_FORMAT_R8G8B8A8_SRGB;
 
     this->_upload_data(&color);
 }
@@ -257,14 +308,17 @@ void TextureBuilder::_generate_checkerboard() {
         }
     }
 
+    // override user format setting
+    this->_format = VK_FORMAT_R8G8B8A8_SRGB;
+
     this->_upload_data(pixels.data());
 }
 
 void TextureBuilder::_generate_mip_maps(const AllocatedImage& texture) {
     // check if image format supports linear blitting
     VkFormatProperties formatProperties;
-    vkGetPhysicalDeviceFormatProperties(
-        this->_physicalDevice, VK_FORMAT_R8G8B8A8_SRGB, &formatProperties);
+    vkGetPhysicalDeviceFormatProperties(this->_physicalDevice, this->_format,
+                                        &formatProperties);
 
     if (!(formatProperties.optimalTilingFeatures &
           VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {

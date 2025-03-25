@@ -74,9 +74,9 @@ class SamplerBuilder {
         .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
 
         // transformation mode for sampling outside texture boundaries
-        .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-        .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-        .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
 
         // allows us to force offset the chosen LOD
         .mipLodBias = 0.f,

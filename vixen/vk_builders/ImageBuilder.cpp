@@ -101,6 +101,11 @@ ImageBuilder& ImageBuilder::mipLevels(const uint32_t mipLevels) {
     return *this;
 }
 
+ImageBuilder& ImageBuilder::arrayLayers(const uint32_t arrayLayers) {
+    this->_createInfo.arrayLayers = arrayLayers;
+    return *this;
+}
+
 ImageBuilder& ImageBuilder::samples(const VkSampleCountFlagBits samples) {
     this->_createInfo.samples = samples;
     return *this;
