@@ -1,5 +1,9 @@
 #version 460
 
+#extension GL_GOOGLE_include_directive : require
+
+#include "ibl.glsl" // for cubemapView
+
 // Note: Spec. constant 0 is for workgroup size (X and Y); spec. constant 1 is
 // for the number of maps to be converted. The latter should be the same as the
 // number of dispatches in the Z-dimension.
@@ -12,7 +16,7 @@ layout (constant_id = 1) const int NUM_MAPS = 1;
 layout (local_size_x = 4, local_size_y = 4, local_size_z = 6) in;
 
 // equirectangular HDRi input image
-layout (set = 0, binding = 0) uniform sampler rectSmp; // one sampler for all textures
+layout (set = 0, binding = 0) uniform sampler rectSmp[NUM_MAPS];
 layout (set = 0, binding = 1) uniform texture2D rectImg[NUM_MAPS];
 
 // cubemap output image, still in HDR, still in linear color space
@@ -35,43 +39,13 @@ void main() {
 
     // image resolution might not be even, only execute inside the image
     const ivec2 faceSize = imageSize(cubeImg[idx]);
-    if (texCoord.x < faceSize.x && texCoord.y < faceSize.y) {
-        vec3 viewDir = vec3(texCoord - (faceSize / 2.0), 0.0);
-        const float radius = faceSize.x / 2.0;
+    if (all(lessThan(texCoord, faceSize))) {
+        const vec3 viewDir = cubemapView(texCoord, layer, faceSize);
 
-        // find view direction from invocation ID
-        switch (layer) {
-            case 0: // negative X
-            viewDir.z = -viewDir.x;
-            viewDir.x = -radius;
-            break;
-            case 1: // positive X
-            viewDir.z = viewDir.x;
-            viewDir.x = radius;
-            break;
-            case 2: // negative Y
-            viewDir.z = viewDir.y;
-            viewDir.x *= -1;
-            viewDir.y = -radius;
-            break;
-            case 3: // positive Y
-            viewDir.z = -viewDir.y;
-            viewDir.x *= -1;
-            viewDir.y = radius;
-            break;
-            case 4: // negative Z
-            viewDir.x *= -1.0;
-            viewDir.z = radius;
-            break;
-            case 5: // positive Z
-            viewDir.z = -radius;
-            break;
-        }
-
-        // use normalized view vector to sample from equirectangular map
-        vec2 uv = sampleSphericalMap(normalize(viewDir));
+        // use view vector to sample from equirectangular map
+        const vec2 uv = sampleSphericalMap(viewDir);
         // HDRi images do not have alpha channel (it's probably zeros)
-        vec4 color = vec4(texture(sampler2D(rectImg[idx], rectSmp), uv).rgb, 1.0);
+        const vec4 color = vec4(texture(sampler2D(rectImg[idx], rectSmp[idx]), uv).rgb, 1.0);
 
         imageStore(cubeImg[idx], ivec3(texCoord, layer), color);
     }
