@@ -865,7 +865,7 @@ void VulkanEngine::_initGridPipeline() {
 }
 
 void VulkanEngine::_initHDRPipelines() {
-    /* -- Equirectangular HDRi -> Environment cubemap generation pipeline -- */
+    /* -- Descriptors -- */
 
     this->_descriptorLayoutHDRCubemap =
         vkutils::DescriptorSetLayoutBuilder(this->logicalDevice)
@@ -878,32 +878,6 @@ void VulkanEngine::_initHDRPipelines() {
             .managed_by(this->_globalObjects)
             .build();
 
-    // set up the fixed transformations for cubemap generation
-    // TODO: Do this entirely in the geometry shader, pwetty plz
-    // vkutils::CubemapGenUniforms cubemapUniforms = {
-    //     .proj = glm::infinitePerspectiveRH_ZO(glm::half_pi<float>(), 1.f,
-    //     1e4f),
-    //     // TODO .views =
-    // };
-
-    // allocate new uniform buffer for cubemap transforms (mostly the 6 views)
-    // const auto cubemapUniformBuffer =
-    //     vkutils::BufferBuilder(this->allocator)
-    //         .size(sizeof(cubemapUniforms))
-    //         .usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
-    //         .alloc_flags(VMA_ALLOCATION_CREATE_MAPPED_BIT)
-    //         .memory_usage(VMA_MEMORY_USAGE_CPU_TO_GPU)
-    //         .managed_by(this->_globalObjects)
-    //         .build();
-
-    // write the buffer
-    // memcpy(cubemapUniformBuffer.allocationInfo.pMappedData, &cubemapUniforms,
-    //        sizeof(cubemapUniforms));
-    // vmaFlushAllocation(this->allocator, cubemapUniformBuffer.allocation,
-    //                    cubemapUniformBuffer.allocationInfo.offset,
-    //                    cubemapUniformBuffer.allocationInfo.size);
-
-    // allocate descriptor sets
     this->_descriptorSetHDRCubemap = this->_globalDescriptorAllocator.allocate(
         this->_descriptorLayoutHDRCubemap);
 
@@ -916,57 +890,44 @@ void VulkanEngine::_initHDRPipelines() {
         writer.update_set(this->logicalDevice, this->_descriptorSetHDRCubemap);
     }
 
-    // finally, build the pipeline layout
+    /* -- Pipeline layouts -- */
+
     this->_pipelineHDRCubemap.layout =
-        vkutils::PipelineLayoutBuilder(this->logicalDevice)
-            .descriptor_set_layout(this->_descriptorLayoutHDRCubemap)
-            .managed_by(this->_globalObjects)
+        this->_pipelineIrradianceConvolution.layout =
+            vkutils::PipelineLayoutBuilder(this->logicalDevice)
+                .descriptor_set_layout(this->_descriptorLayoutHDRCubemap)
+                .managed_by(this->_globalObjects)
+                .build();
+
+    const auto cubeConvertShader =
+        vkutils::ShaderModuleBuilder(this->logicalDevice)
+            .spirvLoc("assets/shaders/hdr2cube.comp.spv")
+            .build();
+    const auto irradianceConvolutionShader =
+        vkutils::ShaderModuleBuilder(this->logicalDevice)
+            .spirvLoc("assets/shaders/precompute_irradiance.comp.spv")
             .build();
 
-    // vkutils::ShaderModuleBuilder shaderModule(this->logicalDevice);
-    // const auto vertexShader =
-    //     shaderModule.spirvLoc("assets/shaders/cubemap.vert.spv").build();
-    // const auto geometryShader =
-    //     shaderModule.spirvLoc("assets/shaders/cubemap_capture.geom.spv")
-    //         .build();
-    // const auto fragmentShader =
-    //     shaderModule
-    //         .spirvLoc("assets/shaders/cubemap_capture_from_hdri.frag.spv")
-    //         .build();
-    const auto shader = vkutils::ShaderModuleBuilder(this->logicalDevice)
-                            .spirvLoc("assets/shaders/hdr2cube.comp.spv")
-                            .build();
+    /* -- Compute Pipelines -- */
 
-    /* -- Compute Pipeline -- */
-
+    // spherical -> cubemap conversion
     this->_pipelineHDRCubemap.pipeline =
-        vkutils::ComputePipelineBuilder(this->logicalDevice, shader,
+        vkutils::ComputePipelineBuilder(this->logicalDevice, cubeConvertShader,
                                         this->_pipelineHDRCubemap.layout)
             .managed_by(this->_globalObjects)
             .build();
 
-    vkDestroyShaderModule(this->logicalDevice, shader, nullptr);
+    // precompute diffuse irradiance convolution
+    this->_pipelineIrradianceConvolution.pipeline =
+        vkutils::ComputePipelineBuilder(this->logicalDevice,
+                                        irradianceConvolutionShader,
+                                        this->_pipelineHDRCubemap.layout)
+            .managed_by(this->_globalObjects)
+            .build();
 
-    // this->_pipelineHDRCubemap.pipeline =
-    //     vkutils::GraphicsPipelineBuilder(this->logicalDevice)
-    //         .layout(this->_pipelineHDRCubemap.layout)
-    //         .shader_stage(VK_SHADER_STAGE_COMPUTE_BIT, shader)
-    //         // color attachment is HDR cubemap in linear color space
-    //         .color_format(_HDRCubemapFormat)
-    //         .static_viewport(
-    //             {0, 0, static_cast<float>(this->_HDRCubemapExtent.width),
-    //              static_cast<float>(this->_HDRCubemapExtent.height),
-    //              0.f, 1.f})
-    //         .static_scissor({{0, 0}, this->_HDRCubemapExtent})
-    //         .managed_by(this->_globalObjects)
-    //         .build();
-    //
-    // vkDestroyShaderModule(this->logicalDevice, fragmentShader, nullptr);
-    // vkDestroyShaderModule(this->logicalDevice, geometryShader, nullptr);
-    // vkDestroyShaderModule(this->logicalDevice, vertexShader, nullptr);
-
-    /* -- Diffuse irradiance convolution pipeline -- */
-
+    vkDestroyShaderModule(this->logicalDevice, cubeConvertShader, nullptr);
+    vkDestroyShaderModule(this->logicalDevice, irradianceConvolutionShader,
+                          nullptr);
 } // VulkanEngine::_initHRPipelines()
 
 void VulkanEngine::_initSkyboxPipeline() {
@@ -3785,7 +3746,7 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
     //     return;
     // }
 
-    // handles deleting the (HUGE!) HDRi texture when this funciton ends
+    // handles deleting the (HUGE!) HDRi texture when this function ends
     vkutils::ObjectManager texMngr;
 
     // the HDRi is used as a sampled image descriptor
@@ -3802,33 +3763,53 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
             .format(this->_HDRiFormat)
             .managed_by(texMngr)
             .build();
-
     vkutils::DescriptorWriter writer;
     writer.write_image(1, textureHDR.imageView, VK_NULL_HANDLE,
                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
 
     // we render into some fresh environment cubemaps
-    vkutils::EnvironmentMapHDR envMap = {};
+    vkutils::EnvironmentMapHDR envMap = {
+        .radiance =
+            vkutils::ImageBuilder(this->allocator)
+                .extent(this->_HDRCubemapExtent)
+                .format(this->_HDRCubemapFormat)
+                .arrayLayers(6) // cubemap!
+                .flags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)
+                // used as both input and output
+                .usage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+                .managed_by(this->_globalObjects)
+                .build(),
+        .diffuseIrradiance =
+            vkutils::ImageBuilder(this->allocator)
+                .extent(this->_HDRConvolvedExtent)
+                .format(this->_HDRCubemapFormat)
+                .arrayLayers(6) // cubemap!
+                .flags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)
+                // used as both input and output
+                .usage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+                .managed_by(this->_globalObjects)
+                .build(),
+    };
 
-    envMap.radiance =
-        vkutils::ImageBuilder(this->allocator)
-            .extent(this->_HDRCubemapExtent)
-            .format(this->_HDRCubemapFormat)
-            .arrayLayers(6) // cubemap!
-            .flags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)
-            .usage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
-            .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
-            .managed_by(this->_globalObjects)
-            .build();
-
+    // careful to generate cube views for each image!
     envMap.radiance.imageView = vkutils::ImageViewBuilder(this->logicalDevice)
                                     .allocatedImage(envMap.radiance)
                                     .aspect_color()
                                     .managed_by(this->_globalObjects)
-                                    // shader can operate on cube array
                                     .viewType(VK_IMAGE_VIEW_TYPE_CUBE)
                                     .build();
+    envMap.diffuseIrradiance.imageView =
+        vkutils::ImageViewBuilder(this->logicalDevice)
+            .allocatedImage(envMap.diffuseIrradiance)
+            .aspect_color()
+            .managed_by(this->_globalObjects)
+            .viewType(VK_IMAGE_VIEW_TYPE_CUBE)
+            .build();
+
+    /* -- Pass I: HDRi -> Radiance cubemap conversion -- */
 
     writer.write_image(2, envMap.radiance.imageView, VK_NULL_HANDLE,
                        VK_IMAGE_LAYOUT_GENERAL,
@@ -3858,6 +3839,44 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
             // radiance map is going to be used as a texture from here on out
             vkutils::transition_image_layout(
                 cmdBuf, envMap.radiance.image, cubeFmt, VK_IMAGE_LAYOUT_GENERAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        });
+
+    /* -- Pass II: Diffuse irradiance convolution precomputation -- */
+
+    writer.write_image(1, envMap.radiance.imageView, VK_NULL_HANDLE,
+                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                       VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+    writer.write_image(2, envMap.diffuseIrradiance.imageView, VK_NULL_HANDLE,
+                       VK_IMAGE_LAYOUT_GENERAL,
+                       VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+    writer.update_set(this->logicalDevice, this->_descriptorSetHDRCubemap);
+
+    this->immediate_submit(
+        // TODO: Async compute on dedicated queue
+        vkutils::CommandType::GRAPHICS_CMD,
+        [envMap, cubeFmt = this->_HDRCubemapFormat,
+         cubeExt = this->_HDRConvolvedExtent,
+         convolutionPL = this->_pipelineIrradianceConvolution,
+         set = this->_descriptorSetHDRCubemap](const VkCommandBuffer cmdBuf) {
+            vkutils::transition_image_layout(
+                cmdBuf, envMap.diffuseIrradiance.image, cubeFmt,
+                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+
+            vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
+                              convolutionPL.pipeline);
+
+            vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                    convolutionPL.layout, 0, 1, &set, 0,
+                                    nullptr);
+
+            vkCmdDispatch(cmdBuf, std::ceil(cubeExt.width / 4.f),
+                          std::ceil(cubeExt.height / 4.f), 1);
+
+            // irradiance map is going to be used as a texture from here on out
+            vkutils::transition_image_layout(
+                cmdBuf, envMap.diffuseIrradiance.image, cubeFmt,
+                VK_IMAGE_LAYOUT_GENERAL,
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         });
 

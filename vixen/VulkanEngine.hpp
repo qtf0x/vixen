@@ -175,6 +175,7 @@ class VulkanEngine {
     VkFormat _HDRiFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
     VkFormat _HDRCubemapFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
     VkExtent2D _HDRCubemapExtent = {2048, 2048};
+    VkExtent2D _HDRConvolvedExtent = {32, 32};
 
     std::unordered_map<std::filesystem::path, vkutils::EnvironmentMapHDR>
         _environmentMaps;
