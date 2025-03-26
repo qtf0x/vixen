@@ -92,10 +92,14 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
         const auto [minFilter, _] = _splitFilterMipmapMode(
             sampler.minFilter.value_or(fastgltf::Filter::Nearest));
 
+        const auto wrapS = SceneLoader::_selectWrapMode(sampler.wrapS);
+        const auto wrapT = SceneLoader::_selectWrapMode(sampler.wrapT);
+
         scene->addSampler(vkutils::SamplerBuilder(engine->get_logical_device(),
                                                   engine->get_physical_device())
                               .filters(magFilter, minFilter)
                               .mipmap_mode(mipMode)
+                              .texture_wrap(wrapS, wrapT)
                               .managed_by(this->_manager)
                               .build());
     }
@@ -578,5 +582,17 @@ auto SceneLoader::_splitFilterMipmapMode(const fastgltf::Filter filter)
 
     return result;
 } // vxn::SceneLoader::_splitFilterMipmapMode
+
+auto SceneLoader::_selectWrapMode(fastgltf::Wrap wrap) -> VkSamplerAddressMode {
+    switch (wrap) {
+    case fastgltf::Wrap::Repeat:
+        return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    case fastgltf::Wrap::MirroredRepeat:
+        return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+    case fastgltf::Wrap::ClampToEdge:
+    default:
+        return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    }
+} // SceneLoader::_selectWrapMode
 
 } // namespace vxn

@@ -47,6 +47,8 @@ class SceneLoader {
     // glTF uses sampler format from OpenGL, must convert to Vulkan
     static auto _splitFilterMipmapMode(fastgltf::Filter filter)
         -> std::pair<VkFilter, VkSamplerMipmapMode>;
+
+    static auto _selectWrapMode(fastgltf::Wrap wrap) -> VkSamplerAddressMode;
 };
 
 } // namespace vxn

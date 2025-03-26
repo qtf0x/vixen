@@ -41,9 +41,11 @@ class SamplerBuilder {
     SamplerBuilder& mipmap_linear();
     SamplerBuilder& mipmap_mode(VkSamplerMipmapMode mode);
 
-    SamplerBuilder& address_modes(VkSamplerAddressMode modeU,
-                                  VkSamplerAddressMode modeV,
-                                  VkSamplerAddressMode modeW);
+    SamplerBuilder& texture_wrap(VkSamplerAddressMode wrapS,
+                                 VkSamplerAddressMode wrapT);
+    SamplerBuilder& texture_wrap(VkSamplerAddressMode wrapS,
+                                 VkSamplerAddressMode wrapT,
+                                 VkSamplerAddressMode wrapR);
 
     SamplerBuilder& mip_lod_bias(float bias);
 

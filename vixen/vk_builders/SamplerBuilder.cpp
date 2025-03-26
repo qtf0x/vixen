@@ -75,13 +75,19 @@ SamplerBuilder& SamplerBuilder::mipmap_mode(const VkSamplerMipmapMode mode) {
     return *this;
 }
 
-SamplerBuilder&
-SamplerBuilder::address_modes(const VkSamplerAddressMode modeU,
-                              const VkSamplerAddressMode modeV,
-                              const VkSamplerAddressMode modeW) {
-    this->_createInfo.addressModeU = modeU;
-    this->_createInfo.addressModeV = modeV;
-    this->_createInfo.addressModeW = modeW;
+SamplerBuilder& SamplerBuilder::texture_wrap(const VkSamplerAddressMode wrapS,
+                                             const VkSamplerAddressMode wrapT) {
+    this->_createInfo.addressModeU = wrapS;
+    this->_createInfo.addressModeV = wrapT;
+    return *this;
+}
+
+SamplerBuilder& SamplerBuilder::texture_wrap(const VkSamplerAddressMode wrapS,
+                                             const VkSamplerAddressMode wrapT,
+                                             const VkSamplerAddressMode wrapR) {
+    this->_createInfo.addressModeU = wrapS;
+    this->_createInfo.addressModeV = wrapT;
+    this->_createInfo.addressModeW = wrapR;
     return *this;
 }
 
