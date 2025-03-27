@@ -24,7 +24,7 @@ layout (rgba32f, set = 0, binding = 2) uniform writeonly imageCube cubeImg[NUM_M
 
 const vec2 invAtan = vec2(0.1591, 0.3183);
 vec2 sampleSphericalMap(const vec3 view) {
-    vec2 uv = vec2(atan(view.z, view.x), asin(view.y));
+    vec2 uv = vec2(atan(view.z, -view.x), asin(-view.y));
     uv *= invAtan;
     uv += 0.5;
     return uv;
