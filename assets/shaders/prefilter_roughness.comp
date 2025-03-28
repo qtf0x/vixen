@@ -1,0 +1,82 @@
+#version 460
+
+#extension GL_GOOGLE_include_directive : require
+
+#include "ibl.glsl" // for cubemapView
+#include "pbr.glsl" // for TrowbridgeReitzGGX
+
+const float PI = 3.141592653589793238462643383279502884;
+
+// Note: Spec. constant 0 is for workgroup size (X and Y); spec. constant 1 is
+// for the number of maps to be converted. The latter should be the same as the
+// number of dispatches in the Z-dimension.
+layout (constant_id = 0) const int WORKGROUP_SZ = 4;
+layout (constant_id = 1) const int NUM_MAPS = 1;
+
+// spec constant for workgroup size, 6 cube faces in z dimension
+// TODO: GLSLC doesn't seem to like this...
+//layout (local_size_x = WORKGROUP_SZ, local_size_y = WORKGROUP_SZ, local_size_z = 6) in;
+layout (local_size_x = 4, local_size_y = 4, local_size_z = 6) in;
+
+// Input: (One mip level of) HDR radiance map, in linear space
+layout (set = 0, binding = 0) uniform sampler radianceSamplers[NUM_MAPS];
+layout (set = 0, binding = 1) uniform textureCube radianceMaps[NUM_MAPS];
+
+// Output: (One mip level of) Pre-filtered HDR (specular) environment map,
+// based on roughness, in linear space
+layout (rgba32f, set = 0, binding = 2) uniform writeonly imageCube specularMaps[NUM_MAPS];
+
+// this roughness value determines size/shape of specular lobe containing
+// scattered reflection directions
+layout (std430, push_constant) uniform PCS {
+    float roughness;
+} pcs;
+
+void main() {
+    // index of the environment map we're working on now in the arrays
+    const int idx = int(gl_GlobalInvocationID.z / 6);
+
+    const ivec2 texCoord = ivec2(gl_GlobalInvocationID.xy);
+    const int layer = int(gl_LocalInvocationID.z);
+
+    // image resolution might not be even, only execute inside the image
+    const ivec2 faceSize = imageSize(specularMaps[idx]);
+    if (all(lessThan(texCoord, faceSize))) {
+        const vec3 normal = cubemapView(texCoord, layer, faceSize);
+
+        // can't know view vector ahead of time, make V=R=N approximation
+        const vec3 reflect = normal;
+        const vec3 view = normal;
+
+        const uint SAMPLE_COUNT = 4096u;
+        float totalWeight = 0.0;
+        vec3 prefilteredColor = vec3(0.0);
+        for (uint i = 0u; i < SAMPLE_COUNT; ++i) {
+            const vec2 randAngles = Hammersley(i, SAMPLE_COUNT);
+            const vec3 halfway = ImportanceSampleGGX(randAngles, normal, pcs.roughness);
+            const vec3 light = normalize(2.0 * dot(view, halfway) * halfway - view);
+
+            const float NdotL = max(dot(normal, light), 0.0);
+            const float NdotH = max(dot(normal, halfway), 0.0);
+            const float HdotV = max(dot(halfway, view), 0.0);
+            if (NdotL > 0.0) {
+                // calculate lod based on integral's PDF and roughness
+                const float D = TrowbridgeReitzGGX(normal, halfway, pcs.roughness);
+                const float pdf = (D * NdotH / (4.0 * HdotV)) + 0.0001;
+
+                const float resolution = 2048.0; // TODO: Make this a push constant or smth
+                const float saTexel = 4.0 * PI / (6.0 * resolution * resolution);
+                const float saSample = 1.0 / (float(SAMPLE_COUNT) * pdf + 0.0001);
+
+                const float mip = pcs.roughness == 0.0 ? 0.0 : 0.5 * log2(saSample / saTexel);
+
+                prefilteredColor += textureLod(samplerCube(radianceMaps[idx], radianceSamplers[idx]),
+                                               light, mip + 4.0).rgb * NdotL;
+                totalWeight += NdotL;
+            }
+        }
+        prefilteredColor /= totalWeight;
+
+        imageStore(specularMaps[idx], ivec3(texCoord, layer), vec4(prefilteredColor, 1.0));
+    }
+}

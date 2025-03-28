@@ -1,5 +1,3 @@
-const float PI = 3.141592653589793238462643383279502884;
-
 vec3 CookTorranceBRDF(float D, vec3 F, float G, vec3 w_o, vec3 w_i, vec3 n) {
     // add small number to prevent divide-by-zero
     return (D * F * G) /
@@ -9,6 +7,8 @@ vec3 CookTorranceBRDF(float D, vec3 F, float G, vec3 w_o, vec3 w_i, vec3 n) {
 /* Normal Distribution Functions -------------------------------------------- */
 
 float TrowbridgeReitzGGX(vec3 normal, vec3 halfway, float roughness) {
+    const float PI = 3.141592653589793238462643383279502884;
+
     normal = normalize(normal);
     halfway = normalize(halfway);
 

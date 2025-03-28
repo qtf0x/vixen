@@ -79,7 +79,6 @@ vec3 sampleRadiance(const in textureCube radianceMap,
                     const in float deltaZenith) {
     const float PI = 3.141592653589793238462643383279502884;
 
-
     // tangent space basis
 //    const vec3 right = cross(vec3(0.0, 1.0, 0.0),
 //                             vec3(surfaceNormal.x,

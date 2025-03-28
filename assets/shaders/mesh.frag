@@ -7,6 +7,8 @@
 #include "push_constants.glsl"
 #include "pbr.glsl"
 
+const float PI = 3.141592653589793238462643383279502884;
+
 layout (location = 0) in vec3 inWorldPos;
 layout (location = 1) in vec3 inNormal;
 layout (location = 2) in vec3 inColor;
@@ -102,7 +104,7 @@ void main() {
         indirectLight = (k_d * diffuse) * occlusion;
     }
 
-    vec3 color = emissive + indirectLight + directLight;
+    vec3 color = emissive + indirectLight;// + directLight;
 
     // tone mapping HDR -> LDR
     color /= color + vec3(1.0);

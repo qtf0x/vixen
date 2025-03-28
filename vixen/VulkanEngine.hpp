@@ -169,13 +169,17 @@ class VulkanEngine {
 
     vkutils::Pipeline _pipelineHDRCubemap = {};
     vkutils::Pipeline _pipelineIrradianceConvolution = {};
+    vkutils::Pipeline _HDRSpecularRoughnessPL = {};
 
     vkutils::Pipeline _skyboxPipeline = {};
 
     VkFormat _HDRiFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
     VkFormat _HDRCubemapFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
     VkExtent2D _HDRCubemapExtent = {2048, 2048};
-    VkExtent2D _HDRConvolvedExtent = {32, 32};
+    VkExtent2D _HDRIrradianceExtent = {32, 32};
+    VkExtent2D _HDRSpecularRoughnessExtent = {128, 128};
+
+    u32 _HDRSpecularRoughnessMips = 5u;
 
     std::unordered_map<std::filesystem::path, vkutils::EnvironmentMapHDR>
         _environmentMaps;

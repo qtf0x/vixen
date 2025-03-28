@@ -901,6 +901,13 @@ void VulkanEngine::_initHDRPipelines() {
                 .managed_by(this->_globalObjects)
                 .build();
 
+    this->_HDRSpecularRoughnessPL.layout =
+        vkutils::PipelineLayoutBuilder(this->logicalDevice)
+            .descriptor_set_layout(this->_descriptorLayoutHDRCubemap)
+            .push_constant(VK_SHADER_STAGE_COMPUTE_BIT, sizeof(f32))
+            .managed_by(this->_globalObjects)
+            .build();
+
     const auto cubeConvertShader =
         vkutils::ShaderModuleBuilder(this->logicalDevice)
             .spirvLoc("assets/shaders/hdr2cube.comp.spv")
@@ -908,6 +915,10 @@ void VulkanEngine::_initHDRPipelines() {
     const auto irradianceConvolutionShader =
         vkutils::ShaderModuleBuilder(this->logicalDevice)
             .spirvLoc("assets/shaders/precompute_irradiance.comp.spv")
+            .build();
+    const auto prefilterRoughnessShader =
+        vkutils::ShaderModuleBuilder(this->logicalDevice)
+            .spirvLoc("assets/shaders/prefilter_roughness.comp.spv")
             .build();
 
     /* -- Compute Pipelines -- */
@@ -927,8 +938,18 @@ void VulkanEngine::_initHDRPipelines() {
             .managed_by(this->_globalObjects)
             .build();
 
+    // prefilter specular maps with varying roughness levels stored as mips
+    this->_HDRSpecularRoughnessPL.pipeline =
+        vkutils::ComputePipelineBuilder(this->logicalDevice,
+                                        prefilterRoughnessShader,
+                                        this->_HDRSpecularRoughnessPL.layout)
+            .managed_by(this->_globalObjects)
+            .build();
+
     vkDestroyShaderModule(this->logicalDevice, cubeConvertShader, nullptr);
     vkDestroyShaderModule(this->logicalDevice, irradianceConvolutionShader,
+                          nullptr);
+    vkDestroyShaderModule(this->logicalDevice, prefilterRoughnessShader,
                           nullptr);
 } // VulkanEngine::_initHRPipelines()
 
@@ -3788,8 +3809,21 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
                 .build(),
         .diffuseIrradiance =
             vkutils::ImageBuilder(this->allocator)
-                .extent(this->_HDRConvolvedExtent)
+                .extent(this->_HDRIrradianceExtent)
                 .format(this->_HDRCubemapFormat)
+                .arrayLayers(6) // cubemap!
+                .flags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)
+                // used as both input and output
+                .usage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+                .managed_by(this->_globalObjects)
+                .build(),
+        .specularRoughness =
+            vkutils::ImageBuilder(this->allocator)
+                .extent(this->_HDRSpecularRoughnessExtent)
+                .format(this->_HDRCubemapFormat)
+                // hard-coded number of mips
+                .mipLevels(this->_HDRSpecularRoughnessMips)
                 .arrayLayers(6) // cubemap!
                 .flags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)
                 // used as both input and output
@@ -3843,8 +3877,7 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
 
             // radiance map is going to be used as a texture from here on out
             vkutils::transition_image_layout(
-                cmdBuf, envMap.radiance.image, cubeFmt,
-                VK_IMAGE_LAYOUT_GENERAL,
+                cmdBuf, envMap.radiance.image, cubeFmt, VK_IMAGE_LAYOUT_GENERAL,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         });
 
@@ -3868,7 +3901,7 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
         // TODO: Async compute on dedicated queue
         vkutils::CommandType::GRAPHICS_CMD,
         [envMap, cubeFmt = this->_HDRCubemapFormat,
-         cubeExt = this->_HDRConvolvedExtent,
+         cubeExt = this->_HDRIrradianceExtent,
          convolutionPL = this->_pipelineIrradianceConvolution,
          set = this->_descriptorSetHDRCubemap](const VkCommandBuffer cmdBuf) {
             vkutils::transition_image_layout(
@@ -3891,6 +3924,73 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
                 VK_IMAGE_LAYOUT_GENERAL,
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         });
+
+    /* -- Pass III: Pre-filtering of specular map, varying roughness -- */
+
+    for (u32 mip = 0; mip < this->_HDRSpecularRoughnessMips; ++mip) {
+        envMap.specularRoughness.imageView =
+            vkutils::ImageViewBuilder(this->logicalDevice)
+                .allocatedImage(envMap.specularRoughness)
+                .aspect_color()
+                .baseMipLevel(mip)
+                .levelCount(1u)
+                .managed_by(this->_globalObjects)
+                .viewType(VK_IMAGE_VIEW_TYPE_CUBE)
+                .build();
+
+        writer.write_image(2, envMap.specularRoughness.imageView,
+                           VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL,
+                           VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+        writer.update_set(this->logicalDevice, this->_descriptorSetHDRCubemap);
+
+        // decrease roughness per mip level
+        const f32 roughness = static_cast<f32>(mip) /
+                              static_cast<f32>(this->_HDRSpecularRoughnessMips);
+
+        this->immediate_submit(
+            vkutils::CommandType::GRAPHICS_CMD,
+            [envMap, roughness, mip, cubeFmt = this->_HDRCubemapFormat,
+             cubeExt = this->_HDRSpecularRoughnessExtent,
+             pl = this->_HDRSpecularRoughnessPL,
+             set =
+                 this->_descriptorSetHDRCubemap](const VkCommandBuffer cmdBuf) {
+                vkutils::transition_image_layout(
+                    cmdBuf, envMap.specularRoughness.image, cubeFmt,
+                    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+
+                vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                  pl.pipeline);
+
+                vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                        pl.layout, 0, 1, &set, 0, nullptr);
+
+                vkCmdPushConstants(cmdBuf, pl.layout,
+                                   VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(f32),
+                                   &roughness);
+
+                vkCmdDispatch(cmdBuf, std::ceil(cubeExt.width / 4.f),
+                              std::ceil(cubeExt.height / 4.f), 1);
+            });
+    } // mip loop
+
+    this->immediate_submit(vkutils::CommandType::GRAPHICS_CMD,
+                           [envMap, cubeFmt = this->_HDRCubemapFormat](
+                               VkCommandBuffer const cmdBuf) {
+                               // specular map is going to be used as a texture
+                               // from here on
+                               vkutils::transition_image_layout(
+                                   cmdBuf, envMap.specularRoughness.image,
+                                   cubeFmt, VK_IMAGE_LAYOUT_GENERAL,
+                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                           });
+
+    envMap.specularRoughness.imageView =
+        vkutils::ImageViewBuilder(this->logicalDevice)
+            .allocatedImage(envMap.specularRoughness)
+            .aspect_color()
+            .managed_by(this->_globalObjects)
+            .viewType(VK_IMAGE_VIEW_TYPE_CUBE)
+            .build();
 
     this->_environmentMaps.insert_or_assign(file, envMap);
 } // namespace vxn
@@ -4749,7 +4849,7 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
         writer.write_image(
             0,
             this->_environmentMaps.at("assets/textures/757-hdri-skies-com.hdr")
-                .radiance.imageView,
+                .specularRoughness.imageView,
             VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
         writer.write_image(1, VK_NULL_HANDLE, this->_defaultSamplerLinear,
