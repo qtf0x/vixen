@@ -69,6 +69,15 @@ void transition_image_layout(
         barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
         barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
     } else if (oldLayout == VK_IMAGE_LAYOUT_GENERAL &&
+               newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+        // going to be used as transfer dest, wait on all writes
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        barrier.srcAccessMask =
+            VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    } else if (oldLayout == VK_IMAGE_LAYOUT_GENERAL &&
                newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
         // shader reads should wait on any operations
         barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -247,6 +256,182 @@ void copy_buffer_to_image(VkCommandBuffer const cmdBuffer,
 
     vkCmdCopyBufferToImage(cmdBuffer, buffer, image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+}
+
+auto calc_mip_levels(const VkExtent2D dimensions) -> std::uint32_t {
+    return static_cast<uint32_t>(std::floor(
+               std::log2(std::max(dimensions.width, dimensions.height)))) +
+           1;
+}
+
+void generate_mip_maps(VkCommandBuffer const commandBuffer,
+                       const AllocatedImage image) {
+    // check if image format supports linear blitting
+    // VkFormatProperties formatProperties;
+    // vkGetPhysicalDeviceFormatProperties(this->_physicalDevice, this->_format,
+    //                                     &formatProperties);
+    //
+    // if (!(formatProperties.optimalTilingFeatures &
+    //       VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
+    //     throw std::runtime_error(
+    //         "texture format does not support linear blitting!");
+    // }
+
+    // vkCmdBlitImage is considered a transfer operation, but must be submitted
+    // to a queue with graphics capability
+    // this->_immSubmit(
+    //     CommandType::GRAPHICS_CMD,
+    //     [extent = this->_textureExtent, mipLevels = this->_mipLevels,
+    //      texture](VkCommandBuffer const cmdBuffer) {
+    /* -- Set Up Image Memory Barrier for Transitions -- */
+
+    // we'll reuse this barrier (and most of its initial values) for
+    // each transition
+    VkImageMemoryBarrier2 barrier = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+
+        // stage and access masks vary by mip level (see below)
+
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+
+        .image = image.image,
+        .subresourceRange =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+
+                // base mip level varies in loop below
+                .levelCount = 1,
+
+                .baseArrayLayer = 0,
+                .layerCount = VK_REMAINING_ARRAY_LAYERS,
+            },
+    };
+
+    VkDependencyInfo depInfo = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+
+        .imageMemoryBarrierCount = 1,
+        .pImageMemoryBarriers = &barrier,
+    };
+
+    /* -- Begin Recording -- */
+
+    int32_t mipWidth = static_cast<int32_t>(image.extent.width),
+            mipHeight = static_cast<int32_t>(image.extent.height);
+
+    // barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    // barrier.srcAccessMask =
+    //     VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
+    //
+    // barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    // barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    //
+    // barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    // barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    //
+    // barrier.subresourceRange.baseMipLevel = 0;
+    // barrier.subresourceRange.levelCount = 6;
+    //
+    // vkCmdPipelineBarrier2(commandBuffer, &depInfo);
+
+    for (uint32_t i = 1; i < image.mipLevels; ++i) {
+        /* -- Transition Previous Level to Transfer Source -- */
+
+        // wait for transfer writes to finish (either from initial
+        // buffer-to-image copy or from previous blit command)
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+
+        barrier.subresourceRange.baseMipLevel = i - 1;
+        barrier.subresourceRange.levelCount = 1;
+
+        vkCmdPipelineBarrier2(commandBuffer, &depInfo);
+
+        /* --  Blit From Previous Level to Current -- */
+
+        VkImageBlit blit = {
+            .srcSubresource =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .mipLevel = i - 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 6,
+                },
+            .srcOffsets =
+                {
+                    // note the Z-coordinate going from 0 to 1
+                    // (2D images have a depth of 1)
+                    {0, 0, 0},
+                    {mipWidth, mipHeight, 1},
+                },
+
+            .dstSubresource =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .mipLevel = i,
+                    .baseArrayLayer = 0,
+                    .layerCount = 6,
+                },
+            .dstOffsets =
+                {
+                    {0, 0, 0},
+                    // each mip level half the size of previous, avoid 0
+                    // dimensions
+                    {std::max(mipWidth / 2, 1), std::max(mipHeight / 2, 1), 1},
+                },
+        };
+
+        vkCmdBlitImage(commandBuffer, image.image,
+                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image.image,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                       VK_FILTER_LINEAR);
+
+        /* -- Transition Previous Level to Shader Source -- */
+
+        // wait on transfer reads
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+        barrier.subresourceRange.baseMipLevel = i - 1;
+
+        vkCmdPipelineBarrier2(commandBuffer, &depInfo);
+
+        // halve the next mip level size
+        // Note: For non-square images, once the smaller dimension reaches 1, it
+        // should remain there for all remaining mip levels.
+        mipWidth = std::max(mipWidth / 2, 1);
+        mipHeight = std::max(mipHeight / 2, 1);
+    }
+
+    /* -- Transition Very Last Level to Shader Source -- */
+
+    // wait on transfer writes
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    barrier.subresourceRange.baseMipLevel = image.mipLevels - 1;
+
+    vkCmdPipelineBarrier2(commandBuffer, &depInfo);
+    // });
 }
 
 } // namespace vxn::vkutils

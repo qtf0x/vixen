@@ -21,4 +21,9 @@ void copy_image_to_image(const VkCommandBuffer cmdBuffer,
 void copy_buffer_to_image(VkCommandBuffer cmdBuffer, VkBuffer buffer,
                           VkImage image, VkExtent3D imgExtent);
 
+auto calc_mip_levels(VkExtent2D dimensions) -> std::uint32_t;
+
+void generate_mip_maps(VkCommandBuffer const commandBuffer,
+                       AllocatedImage image);
+
 } // namespace vxn::vkutils

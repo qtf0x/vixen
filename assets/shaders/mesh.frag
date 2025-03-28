@@ -18,7 +18,7 @@ layout (location = 0) out vec4 outColor;
 vec3 albedo = inColor;
 float roughness = 1.0;
 float metallic = 1.0;
-float occulsion = 1.0;
+float occlusion = 1.0;
 vec3 emissive = vec3(0.0); // except emissive, obv
 
 void main() {
@@ -36,7 +36,7 @@ void main() {
         metallic *= materialData.metalRoughFactors.b;
     }
     if (registers.occlusion) {
-        occulsion = texture(sampler2D(occlusionTexture, occlusionSampler), inUV).r;
+        occlusion = texture(sampler2D(occlusionTexture, occlusionSampler), inUV).r;
     }
     if (registers.emissive) {
         emissive = pow(texture(sampler2D(emissiveTexture, emissiveSampler), inUV).rgb, vec3(2.2));
@@ -47,8 +47,13 @@ void main() {
 //    n = normalize(n * 2.0 - 1.0); // back to [-1, 1]
     vec3 w_o = normalize(sceneData.camPos.xyz - inWorldPos);
 
-    // solve rendering equation integral for direct lighting
+    // Fresnel factor
+    const vec3 F_0 = mix(vec3(0.04), albedo, metallic);
+
+    /* -- Direct Lighting -- */
+
     vec3 L_o = vec3(0.0);
+    // solve rendering equation integral
     for (int i = 0; i < 4; ++i) {
         vec3 w_i = normalize(sceneData.lightPositions[i].xyz - inWorldPos);
         vec3 h = normalize(w_o + w_i);
@@ -64,8 +69,6 @@ void main() {
         vec3 L_i = sceneData.lightColors[i].rgb * attenuation;
 
         // Fresnel
-        vec3 F_0 = vec3(0.04);
-        F_0 = mix(F_0, albedo, metallic);
         vec3 F = FresnelSchlick(h, w_o, F_0);
 
         // find refraction (diffuse) contribution
@@ -82,15 +85,27 @@ void main() {
         // add up outgoing radiance
         L_o += (k_d * albedo / PI + specular) * L_i * max(dot(n, w_i), 0.0);
     }
+    const vec3 directLight = L_o;
 
-    // arbitrary ambient term
-    vec3 ambient = vec3(0.03) * albedo * occulsion;
+    /* -- Indirect Lighting -- */
 
-    vec3 color = emissive + ambient + L_o;
+    vec3 indirectLight = vec3(0.0);
+    {
+        // no single halfway, just use normal
+        const vec3 k_s = FresnelSchlickRoughness(n, w_o, F_0, roughness);
+        const vec3 k_d = 1.0 - k_s;
 
-    // tone mapping and gamma correction
+        // look up pre-computed (convolved) diffuse irradiance
+        const vec3 irradiance = texture(samplerCube(irradianceMap, irradianceSampler), n).rgb;
+
+        const vec3 diffuse  = irradiance * albedo;
+        indirectLight = (k_d * diffuse) * occlusion;
+    }
+
+    vec3 color = emissive + indirectLight + directLight;
+
+    // tone mapping HDR -> LDR
     color /= color + vec3(1.0);
-//        color = pow(color, vec3(1.0/2.2));
 
     outColor = vec4(color, 1.0);
 }

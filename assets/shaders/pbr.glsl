@@ -50,3 +50,8 @@ float SmithGeometry(vec3 normal, vec3 view, vec3 light, float roughness) {
 vec3 FresnelSchlick(vec3 halfway, vec3 view, vec3 F_0) {
     return F_0 + (1.0 - F_0) * pow(1.0 - max(dot(halfway, view), 0.0), 5.0);
 }
+
+vec3 FresnelSchlickRoughness(vec3 halfway, vec3 view, vec3 F_0, float roughness) {
+    return F_0 + ((max(vec3(1.0 - roughness), F_0)) - F_0) *
+                 pow(1.0 - max(dot(halfway, view), 0.0), 5.0);
+}

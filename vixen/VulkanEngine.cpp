@@ -282,7 +282,7 @@ auto VulkanEngine::uploadMaterial(
     vkutils::DescriptorAllocatorGrowable& descriptorAllocator)
     -> vkutils::MaterialInstance {
     // resources.emissiveImage =
-    //     this->_environmentMaps.at("assets/textures/751-hdri-skies-com.hdr")
+    //     this->_environmentMaps.at("assets/textures/757-hdri-skies-com.hdr")
     //         .radiance;
     return this->_metalRoughMaterial.create_material(
         this->logicalDevice, passType, resources, descriptorAllocator);
@@ -467,7 +467,7 @@ void VulkanEngine::initVulkan(void) {
     // this->createDescriptorSets();
 
     // this->loadModel();
-    this->_loadEnvironmentMap("assets/textures/751-hdri-skies-com.hdr");
+    this->_loadEnvironmentMap("assets/textures/757-hdri-skies-com.hdr");
 }
 
 void VulkanEngine::initDescriptors() {
@@ -501,8 +501,8 @@ void VulkanEngine::initDescriptors() {
     this->_gpuSceneDataDescriptorLayout =
         vkutils::DescriptorSetLayoutBuilder(this->logicalDevice)
             .add_binding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
-            // .add_binding(1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
-            // .add_binding(2, VK_DESCRIPTOR_TYPE_SAMPLER)
+            .add_binding(1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
+            .add_binding(2, VK_DESCRIPTOR_TYPE_SAMPLER)
             .managed_by(this->_globalObjects)
             .build();
 
@@ -594,12 +594,14 @@ void VulkanEngine::_init_default_data() {
     this->_defaultSamplerNearest =
         vkutils::SamplerBuilder(this->logicalDevice, this->physicalDevice)
             .filters(VK_FILTER_NEAREST, VK_FILTER_NEAREST)
+            .mipmap_nearest()
             .managed_by(this->_globalObjects)
             .build();
 
     this->_defaultSamplerLinear =
         vkutils::SamplerBuilder(this->logicalDevice, this->physicalDevice)
             .filters(VK_FILTER_LINEAR, VK_FILTER_LINEAR)
+            .mipmap_linear()
             .managed_by(this->_globalObjects)
             .build();
 
@@ -3774,10 +3776,13 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
             vkutils::ImageBuilder(this->allocator)
                 .extent(this->_HDRCubemapExtent)
                 .format(this->_HDRCubemapFormat)
+                .mipLevels(vkutils::calc_mip_levels(this->_HDRCubemapExtent))
                 .arrayLayers(6) // cubemap!
                 .flags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)
                 // used as both input and output
-                .usage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                .usage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                       VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
                 .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
                 .managed_by(this->_globalObjects)
                 .build(),
@@ -3838,8 +3843,15 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
 
             // radiance map is going to be used as a texture from here on out
             vkutils::transition_image_layout(
-                cmdBuf, envMap.radiance.image, cubeFmt, VK_IMAGE_LAYOUT_GENERAL,
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                cmdBuf, envMap.radiance.image, cubeFmt,
+                VK_IMAGE_LAYOUT_GENERAL,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        });
+
+    this->immediate_submit(
+        vkutils::CommandType::GRAPHICS_CMD,
+        [radImg = envMap.radiance](VkCommandBuffer const cmdBuf) {
+            vkutils::generate_mip_maps(cmdBuf, radImg);
         });
 
     /* -- Pass II: Diffuse irradiance convolution precomputation -- */
@@ -4611,15 +4623,15 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
         writer.write_buffer(0, sceneDataBuffer.buffer,
                             sizeof(this->_sceneDataUBO), 0,
                             VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
-        // writer.write_image(
-        //     1,
-        //     this->_environmentMaps.at("assets/textures/751-hdri-skies-com.hdr")
-        //         .radiance.imageView,
-        //     VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        //     VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
-        // writer.write_image(2, VK_NULL_HANDLE, this->_defaultSamplerLinear,
-        //                    VK_IMAGE_LAYOUT_UNDEFINED,
-        //                    VK_DESCRIPTOR_TYPE_SAMPLER);
+        writer.write_image(
+            1,
+            this->_environmentMaps.at("assets/textures/757-hdri-skies-com.hdr")
+                .diffuseIrradiance.imageView,
+            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+        writer.write_image(2, VK_NULL_HANDLE, this->_defaultSamplerLinear,
+                           VK_IMAGE_LAYOUT_UNDEFINED,
+                           VK_DESCRIPTOR_TYPE_SAMPLER);
         writer.update_set(this->logicalDevice, sceneDataDescriptorSet);
     }
 
@@ -4736,7 +4748,7 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
         vkutils::DescriptorWriter writer;
         writer.write_image(
             0,
-            this->_environmentMaps.at("assets/textures/751-hdri-skies-com.hdr")
+            this->_environmentMaps.at("assets/textures/757-hdri-skies-com.hdr")
                 .radiance.imageView,
             VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
