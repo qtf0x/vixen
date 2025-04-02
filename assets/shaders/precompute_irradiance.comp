@@ -1,0 +1,125 @@
+/**
+ * Part of the ViXEn real-time 3D rendering engine, Kit editor, and associated
+ * libraries.
+ * Copyright (C) 2025 Vincent Marias <qtf0x@pm.me>
+
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+ * By making use of this program for military purposes, you choose to make a
+ * Bunny unhappy.
+ */
+
+#version 460
+
+#extension GL_GOOGLE_include_directive : require
+
+#include "ibl.glsl" // for cubemapView
+
+// Note: Spec. constant 0 is for workgroup size (X and Y); spec. constant 1 is
+// for the number of maps to be converted. The latter should be the same as the
+// number of dispatches in the Z-dimension.
+layout (constant_id = 0) const int WORKGROUP_SZ = 4;
+layout (constant_id = 1) const int NUM_MAPS = 1;
+
+// spec constant for workgroup size, 6 cube faces in z dimension
+// TODO: GLSLC doesn't seem to like this...
+//layout (local_size_x = WORKGROUP_SZ, local_size_y = WORKGROUP_SZ, local_size_z = 6) in;
+layout (local_size_x = 4, local_size_y = 4, local_size_z = 6) in;
+
+// Input: HDR radiance map, in linear space
+layout (set = 0, binding = 0) uniform sampler radianceSamplers[NUM_MAPS];
+layout (set = 0, binding = 1) uniform textureCube radianceMaps[NUM_MAPS];
+
+// Output: Convolved HDR (diffuse) irradiance map, in linear space
+layout (rgba32f, set = 0, binding = 2) uniform writeonly imageCube irradianceMaps[NUM_MAPS];
+
+vec3 sampleRadiance(const in textureCube radianceMap,
+                    const in sampler radianceSampler,
+                    const in vec3 surfaceNormal,
+                    const in float deltaAzimuth,
+                    const in float deltaZenith);
+
+void main() {
+    // index of the environment map we're working on now in the arrays
+    const int idx = int(gl_GlobalInvocationID.z / 6);
+
+    const ivec2 texCoord = ivec2(gl_GlobalInvocationID.xy);
+    const int layer = int(gl_LocalInvocationID.z);
+
+    // image resolution might not be even, only execute inside the image
+    const ivec2 faceSize = imageSize(irradianceMaps[idx]);
+    if (all(lessThan(texCoord, faceSize))) {
+        // the sample direction equals the hemisphere's orientation
+        const vec3 viewDir = cubemapView(texCoord, layer, faceSize);
+
+        const vec3 sampledIrradiance =
+            sampleRadiance(radianceMaps[idx], radianceSamplers[idx],
+                           viewDir, 0.0125, 0.0125);
+//        const vec3 sampledIrradiance = texture(samplerCube(radianceMaps[idx], radianceSamplers[idx]), viewDir).rgb;
+
+        imageStore(irradianceMaps[idx], ivec3(texCoord, layer), vec4(sampledIrradiance, 1.0));
+    }
+}
+
+vec3 sampleRadiance(const in textureCube radianceMap,
+                    const in sampler radianceSampler,
+                    const in vec3 surfaceNormal,
+                    const in float deltaAzimuth,
+                    const in float deltaZenith) {
+    const float PI = 3.141592653589793238462643383279502884;
+
+    // tangent space basis
+//    const vec3 right = cross(vec3(0.0, 1.0, 0.0),
+//                             vec3(surfaceNormal.x,
+//                                  min(surfaceNormal.y, 0.999),
+//                                  surfaceNormal.z));
+//    const vec3 up = cross(surfaceNormal, right);
+
+    const vec3 up = abs(surfaceNormal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    const vec3 tangent = normalize(cross(up, surfaceNormal));
+    const vec3 bitangent = cross(surfaceNormal, tangent);
+
+    vec3 irradiance = vec3(0.0);
+    float nrSamples = ((2.0 * PI) / deltaAzimuth) * ((0.5 * PI) / deltaZenith);
+//    float nrSamples = 0.0;
+
+    // average a number of evenly-spaced samples over the hemisphere
+    for (float phi = 0.0; phi < 2.0 * PI; phi += deltaAzimuth) {
+        for (float theta = 0.0; theta < 0.5 * PI; theta += deltaZenith) {
+            // spherical to cartesian (in tangent space)
+            const vec3 dir = vec3(sin(theta) * cos(phi),
+                                  sin(theta) * sin(phi),
+                                  cos(theta));
+
+            // tangent space -> world space
+//            const vec3 sampleDir = dir.x * right +
+//                                   dir.y * up +
+//                                   dir.z * surfaceNormal;
+
+            const vec3 sampleDir = normalize(tangent * dir.x +
+                                             bitangent * dir.y +
+                                             surfaceNormal * dir.z);
+
+//            float lod = textureQueryLod(samplerCube(radianceMap, radianceSampler), sampleDir).y;
+            irradiance += (textureLod(samplerCube(radianceMap, radianceSampler), sampleDir, 6).rgb *
+                          cos(theta) * // light is weaker at larger angles
+                          sin(theta))  // account for smaller sample areas higher in hemisphere
+            / nrSamples;
+
+//            ++nrSamples;
+        }
+    }
+
+    return PI * irradiance;// * (1.0 / float(nrSamples));
+}

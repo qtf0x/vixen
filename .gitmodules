@@ -1,9 +1,6 @@
-[submodule "deps/assimp"]
-	path = deps/assimp
-	url = git@github.com:assimp/assimp.git
-[submodule "deps/glfw"]
-	path = deps/glfw
-	url = git@github.com:glfw/glfw.git
-[submodule "deps/imgui"]
-	path = deps/imgui
+[submodule "extern/imgui"]
+	path = extern/imgui
 	url = git@github.com:ocornut/imgui.git
+[submodule "extern/glTF-Sample-Assets"]
+	path = extern/glTF-Sample-Assets
+	url = git@github.com:KhronosGroup/glTF-Sample-Assets.git

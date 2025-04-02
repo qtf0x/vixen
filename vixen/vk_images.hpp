@@ -1,0 +1,29 @@
+#pragma once
+
+#include "vk_types.hpp"
+
+namespace vxn::vkutils {
+
+bool has_stencil_component(const VkFormat format);
+
+void transition_image_layout(
+    const VkCommandBuffer commandBuffer, const VkImage image,
+    const VkFormat format, const VkImageLayout oldLayout,
+    const VkImageLayout newLayout,
+    const uint32_t mipLevels = VK_REMAINING_MIP_LEVELS);
+
+void copy_image_to_image(const VkCommandBuffer cmdBuffer,
+                         const VkImage srcImage, const VkExtent2D srcExtent,
+                         const VkImage dstImage, const VkExtent2D dstExtent,
+                         const uint32_t srcMipLevel = 0,
+                         const uint32_t dstMipLevel = 0);
+
+void copy_buffer_to_image(VkCommandBuffer cmdBuffer, VkBuffer buffer,
+                          VkImage image, VkExtent3D imgExtent);
+
+auto calc_mip_levels(VkExtent2D dimensions) -> std::uint32_t;
+
+void generate_mip_maps(VkCommandBuffer const commandBuffer,
+                       AllocatedImage image);
+
+} // namespace vxn::vkutils
