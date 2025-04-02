@@ -79,7 +79,10 @@ void main() {
 
         // Normal Distribution and Geometry Functions
         float D = TrowbridgeReitzGGX(n, h, roughness);
-        float G = SmithGeometry(n, w_o, w_i, roughness);
+        // remap roughness for direct lighting
+        float r = roughness + 1.0;
+        float k = (r * r) / 8.0;
+        float G = SmithGeometry(n, w_o, w_i, k);
 
         // Cook-Torrance BRDF
         vec3 specular = CookTorranceBRDF(D, F, G, w_o, w_i, n);
@@ -93,15 +96,28 @@ void main() {
 
     vec3 indirectLight = vec3(0.0);
     {
+        const vec3 F = FresnelSchlickRoughness(n, w_o, F_0, roughness);
+
         // no single halfway, just use normal
-        const vec3 k_s = FresnelSchlickRoughness(n, w_o, F_0, roughness);
+        const vec3 k_s = F;
         const vec3 k_d = 1.0 - k_s;
 
         // look up pre-computed (convolved) diffuse irradiance
         const vec3 irradiance = texture(samplerCube(irradianceMap, irradianceSampler), n).rgb;
-
         const vec3 diffuse  = irradiance * albedo;
-        indirectLight = (k_d * diffuse) * occlusion;
+
+        // look up pre-filtered specular by roughness
+        const vec3 R = reflect(-w_o, n);
+        const float MAX_SPECULAR_LOD = 4.0;
+        const vec3 prefilteredSpecular = textureLod(samplerCube(specularMap, specularSampler), R,
+                                                    roughness * MAX_SPECULAR_LOD).rgb;
+
+        // look up BRDF response based on roughness and angle between normal and view vector
+        const vec2 envBRDF = texture(sampler2D(brdfMap, brdfSampler),
+                                     vec2(max(dot(n, w_o), 0.0), roughness)).rg;
+        const vec3 specular = prefilteredSpecular * (F * envBRDF.r + envBRDF.g);
+
+        indirectLight = specular + ((k_d * diffuse) * occlusion);
     }
 
     vec3 color = emissive + indirectLight;// + directLight;

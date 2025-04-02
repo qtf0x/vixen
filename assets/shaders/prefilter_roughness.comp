@@ -3,7 +3,6 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "ibl.glsl" // for cubemapView
-#include "pbr.glsl" // for TrowbridgeReitzGGX
 
 const float PI = 3.141592653589793238462643383279502884;
 

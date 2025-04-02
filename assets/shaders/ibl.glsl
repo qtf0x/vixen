@@ -1,3 +1,5 @@
+#include "pbr.glsl"
+
 vec3 cubemapView(const in ivec2 texCoord, const in int layer,
                  const in ivec2 faceSize) {
     vec3 viewDir = vec3(texCoord - (faceSize / 2.0), 0.0);
@@ -84,4 +86,43 @@ vec3 ImportanceSampleGGX(const in vec2 randAngles,
                            bitangent * halfway.y +
                            normal * halfway.z;
     return normalize(sampleDir);
+}
+
+vec2 IntegrateBRDF(in float NdotV, const in float roughness) {
+    NdotV = max(NdotV, 0.001);
+
+    const vec3 V = vec3(sqrt(1.0 - NdotV * NdotV), 0.0, NdotV);
+
+    float A = 0.0;
+    float B = 0.0;
+
+    const vec3 N = vec3(0.0, 0.0, 1.0);
+
+    const uint SAMPLE_COUNT = 4096u;
+    for (uint i = 0u; i < SAMPLE_COUNT; ++i) {
+        const vec2 Xi = Hammersley(i, SAMPLE_COUNT);
+        const vec3 H = ImportanceSampleGGX(Xi, N, roughness);
+        const vec3 L = normalize(2.0 * dot(V, H) * H - V);
+
+        const float NdotL = max(L.z, 0.0);
+        const float NdotH = max(H.z, 0.0);
+        const float VdotH = max(dot(V, H), 0.0);
+
+        if (NdotL > 0.0) {
+            // remap roughness for indirect lighting
+            const float a = roughness;
+            const float k = (a * a) / 2.0;
+
+            const float G = SmithGeometry(N, V, L, k);
+            const float G_Vis = (G * VdotH) / (NdotH * NdotV);
+            const float Fc = pow(1.0 - VdotH, 5.0);
+
+            A += (1.0 - Fc) * G_Vis;
+            B += Fc * G_Vis;
+        }
+    }
+    A /= float(SAMPLE_COUNT);
+    B /= float(SAMPLE_COUNT);
+
+    return vec2(A, B);
 }

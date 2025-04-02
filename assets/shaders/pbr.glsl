@@ -32,14 +32,12 @@ float SchlickGGX(vec3 normal, vec3 view, float roughnessMapped) {
            (normDotView * (1 - roughnessMapped) + roughnessMapped);
 }
 
-float SmithGeometry(vec3 normal, vec3 view, vec3 light, float roughness) {
+float SmithGeometry(vec3 normal, vec3 view, vec3 light, float roughnessMapped) {
     normal = normalize(normal);
     view = normalize(view);
     light = normalize(light);
 
-    // remap roughness for direct lighting
-    float r = roughness + 1.0;
-    float k = (r * r) / 8.0;
+    const float k = roughnessMapped;
 
     return SchlickGGX(normal, view, k) * // geometry obstruction
            SchlickGGX(normal, light, k); // geometry shadowing
