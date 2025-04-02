@@ -207,7 +207,6 @@ struct EnvironmentMapHDR {
     AllocatedImage radiance = {};
     AllocatedImage diffuseIrradiance = {};
     AllocatedImage specularRoughness = {};
-    AllocatedImage specularBRDF = {};
 };
 
 /* Materials ---------------------------------------------------------------- */

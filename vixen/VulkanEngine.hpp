@@ -100,7 +100,9 @@ class VulkanEngine {
     std::vector<std::shared_ptr<vkutils::Mesh>> _testMeshes;
     bool _meshLoaded = false;
     std::unordered_set<std::filesystem::path> _glbFiles;
+    std::unordered_set<std::filesystem::path> _hdriFiles;
     std::filesystem::path _selectedGlb;
+    std::filesystem::path _selectedHDRi;
 
     // scene graph constructs
     SceneLoader _sceneLoader = {};
@@ -160,6 +162,9 @@ class VulkanEngine {
     VkDescriptorSetLayout _singleCubemapLayout = VK_NULL_HANDLE;
     // VkDescriptorSet _singleCubemapSet = VK_NULL_HANDLE;
 
+    VkDescriptorSetLayout _HDRSpecularBrdfLayout = VK_NULL_HANDLE;
+    VkDescriptorSet _HDRSpecularBrdfSet = VK_NULL_HANDLE;
+
     // pipelines
     VkPipelineLayout _meshPipelineLayout = VK_NULL_HANDLE;
     VkPipeline _meshPipeline = VK_NULL_HANDLE;
@@ -170,16 +175,21 @@ class VulkanEngine {
     vkutils::Pipeline _pipelineHDRCubemap = {};
     vkutils::Pipeline _pipelineIrradianceConvolution = {};
     vkutils::Pipeline _HDRSpecularRoughnessPL = {};
+    vkutils::Pipeline _HDRSpecularBrdfPL = {};
 
     vkutils::Pipeline _skyboxPipeline = {};
 
     VkFormat _HDRiFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
     VkFormat _HDRCubemapFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+    VkFormat _HDRSpecularBrdfFormat = VK_FORMAT_R32G32_SFLOAT;
     VkExtent2D _HDRCubemapExtent = {2048, 2048};
     VkExtent2D _HDRIrradianceExtent = {32, 32};
     VkExtent2D _HDRSpecularRoughnessExtent = {128, 128};
+    VkExtent2D _HDRSpecularBrdfExtent = {512, 512};
 
     u32 _HDRSpecularRoughnessMips = 5u;
+
+    vkutils::AllocatedImage _HDRSpecularBrdfLUT = {};
 
     std::unordered_map<std::filesystem::path, vkutils::EnvironmentMapHDR>
         _environmentMaps;

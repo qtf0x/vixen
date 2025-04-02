@@ -282,7 +282,7 @@ auto VulkanEngine::uploadMaterial(
     vkutils::DescriptorAllocatorGrowable& descriptorAllocator)
     -> vkutils::MaterialInstance {
     // resources.emissiveImage =
-    //     this->_environmentMaps.at("assets/textures/757-hdri-skies-com.hdr")
+    //     this->_environmentMaps.at(this->_selectedHDRi)
     //         .radiance;
     return this->_metalRoughMaterial.create_material(
         this->logicalDevice, passType, resources, descriptorAllocator);
@@ -467,7 +467,7 @@ void VulkanEngine::initVulkan(void) {
     // this->createDescriptorSets();
 
     // this->loadModel();
-    this->_loadEnvironmentMap("assets/textures/757-hdri-skies-com.hdr");
+    // this->_loadEnvironmentMap(this->_selectedHDRi);
 }
 
 void VulkanEngine::initDescriptors() {
@@ -501,8 +501,12 @@ void VulkanEngine::initDescriptors() {
     this->_gpuSceneDataDescriptorLayout =
         vkutils::DescriptorSetLayoutBuilder(this->logicalDevice)
             .add_binding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
-            .add_binding(1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
+            .add_binding(1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) // irradianceMap
             .add_binding(2, VK_DESCRIPTOR_TYPE_SAMPLER)
+            .add_binding(3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) // specularMap
+            .add_binding(4, VK_DESCRIPTOR_TYPE_SAMPLER)
+            .add_binding(5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) // brdfMap
+            .add_binding(6, VK_DESCRIPTOR_TYPE_SAMPLER)
             .managed_by(this->_globalObjects)
             .build();
 
@@ -892,6 +896,15 @@ void VulkanEngine::_initHDRPipelines() {
         writer.update_set(this->logicalDevice, this->_descriptorSetHDRCubemap);
     }
 
+    this->_HDRSpecularBrdfLayout =
+        vkutils::DescriptorSetLayoutBuilder(this->logicalDevice)
+            .add_binding(0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                         VK_SHADER_STAGE_COMPUTE_BIT)
+            .managed_by(this->_globalObjects)
+            .build();
+    this->_HDRSpecularBrdfSet =
+        this->_globalDescriptorAllocator.allocate(this->_HDRSpecularBrdfLayout);
+
     /* -- Pipeline layouts -- */
 
     this->_pipelineHDRCubemap.layout =
@@ -908,6 +921,12 @@ void VulkanEngine::_initHDRPipelines() {
             .managed_by(this->_globalObjects)
             .build();
 
+    this->_HDRSpecularBrdfPL.layout =
+        vkutils::PipelineLayoutBuilder(this->logicalDevice)
+            .descriptor_set_layout(this->_HDRSpecularBrdfLayout)
+            .managed_by(this->_globalObjects)
+            .build();
+
     const auto cubeConvertShader =
         vkutils::ShaderModuleBuilder(this->logicalDevice)
             .spirvLoc("assets/shaders/hdr2cube.comp.spv")
@@ -919,6 +938,10 @@ void VulkanEngine::_initHDRPipelines() {
     const auto prefilterRoughnessShader =
         vkutils::ShaderModuleBuilder(this->logicalDevice)
             .spirvLoc("assets/shaders/prefilter_roughness.comp.spv")
+            .build();
+    const auto genBrdfLutShader =
+        vkutils::ShaderModuleBuilder(this->logicalDevice)
+            .spirvLoc("assets/shaders/brdf_lut.comp.spv")
             .build();
 
     /* -- Compute Pipelines -- */
@@ -946,11 +969,19 @@ void VulkanEngine::_initHDRPipelines() {
             .managed_by(this->_globalObjects)
             .build();
 
+    // generate specular BRDF 2D LUT
+    this->_HDRSpecularBrdfPL.pipeline =
+        vkutils::ComputePipelineBuilder(this->logicalDevice, genBrdfLutShader,
+                                        this->_HDRSpecularBrdfPL.layout)
+            .managed_by(this->_globalObjects)
+            .build();
+
     vkDestroyShaderModule(this->logicalDevice, cubeConvertShader, nullptr);
     vkDestroyShaderModule(this->logicalDevice, irradianceConvolutionShader,
                           nullptr);
     vkDestroyShaderModule(this->logicalDevice, prefilterRoughnessShader,
                           nullptr);
+    vkDestroyShaderModule(this->logicalDevice, genBrdfLutShader, nullptr);
 } // VulkanEngine::_initHRPipelines()
 
 void VulkanEngine::_initSkyboxPipeline() {
@@ -1200,6 +1231,37 @@ void VulkanEngine::mainLoop(void) {
                 ImGui::EndCombo();
             }
 
+            // enumerate hdri files
+            for (const auto& entry :
+                 std::filesystem::directory_iterator("assets/textures/")) {
+                if (entry.path().extension() == ".hdr") {
+                    this->_hdriFiles.insert(entry.path());
+                }
+            }
+
+            // need something to default to
+            if (this->_selectedHDRi.empty() && !this->_hdriFiles.empty()) {
+                this->_selectedHDRi = *this->_hdriFiles.begin();
+            }
+
+            if (ImGui::BeginCombo("HDRi Environment Map",
+                                  this->_selectedHDRi.c_str(), 0)) {
+                for (const auto& file : this->_hdriFiles) {
+                    const bool isSelected = (file == this->_selectedHDRi);
+
+                    if (ImGui::Selectable(file.c_str(), isSelected)) {
+                        this->_selectedHDRi = file;
+                        // this->_meshLoaded = false;
+                    }
+
+                    if (isSelected) {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+
+                ImGui::EndCombo();
+            }
+
             // auto& selected =
             //     this->_backgroundEffects.at(this->_currentBackgroundEffect);
             //
@@ -1221,6 +1283,9 @@ void VulkanEngine::mainLoop(void) {
 
         if (!this->_meshLoaded && !this->_selectedGlb.empty()) {
             this->loadModel(this->_selectedGlb);
+        }
+        if (!this->_selectedHDRi.empty()) {
+            this->_loadEnvironmentMap(this->_selectedHDRi);
         }
 
         // choose new internal render resolution
@@ -3764,10 +3829,10 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
         return;
     }
 
-    // if (this->_environmentMaps.contains(file)) {
-    //     std::print(std::clog, "Loading cached environment map {}", file);
-    //     return;
-    // }
+    if (this->_environmentMaps.contains(file)) {
+        // std::print(std::clog, "Loading cached environment map {}", file);
+        return;
+    }
 
     // handles deleting the (HUGE!) HDRi texture when this function ends
     vkutils::ObjectManager texMngr;
@@ -3991,6 +4056,62 @@ void VulkanEngine::_loadEnvironmentMap(const std::filesystem::path& file) {
             .managed_by(this->_globalObjects)
             .viewType(VK_IMAGE_VIEW_TYPE_CUBE)
             .build();
+
+    /* -- Pass IV: Generating a 2D LUT for the specular BRDF -- */
+
+    // only need to do this once for the whole program
+    if (true or this->_HDRSpecularBrdfLUT.image == VK_NULL_HANDLE) {
+        this->_HDRSpecularBrdfLUT =
+            vkutils::ImageBuilder(this->allocator)
+                .extent(this->_HDRSpecularBrdfExtent)
+                .format(this->_HDRSpecularBrdfFormat)
+                // used as both input and output
+                .usage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+                .managed_by(this->_globalObjects)
+                .build(),
+        this->_HDRSpecularBrdfLUT.imageView =
+            vkutils::ImageViewBuilder(this->logicalDevice)
+                .allocatedImage(this->_HDRSpecularBrdfLUT)
+                .aspect_color()
+                .managed_by(this->_globalObjects)
+                .viewType(VK_IMAGE_VIEW_TYPE_2D)
+                .build();
+
+        {
+            vkutils::DescriptorWriter brdfWriter;
+            brdfWriter.write_image(0, this->_HDRSpecularBrdfLUT.imageView,
+                                   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL,
+                                   VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+            brdfWriter.update_set(this->logicalDevice,
+                                  this->_HDRSpecularBrdfSet);
+        }
+
+        this->immediate_submit(
+            vkutils::CommandType::GRAPHICS_CMD,
+            [img = this->_HDRSpecularBrdfLUT,
+             fmt = this->_HDRSpecularBrdfFormat,
+             ext = this->_HDRSpecularBrdfExtent, pl = this->_HDRSpecularBrdfPL,
+             set = this->_HDRSpecularBrdfSet](const VkCommandBuffer cmdBuf) {
+                vkutils::transition_image_layout(cmdBuf, img.image, fmt,
+                                                 VK_IMAGE_LAYOUT_UNDEFINED,
+                                                 VK_IMAGE_LAYOUT_GENERAL);
+
+                vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                  pl.pipeline);
+
+                vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                        pl.layout, 0, 1, &set, 0, nullptr);
+
+                vkCmdDispatch(cmdBuf, std::ceil(ext.width / 4.f),
+                              std::ceil(ext.height / 4.f), 1);
+
+                // BRDF LUT is going to be used as a texture from here on out
+                vkutils::transition_image_layout(
+                    cmdBuf, img.image, fmt, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            });
+    }
 
     this->_environmentMaps.insert_or_assign(file, envMap);
 } // namespace vxn
@@ -4723,15 +4844,33 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
         writer.write_buffer(0, sceneDataBuffer.buffer,
                             sizeof(this->_sceneDataUBO), 0,
                             VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
-        writer.write_image(
-            1,
-            this->_environmentMaps.at("assets/textures/757-hdri-skies-com.hdr")
-                .diffuseIrradiance.imageView,
-            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+        writer.write_image(1,
+                           this->_environmentMaps.at(this->_selectedHDRi)
+                               .diffuseIrradiance.imageView,
+                           VK_NULL_HANDLE,
+                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                           VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
         writer.write_image(2, VK_NULL_HANDLE, this->_defaultSamplerLinear,
                            VK_IMAGE_LAYOUT_UNDEFINED,
                            VK_DESCRIPTOR_TYPE_SAMPLER);
+        writer.write_image(3,
+                           this->_environmentMaps.at(this->_selectedHDRi)
+                               .specularRoughness.imageView,
+                           VK_NULL_HANDLE,
+                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                           VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+        writer.write_image(4, VK_NULL_HANDLE, this->_defaultSamplerLinear,
+                           VK_IMAGE_LAYOUT_UNDEFINED,
+                           VK_DESCRIPTOR_TYPE_SAMPLER);
+
+        writer.write_image(5, this->_HDRSpecularBrdfLUT.imageView,
+                           VK_NULL_HANDLE,
+                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                           VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+        writer.write_image(6, VK_NULL_HANDLE, this->_defaultSamplerLinear,
+                           VK_IMAGE_LAYOUT_UNDEFINED,
+                           VK_DESCRIPTOR_TYPE_SAMPLER);
+
         writer.update_set(this->logicalDevice, sceneDataDescriptorSet);
     }
 
@@ -4848,8 +4987,7 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
         vkutils::DescriptorWriter writer;
         writer.write_image(
             0,
-            this->_environmentMaps.at("assets/textures/757-hdri-skies-com.hdr")
-                .specularRoughness.imageView,
+            this->_environmentMaps.at(this->_selectedHDRi).radiance.imageView,
             VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
         writer.write_image(1, VK_NULL_HANDLE, this->_defaultSamplerLinear,
