@@ -1104,14 +1104,20 @@ void VulkanEngine::_init_imgui() {
     ImGui_ImplVulkan_CreateFontsTexture(); // upload font texture
 
     // enable docking
-    // TODO
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    // ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
 
     /* -- Register for deletion -- */
 
     this->_globalObjects.register_deletor(std::bind(
         vkDestroyDescriptorPool, this->logicalDevice, imguiPool, nullptr));
     this->_globalObjects.register_deletor(ImGui_ImplVulkan_Shutdown);
+
+    /* -- Descriptor set for ImGui image display -- */
+
+    this->_editorViewportDS = ImGui_ImplVulkan_AddTexture(
+        this->_defaultSamplerLinear, this->stagingImage.imageView,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 } // VulkanEngine::_init_imgui()
 
 void VulkanEngine::initCamera() {
@@ -1139,6 +1145,31 @@ void VulkanEngine::mainLoop(void) {
         ImGui_ImplVulkan_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
+
+        if (ImGui::Begin("Viewport")) {
+            ImGui::ImageButton(
+                "ViewportBtn",
+                reinterpret_cast<ImTextureID>(this->_editorViewportDS),
+                ImVec2(this->stagingImage.extent.width,
+                       this->stagingImage.extent.height));
+
+            if (ImGui::IsItemHovered()) {
+                // calculate relative cursor position
+                const ImVec2 cursorPosAbs = ImGui::GetMousePos();
+                const ImVec2 windowPosAbs = ImGui::GetItemRectMax();
+                const ImVec2 cursorPosRel =
+                    ImVec2(cursorPosAbs.x - windowPosAbs.x,
+                           cursorPosAbs.y - windowPosAbs.y);
+
+                const ImVec2 view = ImGui::GetContentRegionAvail();
+
+                dynamic_cast<FreeflyCamera*>(this->_camera)
+                    ->cursorMove(cursorPosAbs.x, cursorPosAbs.y,
+                                 std::abs(view.x), std::abs(view.y),
+                                 ImGui::IsItemActive());
+            }
+        }
+        ImGui::End();
 
         if (ImGui::Begin("Stats")) {
             ImGui::Text("Frametime %f ms", this->_engineStats.frameTime);
@@ -1465,10 +1496,10 @@ void VulkanEngine::mouseMoveCallback(GLFWwindow* window, double xpos,
         static_cast<VulkanEngine*>(glfwGetWindowUserPointer(window));
 
     // let ImGui capture the mouse when user is dragging windows around
-    if (!ImGui::GetIO().WantCaptureMouse) {
-        dynamic_cast<FreeflyCamera*>(app->_camera)
-            ->handleMouseMoveEvent(window, xpos, ypos);
-    }
+    // if (!ImGui::GetIO().WantCaptureMouse) {
+    //     dynamic_cast<FreeflyCamera*>(app->_camera)
+    //         ->handleMouseMoveEvent(window, xpos, ypos);
+    // }
 
     // if (app->mouseLeftButtonState == GLFW_PRESS) {
     //     int viewPortWidth = 0, viewPortHeight = 0;
@@ -2346,7 +2377,9 @@ void VulkanEngine::_createRenderAttachments() {
                    // allows compute shader to write into it
                    VK_IMAGE_USAGE_STORAGE_BIT |
                    // allows graphics pipeline to write into it
-                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                   // allows ImGui to use as texture
+                   VK_IMAGE_USAGE_SAMPLED_BIT)
             .share_concurrent({this->queueFamilies.graphicsFamily.value(),
                                this->queueFamilies.transferFamily.value()})
             .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
@@ -4593,25 +4626,30 @@ void VulkanEngine::recordDynamicCommandBuffer(
 
     /* -- Copy Staging Image to Swapchain -- */
 
-    // transition layouts for transfer op
-    vkutils::transition_image_layout(commandBuffer, this->stagingImage.image,
-                                     this->stagingImage.format,
-                                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    vkutils::transition_image_layout(
-        commandBuffer, this->swapChainImages.at(imageIndex),
-        this->swapChainImageFormat, VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-
-    vkutils::copy_image_to_image(
-        commandBuffer, this->stagingImage.image, this->_drawExtent,
-        this->swapChainImages.at(imageIndex), this->swapChainExtent);
+    // // transition layouts for transfer op
+    // vkutils::transition_image_layout(commandBuffer, this->stagingImage.image,
+    //                                  this->stagingImage.format,
+    //                                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    //                                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    // vkutils::transition_image_layout(
+    //     commandBuffer, this->swapChainImages.at(imageIndex),
+    //     this->swapChainImageFormat, VK_IMAGE_LAYOUT_UNDEFINED,
+    //     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    //
+    // vkutils::copy_image_to_image(
+    //     commandBuffer, this->stagingImage.image, this->_drawExtent,
+    //     this->swapChainImages.at(imageIndex), this->swapChainExtent);
 
     /* -- Transition to color attachment, draw GUI */
 
+    vkutils::transition_image_layout(commandBuffer, this->stagingImage.image,
+                                     this->stagingImage.format,
+                                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
     vkutils::transition_image_layout(
         commandBuffer, this->swapChainImages.at(imageIndex),
-        this->swapChainImageFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        this->swapChainImageFormat, VK_IMAGE_LAYOUT_UNDEFINED,
         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
     this->_draw_imgui(commandBuffer, this->swapChainImageViews.at(imageIndex));

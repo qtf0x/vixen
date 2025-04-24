@@ -133,6 +133,8 @@ class VulkanEngine {
     VkExtent2D _drawExtent = {0U, 0U}; // area of staging image to draw into
     float _renderScale = 1.f;          // ratio internal/external resolution
 
+    VkDescriptorSet _editorViewportDS = VK_NULL_HANDLE;
+
     /**
      * @brief Choose new internal render resolution. Canvas stays fixed size,
      * then: If swapchain images are smaller than the canvas, render into a

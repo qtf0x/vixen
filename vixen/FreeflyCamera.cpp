@@ -53,18 +53,16 @@ auto FreeflyCamera::handleKeyEvent(GLFWwindow* const window, const int key,
     }
 }
 
-auto FreeflyCamera::handleMouseMoveEvent(GLFWwindow* const window,
-                                         const double xpos, const double ypos)
+auto FreeflyCamera::cursorMove(const f32 xpos, const f32 ypos,
+                               const u32 viewportWidth,
+                               const u32 viewportHeight, const bool dragged)
     -> void {
-    if (this->_mouseLeftButtonState == GLFW_PRESS) {
-        int viewPortWidth = 0, viewPortHeight = 0;
-        glfwGetFramebufferSize(window, &viewPortWidth, &viewPortHeight);
-
+    if (dragged) {
         // theta can do full rotation, phi can do half
         const float thetaStep =
-            glm::tau<float>() / static_cast<float>(viewPortWidth);
+            glm::tau<float>() / static_cast<float>(viewportWidth);
         const float phiStep =
-            glm::pi<float>() / static_cast<float>(viewPortHeight);
+            glm::pi<float>() / static_cast<float>(viewportHeight);
 
         // how much did the user move the mouse?
         const float dTheta =

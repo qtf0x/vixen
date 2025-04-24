@@ -11,6 +11,8 @@
 
 #include "Camera.hpp"
 
+#include "types.hpp"
+
 namespace vxn {
 
 class FreeflyCamera : public Camera {
@@ -20,8 +22,8 @@ class FreeflyCamera : public Camera {
     auto handleKeyEvent(GLFWwindow* window, int key, int scancode, int action,
                         int mods) -> void;
 
-    auto handleMouseMoveEvent(GLFWwindow* window, double xpos, double ypos)
-        -> void;
+    auto cursorMove(f32 xpos, f32 ypos, u32 viewportWidth, u32 viewportHeight,
+                    bool dragged) -> void;
 
     auto handleMouseButtonEvent(GLFWwindow* window, int button, int action,
                                 int mods) -> void;
