@@ -12,6 +12,9 @@
 # Unignore readmes
 !README
 
+# Unignore TODO list
+!TODO
+
 # SPIR-V binary files
 *.spv
 
