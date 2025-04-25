@@ -1147,45 +1147,6 @@ void VulkanEngine::mainLoop(void) {
 
         ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
 
-        if (ImGui::Begin("Viewport")) {
-            { // update viewport size
-                const ImVec2 view = ImGui::GetContentRegionAvail();
-                this->_viewportExt.width = view.x;
-                this->_viewportExt.height = view.y;
-            }
-
-            // calculate what percent of the framebuffer is covered by render
-            const f32 pct_u = static_cast<f32>(this->_viewportExt.width) /
-                              static_cast<f32>(this->stagingImage.extent.width);
-            const f32 pct_v =
-                static_cast<f32>(this->_viewportExt.height) /
-                static_cast<f32>(this->stagingImage.extent.height);
-
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.f, 0.f));
-            ImGui::ImageButton(
-                "ViewportBtn",
-                reinterpret_cast<ImTextureID>(this->_editorViewportDS),
-                ImVec2(this->_viewportExt.width, this->_viewportExt.height),
-                ImVec2(0.f, 0.f), ImVec2(pct_u, pct_v));
-            ImGui::PopStyleVar();
-
-            if (ImGui::IsItemHovered()) {
-                // calculate relative cursor position
-                const ImVec2 cursorPosAbs = ImGui::GetMousePos();
-                const ImVec2 windowPosAbs = ImGui::GetItemRectMax();
-                const ImVec2 cursorPosRel =
-                    ImVec2(cursorPosAbs.x - windowPosAbs.x,
-                           cursorPosAbs.y - windowPosAbs.y);
-
-                dynamic_cast<FreeflyCamera*>(this->_camera)
-                    ->cursorMove(cursorPosAbs.x, cursorPosAbs.y,
-                                 this->_viewportExt.width,
-                                 this->_viewportExt.height,
-                                 ImGui::IsItemActive());
-            }
-        }
-        ImGui::End();
-
         if (ImGui::Begin("Stats")) {
             ImGui::Text("Frametime %f ms", this->_engineStats.frameTime);
             ImGui::Text("Draw time %f ms", this->_engineStats.meshDrawTime);
@@ -1321,6 +1282,49 @@ void VulkanEngine::mainLoop(void) {
             // ImGui::InputFloat4("data2", (float*)&selected.data.data2);
             // ImGui::InputFloat4("data3", (float*)&selected.data.data3);
             // ImGui::InputFloat4("data4", (float*)&selected.data.data4);
+        }
+        ImGui::End();
+
+        // render the viewport last so that controls can affect rendering in
+        // real-time
+        if (ImGui::Begin("Viewport")) {
+            { // update viewport size
+                const ImVec2 view = ImGui::GetContentRegionAvail();
+                this->_viewportExt.width = view.x;
+                this->_viewportExt.height = view.y;
+            }
+
+            // calculate what percent of the framebuffer is covered by render
+            const f32 pct_u = this->_renderScale *
+                              static_cast<f32>(this->_viewportExt.width) /
+                              static_cast<f32>(this->stagingImage.extent.width);
+            const f32 pct_v =
+                this->_renderScale *
+                static_cast<f32>(this->_viewportExt.height) /
+                static_cast<f32>(this->stagingImage.extent.height);
+
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.f, 0.f));
+            ImGui::ImageButton(
+                "ViewportBtn",
+                reinterpret_cast<ImTextureID>(this->_editorViewportDS),
+                ImVec2(this->_viewportExt.width, this->_viewportExt.height),
+                ImVec2(0.f, 0.f), ImVec2(pct_u, pct_v));
+            ImGui::PopStyleVar();
+
+            if (ImGui::IsItemHovered()) {
+                // calculate relative cursor position
+                const ImVec2 cursorPosAbs = ImGui::GetMousePos();
+                const ImVec2 windowPosAbs = ImGui::GetItemRectMax();
+                const ImVec2 cursorPosRel =
+                    ImVec2(cursorPosAbs.x - windowPosAbs.x,
+                           cursorPosAbs.y - windowPosAbs.y);
+
+                dynamic_cast<FreeflyCamera*>(this->_camera)
+                    ->cursorMove(cursorPosAbs.x, cursorPosAbs.y,
+                                 this->_viewportExt.width,
+                                 this->_viewportExt.height,
+                                 ImGui::IsItemActive());
+            }
         }
         ImGui::End();
 
