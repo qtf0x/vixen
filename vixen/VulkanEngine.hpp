@@ -5,7 +5,7 @@
 // include main header before backends
 #include <imgui_impl_vulkan.h>
 #include <imgui_impl_glfw.h>
-// #include <imgui_stdlib.h> // for std::string support
+#include <imgui_stdlib.h> // for std::string support
 
 // #define VK_USE_PLATFORM_WAYLAND_KHR
 // #define GLFW_INCLUDE_VULKAN // GLFW will include vulkan.h itself
@@ -131,6 +131,7 @@ class VulkanEngine {
     vkutils::AllocatedImage stagingImage;
     vkutils::AllocatedImage depthImage;
     VkExtent2D _drawExtent = {0U, 0U}; // area of staging image to draw into
+    VkExtent2D _viewportExt = {0U, 0U};
     float _renderScale = 1.f;          // ratio internal/external resolution
 
     VkDescriptorSet _editorViewportDS = VK_NULL_HANDLE;

@@ -360,7 +360,7 @@ void VulkanEngine::_update_scene() {
 
     this->_sceneDataUBO.view = this->_camera->getViewTransform();
     this->_sceneDataUBO.proj = this->_camera->getProjTransform(
-        this->swapChainExtent.width, this->swapChainExtent.height);
+        this->_viewportExt.width, this->_viewportExt.height);
 
     // this->_sceneDataUBO.proj = glm::perspectiveRH_ZO(
     //     glm::radians(45.f),
@@ -708,12 +708,11 @@ void VulkanEngine::_calculateInternalResolution() {
     // choose smaller res between swapchain image and back buffer
     // ceiling is to avoid hitting 0 until the window actually gets that small
     this->_drawExtent.width = std::ceil(
-        std::min(this->swapChainExtent.width, this->stagingImage.extent.width) *
+        std::min(this->_viewportExt.width, this->stagingImage.extent.width) *
         this->_renderScale);
-    this->_drawExtent.height =
-        std::ceil(std::min(this->swapChainExtent.height,
-                           this->stagingImage.extent.height) *
-                  this->_renderScale);
+    this->_drawExtent.height = std::ceil(
+        std::min(this->_viewportExt.height, this->stagingImage.extent.height) *
+        this->_renderScale);
 }
 
 void VulkanEngine::_initPipelines() {
@@ -1146,12 +1145,29 @@ void VulkanEngine::mainLoop(void) {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
+        ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+
         if (ImGui::Begin("Viewport")) {
+            { // update viewport size
+                const ImVec2 view = ImGui::GetContentRegionAvail();
+                this->_viewportExt.width = view.x;
+                this->_viewportExt.height = view.y;
+            }
+
+            // calculate what percent of the framebuffer is covered by render
+            const f32 pct_u = static_cast<f32>(this->_viewportExt.width) /
+                              static_cast<f32>(this->stagingImage.extent.width);
+            const f32 pct_v =
+                static_cast<f32>(this->_viewportExt.height) /
+                static_cast<f32>(this->stagingImage.extent.height);
+
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.f, 0.f));
             ImGui::ImageButton(
                 "ViewportBtn",
                 reinterpret_cast<ImTextureID>(this->_editorViewportDS),
-                ImVec2(this->stagingImage.extent.width,
-                       this->stagingImage.extent.height));
+                ImVec2(this->_viewportExt.width, this->_viewportExt.height),
+                ImVec2(0.f, 0.f), ImVec2(pct_u, pct_v));
+            ImGui::PopStyleVar();
 
             if (ImGui::IsItemHovered()) {
                 // calculate relative cursor position
@@ -1161,11 +1177,10 @@ void VulkanEngine::mainLoop(void) {
                     ImVec2(cursorPosAbs.x - windowPosAbs.x,
                            cursorPosAbs.y - windowPosAbs.y);
 
-                const ImVec2 view = ImGui::GetContentRegionAvail();
-
                 dynamic_cast<FreeflyCamera*>(this->_camera)
                     ->cursorMove(cursorPosAbs.x, cursorPosAbs.y,
-                                 std::abs(view.x), std::abs(view.y),
+                                 this->_viewportExt.width,
+                                 this->_viewportExt.height,
                                  ImGui::IsItemActive());
             }
         }
@@ -4720,8 +4735,8 @@ void VulkanEngine::updateUniformBuffer(const uint32_t currentimage) {
 
         // 45 degree vFOV
         .proj = glm::perspective(glm::radians(45.f),
-                                 this->swapChainExtent.width /
-                                     static_cast<float>(swapChainExtent.height),
+                                 this->_viewportExt.width /
+                                     static_cast<float>(_viewportExt.height),
                                  0.1f, 1000.f),
     };
 
@@ -4745,8 +4760,8 @@ vkutils::GPUDrawPushConstants VulkanEngine::_update_push_constants() const {
     //                 glm::vec3(0.f, 1.f, 0.f));
     auto proj =
         glm::perspective(glm::radians(45.f),
-                         this->swapChainExtent.width /
-                             static_cast<float>(this->swapChainExtent.height),
+                         this->_viewportExt.width /
+                             static_cast<float>(this->_viewportExt.height),
                          1e4f, 1e-1f);
 
     proj[1][1] *= -1;
