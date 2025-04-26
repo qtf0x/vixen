@@ -141,12 +141,10 @@ void main() {
         indirectLight = specular + ((k_d * diffuse) * occlusion);
     }
 
-    vec3 color = emissive + indirectLight;// + directLight;
+    vec3 color = emissive + indirectLight + directLight;
 
     // tone mapping HDR -> LDR
     color /= color + vec3(1.0);
 
     outColor = vec4(color, 1.0);
-
-//    outColor = vec4(n, 1.f);
 }

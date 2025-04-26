@@ -107,27 +107,27 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
     // temporary arrays for all nodes to use during loading
     std::vector<std::shared_ptr<vkutils::Mesh>> tmpMeshes;
     std::vector<std::shared_ptr<sg::Node>> tmpNodes;
-    std::vector<vkutils::AllocatedImage> tmpTextures;
+    // std::vector<vkutils::AllocatedImage> tmpTextures;
     std::vector<std::shared_ptr<vkutils::MaterialInstance>> tmpMaterials;
 
     // be sure to load in dependency order: textures, materials, meshes
 
     // load textures
-    for (auto& loadedTexture : asset->images) {
-        const auto texture =
-            this->_loadImage(engine, asset.get(), loadedTexture);
-
-        if (!texture.has_value()) {
-            std::print(std::cerr, "Failed to load texture \"{}\"\n",
-                       loadedTexture.name);
-        } else {
-            std::print(std::clog, "Loaded texture \"{}\"\n",
-                       loadedTexture.name);
-        }
-
-        // show the error texture for any that fail to load
-        tmpTextures.push_back(texture.value_or(engine->getErrorTexture()));
-    }
+    // for (auto& loadedTexture : asset->images) {
+    //     const auto texture =
+    //         this->_loadImage(engine, asset.get(), loadedTexture, TODO);
+    //
+    //     if (!texture.has_value()) {
+    //         std::print(std::cerr, "Failed to load texture \"{}\"\n",
+    //                    loadedTexture.name);
+    //     } else {
+    //         std::print(std::clog, "Loaded texture \"{}\"\n",
+    //                    loadedTexture.name);
+    //     }
+    //
+    //     // show the error texture for any that fail to load
+    //     tmpTextures.push_back(texture.value_or(engine->getErrorTexture()));
+    // }
 
     // create one giant buffer to hold all material data
     scene->setMaterialBuffer(
@@ -204,9 +204,9 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                                         .value()
                                         .textureIndex];
 
-                // we already loaded textures and samplers, just reference them
-                resources.colorImage =
-                    tmpTextures[loadedTexture.imageIndex.value()];
+                resources.colorImage = this->_loadImage(
+                    engine, asset.get(), loadedTexture.imageIndex.value(),
+                    VK_FORMAT_R8G8B8A8_SRGB);
                 resources.colorSampler =
                     scene->getSampler(loadedTexture.samplerIndex.value());
             }
@@ -217,9 +217,9 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                                         .metallicRoughnessTexture.value()
                                         .textureIndex];
 
-                // we already loaded textures and samplers, just reference them
-                resources.metalRoughImage =
-                    tmpTextures[loadedTexture.imageIndex.value()];
+                resources.metalRoughImage = this->_loadImage(
+                    engine, asset.get(), loadedTexture.imageIndex.value(),
+                    VK_FORMAT_R8G8B8A8_UNORM);
                 resources.metalRoughSampler =
                     scene->getSampler(loadedTexture.samplerIndex.value());
             }
@@ -229,9 +229,9 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                     asset->textures[loadedMaterial.occlusionTexture.value()
                                         .textureIndex];
 
-                // we already loaded textures and samplers, just reference them
-                resources.occlusionImage =
-                    tmpTextures[loadedTexture.imageIndex.value()];
+                resources.occlusionImage = this->_loadImage(
+                    engine, asset.get(), loadedTexture.imageIndex.value(),
+                    VK_FORMAT_R8G8B8A8_UNORM);
                 resources.occlusionSampler =
                     scene->getSampler(loadedTexture.samplerIndex.value());
             }
@@ -241,9 +241,9 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                     asset->textures[loadedMaterial.normalTexture.value()
                                         .textureIndex];
 
-                // we already loaded textures and samplers, just reference them
-                resources.normalImage =
-                    tmpTextures[loadedTexture.imageIndex.value()];
+                resources.normalImage = this->_loadImage(
+                    engine, asset.get(), loadedTexture.imageIndex.value(),
+                    VK_FORMAT_R8G8B8A8_UNORM);
                 resources.normalSampler =
                     scene->getSampler(loadedTexture.samplerIndex.value());
             }
@@ -253,9 +253,9 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                     asset->textures[loadedMaterial.emissiveTexture.value()
                                         .textureIndex];
 
-                // we already loaded textures and samplers, just reference them
-                resources.emissiveImage =
-                    tmpTextures[loadedTexture.imageIndex.value()];
+                resources.emissiveImage = this->_loadImage(
+                    engine, asset.get(), loadedTexture.imageIndex.value(),
+                    VK_FORMAT_R8G8B8A8_SRGB);
                 resources.emissiveSampler =
                     scene->getSampler(loadedTexture.samplerIndex.value());
             }
@@ -369,7 +369,7 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                                                     const std::size_t idx) {
                                 vertices.at(initialVtx + idx).tangent = tan;
                             });
-                        }
+                    }
                 }
 
                 { // texture coordinates
@@ -504,8 +504,8 @@ auto SceneLoader::cleanup() -> void { this->_manager.flush(); }
 /* Private Helpers ---------------------------------------------------------- */
 
 auto SceneLoader::_loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
-                             const fastgltf::Image& image)
-    -> std::optional<vkutils::AllocatedImage> {
+                             const std::size_t idx, const VkFormat fmt)
+    -> vkutils::AllocatedImage {
     auto builder =
         vkutils::TextureBuilder(
             engine->get_logical_device(), engine->get_physical_device(),
@@ -516,8 +516,13 @@ auto SceneLoader::_loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
             },
             engine->getQueueFamilies())
             .mip_mapped()
+            .format(fmt)
             .managed_by(this->_manager);
 
+    // pull image source
+    const auto [imgData, imgName] = asset.images.at(idx);
+
+    // load from source
     std::visit(
         fastgltf::visitor{
             // load from external file
@@ -563,12 +568,16 @@ auto SceneLoader::_loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
                            "Could not resolve texture source type!\n");
             },
         },
-        image.data);
+        imgData);
 
     if (!builder.hasSource()) {
-        return {};
+        std::print(std::cerr, "Failed to load texture \"{}\"\n", imgName);
+
+        // show the error texture for any that fail to load
+        return engine->getErrorTexture();
     }
 
+    std::print(std::clog, "Loaded texture \"{}\"\n", imgName);
     return builder.build();
 }
 

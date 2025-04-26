@@ -41,8 +41,7 @@ class SceneLoader {
     vkutils::ObjectManager _manager = {};
 
     auto _loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
-                    const fastgltf::Image& image)
-        -> std::optional<vkutils::AllocatedImage>;
+                    std::size_t idx, VkFormat fmt) -> vkutils::AllocatedImage;
 
     // glTF uses sampler format from OpenGL, must convert to Vulkan
     static auto _splitFilterMipmapMode(fastgltf::Filter filter)

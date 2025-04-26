@@ -204,6 +204,7 @@ void TextureBuilder::_upload_data(const void* const data) {
         textureSizeBytes *= 16;
         break;
     case VK_FORMAT_R8G8B8A8_SRGB:
+    case VK_FORMAT_R8G8B8A8_UNORM:
         textureSizeBytes *= 4; // 4 bytes per pixel (RGBA)
         break;
     default:
@@ -237,6 +238,7 @@ void TextureBuilder::_load_from_file() {
                             &texChannels, STBI_rgb_alpha);
         break;
     case VK_FORMAT_R8G8B8A8_SRGB:
+    case VK_FORMAT_R8G8B8A8_UNORM:
         pixels = stbi_load(this->_file.c_str(), &texWidth, &texHeight,
                            &texChannels, STBI_rgb_alpha);
         break;
@@ -266,6 +268,7 @@ void TextureBuilder::_load_from_buffer() {
             &texChannels, STBI_rgb_alpha);
         break;
     case VK_FORMAT_R8G8B8A8_SRGB:
+    case VK_FORMAT_R8G8B8A8_UNORM:
         pixels = stbi_load_from_memory(
             reinterpret_cast<const stbi_uc*>(this->_bytes.data() +
                                              this->_byteOffset),
