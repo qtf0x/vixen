@@ -356,6 +356,22 @@ auto SceneLoader::loadGLTF(VulkanEngine* const engine,
                     }
                 }
 
+                { // tangent vectors (very much optional)
+                    if (const auto tangAttrib =
+                            loadedSurface.findAttribute("TANGENT");
+                        tangAttrib != loadedSurface.attributes.end()) {
+                        auto& tangAccessor =
+                            asset->accessors.at(tangAttrib->accessorIndex);
+
+                        fastgltf::iterateAccessorWithIndex<glm::vec4>(
+                            asset.get(), tangAccessor,
+                            [&vertices, initialVtx](const glm::vec4 tan,
+                                                    const std::size_t idx) {
+                                vertices.at(initialVtx + idx).tangent = tan;
+                            });
+                        }
+                }
+
                 { // texture coordinates
                     if (const auto uvAttrib =
                             loadedSurface.findAttribute("TEXCOORD_0");

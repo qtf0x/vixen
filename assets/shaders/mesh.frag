@@ -9,10 +9,12 @@
 
 const float PI = 3.141592653589793238462643383279502884;
 
-layout (location = 0) in vec3 inWorldPos;
-layout (location = 1) in vec3 inNormal;
-layout (location = 2) in vec3 inColor;
-layout (location = 3) in vec2 inUV;
+layout (location = 0) smooth in vec3 inWorldPos;
+layout (location = 1) smooth in vec3 inNormal;
+layout (location = 2) smooth in vec3 inColor;
+layout (location = 3) smooth in vec2 inUV;
+layout (location = 4) smooth in vec3 inTangent;
+layout (location = 5) flat in float inTangentHandedness;
 
 layout (location = 0) out vec4 outColor;
 
@@ -22,6 +24,21 @@ float roughness = 1.0;
 float metallic = 1.0;
 float occlusion = 1.0;
 vec3 emissive = vec3(0.0); // except emissive, obv
+vec3 n = normalize(inNormal);
+
+vec3 normalTangentToWorld(const in vec3 fragmentNormal,
+                          const in vec3 surfaceNormal,
+                          const in vec3 fragmentTangent,
+                          const in float handedness) {
+    vec3 m = normalize(fragmentNormal);
+    vec3 n = normalize(surfaceNormal);
+
+    // re-orthogonalize T with respect to N before doing cross for bitangent
+    vec3 t = normalize(fragmentTangent - n * dot(fragmentTangent, n));
+    vec3 b = cross(n, t) * handedness;
+
+    return mat3(t, b, n) * m;
+}
 
 void main() {
     // check for global material settings
@@ -43,10 +60,14 @@ void main() {
     if (registers.emissive) {
         emissive = pow(texture(sampler2D(emissiveTexture, emissiveSampler), inUV).rgb, vec3(2.2));
     }
+    if (registers.normal) {
+        vec3 fragmentNormal = texture(sampler2D(normalTexture, normalSampler), inUV).xyz;
+        fragmentNormal = fragmentNormal * 2.0 - 1.0; // back to [-1, 1]
 
-    vec3 n = normalize(inNormal);
-//    vec3 n = texture(sampler2D(normalTexture, normalSampler), inUV).xyz;
-//    n = normalize(n * 2.0 - 1.0); // back to [-1, 1]
+        n = normalTangentToWorld(fragmentNormal, inNormal, inTangent, inTangentHandedness); // tangent space -> world space
+    }
+
+    // view direction
     vec3 w_o = normalize(sceneData.camPos.xyz - inWorldPos);
 
     // Fresnel factor
@@ -126,4 +147,6 @@ void main() {
     color /= color + vec3(1.0);
 
     outColor = vec4(color, 1.0);
+
+//    outColor = vec4(n, 1.f);
 }

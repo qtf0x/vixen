@@ -93,6 +93,7 @@ class VulkanEngine {
     VkBool32 _materialMetallic = VK_TRUE;
     VkBool32 _materialOcclusion = VK_TRUE;
     VkBool32 _materialEmissive = VK_TRUE;
+    VkBool32 _materialNormal = VK_TRUE;
     VkBool32 _lightAttenuation = VK_TRUE;
     Camera::ProjectionType _cameraProjection =
         Camera::ProjectionType::PERSPECTIVE;

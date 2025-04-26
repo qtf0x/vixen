@@ -720,7 +720,7 @@ void VulkanEngine::_initPipelines() {
     // this->_initBackgroundPipelines();
 
     // GRAPHICS PIPELINES
-    this->_initMeshPipeline();
+    // this->_initMeshPipeline();
     this->_initGridPipeline();
     this->_metalRoughMaterial.build_pipelines(this);
     this->_initHDRPipelines();
@@ -1181,6 +1181,8 @@ void VulkanEngine::mainLoop(void) {
                             reinterpret_cast<bool*>(&this->_materialOcclusion));
             ImGui::Checkbox("Emissive map",
                             reinterpret_cast<bool*>(&this->_materialEmissive));
+            ImGui::Checkbox("Normal map",
+                            reinterpret_cast<bool*>(&this->_materialNormal));
             ImGui::Checkbox("Light attenuation (inverse-square law)",
                             reinterpret_cast<bool*>(&this->_lightAttenuation));
             ImGui::Spacing();
@@ -4998,6 +5000,7 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
                 .metallic = this->_materialMetallic,
                 .occlusion = this->_materialOcclusion,
                 .emissive = this->_materialEmissive,
+                .normal = this->_materialNormal,
                 .attenuaton = this->_lightAttenuation,
             };
 

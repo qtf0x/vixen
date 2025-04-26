@@ -9,5 +9,6 @@ layout (std430, push_constant) uniform Registers {
     bool metallic;
     bool occlusion;
     bool emissive;
+    bool normal;
     bool attenuation;
 } registers;

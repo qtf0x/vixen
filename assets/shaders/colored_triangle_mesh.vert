@@ -11,6 +11,7 @@ struct Vertex {
     vec3 normal;
     float uv_y;
     vec4 color;
+    vec4 tangent;
 };
 
 // "pointer" type to struct containing our vertex buffer for pulling...

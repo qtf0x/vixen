@@ -149,6 +149,7 @@ struct Vertex {
     glm::vec3 normal = {0, -1.f, 0.f}; // "up" in Vulkan NDC
     float uv_y = 0.f;
     glm::vec4 color = glm::vec4(1.f);
+    glm::vec4 tangent = {1.f, 0.f, 0.f, 1.f}; // "right"
 
     // see hash function below
     bool operator==(const Vertex& that) const = default;
@@ -171,6 +172,7 @@ struct GPUDrawPushConstants {
     alignas(4) VkBool32 metallic;
     alignas(4) VkBool32 occlusion;
     alignas(4) VkBool32 emissive;
+    alignas(4) VkBool32 normal;
     alignas(4) VkBool32 attenuaton;
 };
 
