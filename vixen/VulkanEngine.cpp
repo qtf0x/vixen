@@ -83,7 +83,7 @@ struct ComputePushConstants {
 //     ComputePushConstants data;
 // };
 
-static constexpr uint32_t WIDTH = 1280, HEIGHT = 720;
+static constexpr uint32_t WIDTH = 1366, HEIGHT = 768;
 static const std::string VERTEX_SHADER_FILE =
                              "assets/shaders/colored_triangle.vert.spv",
                          FRAGMENT_SHADER_FILE =
@@ -412,8 +412,8 @@ void VulkanEngine::initWindow(void) {
     glfwWindowHint(GLFW_CLIENT_API,
                    GLFW_NO_API); // don't create OpenGL context
 
-    this->window =
-        glfwCreateWindow(WIDTH, HEIGHT, "Hello, glTF!", nullptr, nullptr);
+    this->window = glfwCreateWindow(
+        WIDTH, HEIGHT, "Kit Editor (ViXEn 1.0)", nullptr, nullptr);
 
     // this->_globalObjects->register_deletor(
     //     std::bind(glfwDestroyWindow, this->window));
@@ -1102,9 +1102,12 @@ void VulkanEngine::_init_imgui() {
     ImGui_ImplVulkan_Init(&initInfo);
     ImGui_ImplVulkan_CreateFontsTexture(); // upload font texture
 
-    // enable docking
-    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    // ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
+    // configure IO
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    // io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+
+    ImGui::StyleColorsDark();
 
     /* -- Register for deletion -- */
 
