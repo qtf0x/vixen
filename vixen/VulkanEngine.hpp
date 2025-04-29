@@ -324,7 +324,8 @@ class VulkanEngine {
 
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
     std::vector<VkSampleCountFlagBits> _renderAvailSampleCounts;
-    f32 sampleShadingMinFrac = 0.2f;
+    bool sampleShadingEnabled = false;
+    const f32 sampleShadingMinFrac = 0.8f;
 
   private:
     /**

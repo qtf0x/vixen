@@ -26,7 +26,7 @@ RENDERING
 - FEATURE: Clustered deferred shading path (keep forward renderer)
 - ~~FEATURE: Support MSAA in forward render path~~
 - ~~FEATURE: Support sample-rate shading (can we do this in the deferred path?)~~
-- IMPROVEMENT: Allow adjusting/toggling MSAA and sample-rate shading in real-time
+- ~~IMPROVEMENT: Allow adjusting/toggling MSAA and sample-rate shading in real-time~~
 
 ENGINE
 - FEATURE: Ability to save/export modified scene as new glTF file

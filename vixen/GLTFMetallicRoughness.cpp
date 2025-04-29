@@ -63,7 +63,9 @@ void GLTFMetallicRoughness::build_pipelines(VulkanEngine* const engine) {
             .build();
 
     this->_opaquePipeline.layout = pipelineLayout;
+    this->_opaquePipelineSampleShading.layout = pipelineLayout;
     this->_transparentPipeline.layout = pipelineLayout;
+    this->_transparentPipelineSampleShading.layout = pipelineLayout;
 
     // use almost exactly the same builder for both pipelines
     auto builder =
@@ -75,21 +77,34 @@ void GLTFMetallicRoughness::build_pipelines(VulkanEngine* const engine) {
             .dynamic_state(VK_DYNAMIC_STATE_VIEWPORT)
             .dynamic_state(VK_DYNAMIC_STATE_SCISSOR)
             .dynamic_state(VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT)
-            .enable_sample_shading(engine->getSampleShadingMinFrac())
             .layout(pipelineLayout)
             .managed_by(engine->get_global_manager());
 
-    // opaque pipeline with alpha blending
-    this->_opaquePipeline.pipeline =
-        builder.enable_alpha_blending()
-            .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
-            .build();
+    { // opaque pipeline with alpha blending
+        vkutils::GraphicsPipelineBuilder opaqueBuilder =
+            builder.enable_alpha_blending().enable_depth_test(
+                VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL);
 
-    // transparent pipeline with additive blending and no depth write
-    this->_transparentPipeline.pipeline =
-        builder.enable_additive_blending()
-            .enable_depth_test(VK_FALSE, VK_COMPARE_OP_GREATER_OR_EQUAL)
-            .build();
+        this->_opaquePipeline.pipeline = opaqueBuilder.build();
+
+        this->_opaquePipelineSampleShading.pipeline =
+            opaqueBuilder
+                .enable_sample_shading(engine->getSampleShadingMinFrac())
+                .build();
+    }
+
+    { // transparent pipeline with additive blending and no depth write
+        vkutils::GraphicsPipelineBuilder transparentBuilder =
+            builder.enable_additive_blending().enable_depth_test(
+                VK_FALSE, VK_COMPARE_OP_GREATER_OR_EQUAL);
+
+        this->_transparentPipeline.pipeline = transparentBuilder.build();
+
+        this->_transparentPipelineSampleShading.pipeline =
+            transparentBuilder
+                .enable_sample_shading(engine->getSampleShadingMinFrac())
+                .build();
+    }
 
     // destroy the shader modules as early as possible
     vkDestroyShaderModule(engine->get_logical_device(), meshFragShader,
@@ -110,9 +125,11 @@ vkutils::MaterialInstance GLTFMetallicRoughness::create_material(
     switch (passType) {
     case vkutils::MaterialPass::OPAQUE:
         matInstance.matPipeline = &this->_opaquePipeline;
+        matInstance.matPipelineSampleShading = &this->_opaquePipelineSampleShading;
         break;
     case vkutils::MaterialPass::TRANSPARENT:
         matInstance.matPipeline = &this->_transparentPipeline;
+        matInstance.matPipelineSampleShading = &this->_transparentPipelineSampleShading;
         break;
     default:
         throw std::invalid_argument(
@@ -163,8 +180,8 @@ vkutils::MaterialInstance GLTFMetallicRoughness::create_material(
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
     this->_descriptorWriter.write_image(
-        10, VK_NULL_HANDLE, resources.emissiveSampler, VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_DESCRIPTOR_TYPE_SAMPLER);
+        10, VK_NULL_HANDLE, resources.emissiveSampler,
+        VK_IMAGE_LAYOUT_UNDEFINED, VK_DESCRIPTOR_TYPE_SAMPLER);
 
     this->_descriptorWriter.update_set(device, matInstance.descriptorSet);
 

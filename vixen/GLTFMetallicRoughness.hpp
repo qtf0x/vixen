@@ -74,7 +74,9 @@ class GLTFMetallicRoughness {
 
   private:
     vkutils::MaterialPipeline _opaquePipeline = {};
+    vkutils::MaterialPipeline _opaquePipelineSampleShading = {};
     vkutils::MaterialPipeline _transparentPipeline = {};
+    vkutils::MaterialPipeline _transparentPipelineSampleShading = {};
 
     VkDescriptorSetLayout _materialLayout = VK_NULL_HANDLE;
 

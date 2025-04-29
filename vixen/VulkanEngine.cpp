@@ -872,7 +872,6 @@ void VulkanEngine::_initGridPipeline() {
             .depth_format(this->getDepthAttachment().format)
             .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
             .enable_alpha_blending()
-            .enable_sample_shading(this->sampleShadingMinFrac)
             .managed_by(this->_globalObjects)
             .build();
 
@@ -1035,7 +1034,6 @@ void VulkanEngine::_initSkyboxPipeline() {
             .dynamic_state(VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT)
             .enable_alpha_blending()
             .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
-            .enable_sample_shading(this->sampleShadingMinFrac)
             .culling(VK_CULL_MODE_BACK_BIT, VK_FRONT_FACE_CLOCKWISE)
             .managed_by(this->_globalObjects)
             .build();
@@ -1203,6 +1201,10 @@ void VulkanEngine::mainLoop(void) {
                 }
                 ImGui::EndCombo();
             }
+            ImGui::Checkbox(std::format("Sample-rate shading (minimum {:.2f})",
+                                        this->getSampleShadingMinFrac())
+                                .c_str(),
+                            &this->sampleShadingEnabled);
 
             ImGui::Spacing();
             ImGui::Checkbox("Albedo map",
@@ -5083,15 +5085,20 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
             const auto [idxCount, firstIdx, idxBuffer, vtxBufferAddr, material,
                         transform] = obj;
 
+            // choose to use pipeline with/without sample-rate shading
+            const vkutils::MaterialPipeline* const matPipeline =
+                this->sampleShadingEnabled ? material->matPipelineSampleShading
+                                           : material->matPipeline;
+
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                              material->matPipeline->pipeline);
+                              matPipeline->pipeline);
 
             // bind both the global scene data and material-specific data
             descSets.at(1) = material->descriptorSet;
-            vkCmdBindDescriptorSets(
-                commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                material->matPipeline->layout, 0, descSets.size(),
-                descSets.data(), 0, nullptr);
+            vkCmdBindDescriptorSets(commandBuffer,
+                                    VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                    matPipeline->layout, 0, descSets.size(),
+                                    descSets.data(), 0, nullptr);
 
             vkCmdBindIndexBuffer(commandBuffer, idxBuffer, 0,
                                  VK_INDEX_TYPE_UINT32);
@@ -5109,7 +5116,7 @@ auto VulkanEngine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
                 .attenuaton = this->_lightAttenuation,
             };
 
-            vkCmdPushConstants(commandBuffer, material->matPipeline->layout,
+            vkCmdPushConstants(commandBuffer, matPipeline->layout,
                                VK_SHADER_STAGE_VERTEX_BIT |
                                    VK_SHADER_STAGE_FRAGMENT_BIT,
                                0, sizeof(pushConstants), &pushConstants);

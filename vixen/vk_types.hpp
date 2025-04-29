@@ -222,6 +222,7 @@ struct MaterialPipeline {
 
 struct MaterialInstance {
     MaterialPipeline* matPipeline = nullptr;
+    MaterialPipeline* matPipelineSampleShading = nullptr;
     VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
     MaterialPass passType = MaterialPass::OTHER;
 };
