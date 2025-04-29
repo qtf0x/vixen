@@ -4854,7 +4854,7 @@ vkutils::GridPushConstants VulkanEngine::_grid_push_constants() const {
 
     const auto view = this->_camera->getViewTransform();
     const auto proj = this->_camera->getProjTransform(
-        this->swapChainExtent.width, this->swapChainExtent.height);
+        this->_viewportExt.width, this->_viewportExt.height);
 
     return {
         .viewMtx = view,

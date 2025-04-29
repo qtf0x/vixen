@@ -4,8 +4,8 @@ GUI
   displayed)~~
 - ~~Camera pitch may be too sensitive~~
 - ~~BUG: Render scale slider shrinks image on viewport canvas~~
-- BUG: "Infinite grid" button reveals ImGui ImageButton beneath (including tint/hover) and somehow moving the camera
-  causes grid lines to shift around
+- ~~BUG: "Infinite grid" button reveals ImGui ImageButton beneath (including tint/hover) and somehow moving the camera
+  causes grid lines to shift around~~
 - IMPROVEMENT: Switch to a darker overall theme for ImGui (see example program)
 - FEATURE: Window for viewing scene tree (see ImGui tree component)
 - IMPROVEMENT: Selecting files should spawn native OS file selector
