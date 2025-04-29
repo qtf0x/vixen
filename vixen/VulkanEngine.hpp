@@ -133,6 +133,7 @@ class VulkanEngine {
     // draw resources
     vkutils::AllocatedImage multisampledStagingImage;
     vkutils::AllocatedImage stagingImage;
+    VkImageView stagingImageNoAlphaView = VK_NULL_HANDLE;
     vkutils::AllocatedImage depthImage;
     VkExtent2D _drawExtent = {0U, 0U}; // area of staging image to draw into
     VkExtent2D _viewportExt = {0U, 0U};

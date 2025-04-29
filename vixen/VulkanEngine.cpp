@@ -490,12 +490,12 @@ void VulkanEngine::initDescriptors() {
                                           this->_globalObjects);
 
     // descriptor set layout for our compute draw
-    this->_stagingImageDescriptorSetLayout =
-        vkutils::DescriptorSetLayoutBuilder(this->logicalDevice)
-            .add_binding(0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                         VK_SHADER_STAGE_COMPUTE_BIT)
-            .managed_by(this->_globalObjects)
-            .build();
+    // this->_stagingImageDescriptorSetLayout =
+    //     vkutils::DescriptorSetLayoutBuilder(this->logicalDevice)
+    //         .add_binding(0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+    //                      VK_SHADER_STAGE_COMPUTE_BIT)
+    //         .managed_by(this->_globalObjects)
+    //         .build();
 
     // descriptor set layout for our mesh
     this->_meshDescriptorSetLayout =
@@ -545,9 +545,9 @@ void VulkanEngine::initDescriptors() {
                                           this->_globalObjects);
     }
 
-    this->_stagingImageDescriptorSet =
-        this->_globalDescriptorAllocator.allocate(
-            this->_stagingImageDescriptorSetLayout);
+    // this->_stagingImageDescriptorSet =
+    //     this->_globalDescriptorAllocator.allocate(
+    //         this->_stagingImageDescriptorSetLayout);
 
     // for (auto& ds : this->descriptorSets) {
     //     ds = this->_globalDescriptorAllocator.allocate(
@@ -558,12 +558,12 @@ void VulkanEngine::initDescriptors() {
 
     // this->_configureDescriptors();
 
-    vkutils::DescriptorWriter writer;
-
-    writer.write_image(0, this->stagingImage.imageView, VK_NULL_HANDLE,
-                       VK_IMAGE_LAYOUT_GENERAL,
-                       VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
-    writer.update_set(this->logicalDevice, this->_stagingImageDescriptorSet);
+    // vkutils::DescriptorWriter writer;
+    //
+    // writer.write_image(0, this->stagingImage.imageView, VK_NULL_HANDLE,
+    //                    VK_IMAGE_LAYOUT_GENERAL,
+    //                    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+    // writer.update_set(this->logicalDevice, this->_stagingImageDescriptorSet);
 }
 
 void VulkanEngine::_init_default_data() {
@@ -1130,7 +1130,7 @@ void VulkanEngine::_init_imgui() {
     /* -- Descriptor set for ImGui image display -- */
 
     this->_editorViewportDS = ImGui_ImplVulkan_AddTexture(
-        this->_defaultSamplerLinear, this->stagingImage.imageView,
+        this->_defaultSamplerLinear, this->stagingImageNoAlphaView,
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 } // VulkanEngine::_init_imgui()
 
@@ -2442,7 +2442,7 @@ void VulkanEngine::_createRenderAttachments() {
             .usage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                    VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                    // allows compute shader to write into it
-                   VK_IMAGE_USAGE_STORAGE_BIT |
+                   // VK_IMAGE_USAGE_STORAGE_BIT |
                    // allows graphics pipeline to write into it
                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                    // allows ImGui to use as texture
@@ -2458,6 +2458,19 @@ void VulkanEngine::_createRenderAttachments() {
         vkutils::ImageViewBuilder(this->logicalDevice)
             .allocatedImage(this->stagingImage)
             .aspect_color()
+            .managed_by(this->_globalObjects)
+            .build();
+
+    // additional view without alpha for render-to-texture usage
+    this->stagingImageNoAlphaView =
+        vkutils::ImageViewBuilder(this->logicalDevice)
+            .allocatedImage(this->stagingImage)
+            .aspect_color()
+            .components({.r = VK_COMPONENT_SWIZZLE_IDENTITY,
+                         .g = VK_COMPONENT_SWIZZLE_IDENTITY,
+                         .b = VK_COMPONENT_SWIZZLE_IDENTITY,
+                         // discard alpha values
+                         .a = VK_COMPONENT_SWIZZLE_ONE})
             .managed_by(this->_globalObjects)
             .build();
 
