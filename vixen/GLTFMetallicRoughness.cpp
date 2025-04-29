@@ -74,6 +74,8 @@ void GLTFMetallicRoughness::build_pipelines(VulkanEngine* const engine) {
             .depth_format(engine->get_depth_image().format)
             .dynamic_state(VK_DYNAMIC_STATE_VIEWPORT)
             .dynamic_state(VK_DYNAMIC_STATE_SCISSOR)
+            .enable_multisampling(engine->getMsaaSamples())
+            .enable_sample_shading(engine->getSampleShadingMinFrac())
             .layout(pipelineLayout)
             .managed_by(engine->get_global_manager());
 

@@ -185,6 +185,22 @@ GraphicsPipelineBuilder& GraphicsPipelineBuilder::culling(
     return *this;
 }
 
+GraphicsPipelineBuilder& GraphicsPipelineBuilder::enable_multisampling(
+    const VkSampleCountFlagBits sampleCount) {
+    this->_multisampleState.rasterizationSamples = sampleCount;
+
+    return *this;
+}
+
+GraphicsPipelineBuilder&
+GraphicsPipelineBuilder::enable_sample_shading(const float minFraction) {
+    this->_multisampleState.sampleShadingEnable = VK_TRUE;
+    this->_multisampleState.minSampleShading =
+        std::clamp(minFraction, 0.f, 1.f);
+
+    return *this;
+}
+
 GraphicsPipelineBuilder&
 GraphicsPipelineBuilder::enable_depth_test(const VkBool32 depthWriteEnable,
                                            const VkCompareOp op) {

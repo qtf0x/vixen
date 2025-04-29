@@ -3,8 +3,8 @@
 // ImGui will handle including GLFW and Vulkan
 // #include <imgui.h>
 // include main header before backends
-#include <imgui_impl_vulkan.h>
 #include <imgui_impl_glfw.h>
+#include <imgui_impl_vulkan.h>
 #include <imgui_stdlib.h> // for std::string support
 
 // #define VK_USE_PLATFORM_WAYLAND_KHR
@@ -84,6 +84,9 @@ class VulkanEngine {
 
     vkutils::AllocatedImage get_depth_image() const;
 
+    VkSampleCountFlagBits getMsaaSamples() const;
+    f32 getSampleShadingMinFrac() const;
+
   private:
     vkutils::EngineStats _engineStats = {};
 
@@ -114,8 +117,7 @@ class VulkanEngine {
         _loadedScenes;
     std::shared_ptr<LoadedGLTF> _currentScene = {};
 
-    std::unordered_map<std::filesystem::path, vkutils::Mesh>
-        _loadedObjects;
+    std::unordered_map<std::filesystem::path, vkutils::Mesh> _loadedObjects;
 
     void _update_scene();
 
@@ -129,11 +131,12 @@ class VulkanEngine {
     VmaAllocator allocator;
 
     // draw resources
+    vkutils::AllocatedImage multisampledStagingImage;
     vkutils::AllocatedImage stagingImage;
     vkutils::AllocatedImage depthImage;
     VkExtent2D _drawExtent = {0U, 0U}; // area of staging image to draw into
     VkExtent2D _viewportExt = {0U, 0U};
-    float _renderScale = 1.f;          // ratio internal/external resolution
+    float _renderScale = 1.f; // ratio internal/external resolution
 
     VkDescriptorSet _editorViewportDS = VK_NULL_HANDLE;
 
@@ -317,6 +320,7 @@ class VulkanEngine {
     /* -- Assets and Data -- */
 
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
+    f32 sampleShadingMinFrac = 0.2f;
 
   private:
     /**
@@ -453,7 +457,7 @@ class VulkanEngine {
      * Fetch the highest sample count supported by the hardware for both the
      * color and depth attachments.
      */
-    VkSampleCountFlagBits
+    static VkSampleCountFlagBits
     getMaxUsableSampleCount(const VkPhysicalDeviceProperties& props);
 
     /**

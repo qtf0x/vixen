@@ -76,6 +76,11 @@ class GraphicsPipelineBuilder {
     culling(const VkCullModeFlags mode,
             const VkFrontFace face = VK_FRONT_FACE_COUNTER_CLOCKWISE);
 
+    GraphicsPipelineBuilder&
+    enable_multisampling(VkSampleCountFlagBits sampleCount);
+
+    GraphicsPipelineBuilder& enable_sample_shading(float minFraction);
+
     GraphicsPipelineBuilder& enable_depth_test(const VkBool32 depthWriteEnable,
                                                const VkCompareOp op);
 

@@ -13,13 +13,20 @@ GUI
 - FEATURE: Window for information on the currently selected object (location, transforms, material)
 - FEATURE: Window for viewing material (could literally show each of the PBR textures, maybe which objects use it)
 - REFACTOR: Each window can be its own class
+- FEATURE: Camera control window (scene camera vs editor camera)
 
 RENDERING
-- FEATURE: Write shader code to handle normal maps correctly
+- ~~FEATURE: Write shader code to handle normal maps correctly~~
+- IMPROVEMENT: Generate tangents when they aren't provided by the model
 - FEATURE: Shadow maps
-- IMPROVEMENT: Need to make sure PBR material textures are being loaded using the correct colorspaces (see glTF spec)
+- ~~IMPROVEMENT: Need to make sure PBR material textures are being loaded using the correct colorspaces (see glTF spec)~~
 - IMPROVEMENT: Ensure PBR functions comply with recommendations in the glTF spec
 - BUG: Environments with bright parts (i.e., the Sun) create a white square in sharp specular highlights
+- IMPROVEMENT: Put punctual lights in a buffer instead of hardcoding them
+- FEATURE: Clustered deferred shading path (keep forward renderer)
+- ~~FEATURE: Support MSAA in forward render path~~
+- ~~FEATURE: Support sample-rate shading (can we do this in the deferred path?)~~
+- IMPROVEMENT: Allow adjusting/toggling MSAA and sample-rate shading in real-time
 
 ENGINE
 - FEATURE: Ability to save/export modified scene as new glTF file

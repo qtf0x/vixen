@@ -337,6 +337,14 @@ vkutils::AllocatedImage VulkanEngine::get_depth_image() const {
     return this->depthImage;
 }
 
+VkSampleCountFlagBits VulkanEngine::getMsaaSamples() const {
+    return this->msaaSamples;
+}
+
+f32 VulkanEngine::getSampleShadingMinFrac() const {
+    return this->sampleShadingMinFrac;
+}
+
 void VulkanEngine::_update_scene() {
     // start the clock!
     const auto startTime = std::chrono::system_clock::now();
@@ -412,8 +420,8 @@ void VulkanEngine::initWindow(void) {
     glfwWindowHint(GLFW_CLIENT_API,
                    GLFW_NO_API); // don't create OpenGL context
 
-    this->window = glfwCreateWindow(
-        WIDTH, HEIGHT, "Kit Editor (ViXEn 1.0)", nullptr, nullptr);
+    this->window = glfwCreateWindow(WIDTH, HEIGHT, "Kit Editor (ViXEn 1.0)",
+                                    nullptr, nullptr);
 
     // this->_globalObjects->register_deletor(
     //     std::bind(glfwDestroyWindow, this->window));
@@ -436,13 +444,13 @@ void VulkanEngine::initVulkan(void) {
     this->createLogicalDevice();
     this->createMemoryAllocator();
 
-    this->createSwapChain();
-    this->_createRenderAttachments();
-    this->_calculateInternalResolution();
-
     this->createCommandPools();
     this->createCommandBuffers();
     this->createSyncObjects();
+
+    this->createSwapChain();
+    this->_createRenderAttachments();
+    this->_calculateInternalResolution();
 
     // this->createTextureImage();
     // this->createTextureImageView();
@@ -862,6 +870,8 @@ void VulkanEngine::_initGridPipeline() {
             .depth_format(this->depthImage.format)
             .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
             .enable_alpha_blending()
+            .enable_multisampling(this->msaaSamples)
+            .enable_sample_shading(this->sampleShadingMinFrac)
             .managed_by(this->_globalObjects)
             .build();
 
@@ -1023,6 +1033,8 @@ void VulkanEngine::_initSkyboxPipeline() {
             .dynamic_state(VK_DYNAMIC_STATE_VIEWPORT)
             .enable_alpha_blending()
             .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
+            .enable_multisampling(this->msaaSamples)
+            .enable_sample_shading(this->sampleShadingMinFrac)
             .culling(VK_CULL_MODE_BACK_BIT, VK_FRONT_FACE_CLOCKWISE)
             .managed_by(this->_globalObjects)
             .build();
@@ -1819,8 +1831,7 @@ void VulkanEngine::createSurface(void) {
 
 VkSampleCountFlagBits
 VulkanEngine::getMaxUsableSampleCount(const VkPhysicalDeviceProperties& props) {
-    // selected sample count must be supported by both color and frame
-    // buffers
+    // selected sample count must be supported by both color and frame buffers
     VkSampleCountFlags counts = props.limits.framebufferColorSampleCounts &
                                 props.limits.framebufferDepthSampleCounts;
 
@@ -1861,7 +1872,8 @@ void VulkanEngine::pickPhysicalDevice(void) {
         if (this->physicalDevice == VK_NULL_HANDLE &&
             this->isDeviceSuitable(device)) {
             this->physicalDevice = device;
-            this->msaaSamples = this->getMaxUsableSampleCount(deviceProperties);
+            this->msaaSamples =
+                vxn::VulkanEngine::getMaxUsableSampleCount(deviceProperties);
             // std::cout << "USING " << this->msaaSamples << "x MSAA\n";
         }
     }
@@ -2388,6 +2400,37 @@ void VulkanEngine::_createRenderAttachments() {
 
     /* -- Staging Image for Transfer to Swapchain -- */
 
+    // the multisampled image is the actual render attachment
+    this->multisampledStagingImage =
+        vkutils::ImageBuilder(this->allocator)
+            .extent(renderExtent)
+            .format(VK_FORMAT_R16G16B16A16_SFLOAT)
+            .samples(this->msaaSamples)
+            // used for transfer operations
+            .usage(
+                // allows graphics pipeline to write into it
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+            .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+            .managed_by(this->_globalObjects)
+            .build();
+
+    this->multisampledStagingImage.imageView =
+        vkutils::ImageViewBuilder(this->logicalDevice)
+            .allocatedImage(this->multisampledStagingImage)
+            .aspect_color()
+            .managed_by(this->_globalObjects)
+            .build();
+
+    // multisampled img will never need to transition again (aww it's passing)
+    this->immediate_submit(
+        vkutils::CommandType::GRAPHICS_CMD,
+        [img = this->multisampledStagingImage](VkCommandBuffer const cmd) {
+            vkutils::transition_image_layout(
+                cmd, img.image, img.format, VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        });
+
+    // this staging image is used as the resolve attachment and as a texture
     this->stagingImage =
         vkutils::ImageBuilder(this->allocator)
             .extent(renderExtent)
@@ -2423,6 +2466,7 @@ void VulkanEngine::_createRenderAttachments() {
     this->depthImage = vkutils::ImageBuilder(this->allocator)
                            .extent(renderExtent)
                            .format(this->findDepthFormat())
+                           .samples(this->msaaSamples)
                            .usage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
                            .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
                            .managed_by(this->_globalObjects)
@@ -4567,29 +4611,28 @@ void VulkanEngine::recordDynamicCommandBuffer(
         throw std::runtime_error("failed to begin recording command buffer!");
     }
 
-    /* -- Transition Staging Image Layout for Rendering -- */
+    /* -- Transition Staging Image Layouts for Rendering -- */
 
-    vkutils::transition_image_layout(
-        commandBuffer, this->stagingImage.image, this->stagingImage.format,
-        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-
-    /* -- Begin Drawing -- */
-
-    // this->_draw_background(commandBuffer);
-
-    vkutils::transition_image_layout(
-        commandBuffer, this->stagingImage.image, this->stagingImage.format,
-        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    vkutils::transition_image_layout(commandBuffer, this->stagingImage.image,
+                                     this->multisampledStagingImage.format,
+                                     VK_IMAGE_LAYOUT_UNDEFINED,
+                                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     vkutils::transition_image_layout(
         commandBuffer, this->depthImage.image, this->depthImage.format,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+
+    /* -- Begin Drawing -- */
 
     // begin a render pass attached to our staging image
     const VkRenderingAttachmentInfo colorAttachment = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
 
-        .imageView = this->stagingImage.imageView,
+        .imageView = this->multisampledStagingImage.imageView,
         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+
+        .resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT,
+        .resolveImageView = this->stagingImage.imageView,
+        .resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
 
         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
