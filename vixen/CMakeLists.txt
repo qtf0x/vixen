@@ -49,13 +49,19 @@ set_target_properties(vxnkit PROPERTIES
         CXX_EXTENSIONS OFF
 )
 
-target_include_directories(vxnkit PRIVATE ${IMGUI_DIR} ${IMGUI_DIR}/backends)
+target_include_directories(vxnkit PRIVATE
+        ${IMGUI_DIR}
+        ${IMGUI_DIR}/backends
+        "${PROJECT_SOURCE_DIR}/extern/nfd/src/include/"
+)
 
 target_link_libraries(vxnkit PRIVATE
         glfw
         vulkan
         glm
         fastgltf
+        # CMake actually prefers listing the full path like this I'm not joking
+        "${PROJECT_SOURCE_DIR}/extern/nfd/build/lib/Release/x64/libnfd.a"
 )
 
 # use link-time optimization if available (TODO: Do this in release only.)
