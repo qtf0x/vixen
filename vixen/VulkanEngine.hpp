@@ -131,7 +131,8 @@ class VulkanEngine {
     VmaAllocator allocator;
 
     // draw resources
-    vkutils::AllocatedImage multisampledStagingImage;
+    std::unordered_map<VkSampleCountFlagBits, vkutils::AllocatedImage>
+        multisampledRenderBuffers;
     vkutils::AllocatedImage stagingImage;
     VkImageView stagingImageNoAlphaView = VK_NULL_HANDLE;
     vkutils::AllocatedImage depthImage;
@@ -321,6 +322,7 @@ class VulkanEngine {
     /* -- Assets and Data -- */
 
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
+    std::vector<VkSampleCountFlagBits> _renderAvailSampleCounts;
     f32 sampleShadingMinFrac = 0.2f;
 
   private:
@@ -455,13 +457,6 @@ class VulkanEngine {
     void createSurface(void);
 
     /**
-     * Fetch the highest sample count supported by the hardware for both the
-     * color and depth attachments.
-     */
-    static VkSampleCountFlagBits
-    getMaxUsableSampleCount(const VkPhysicalDeviceProperties& props);
-
-    /**
      * Look for and select a graphics card in the system that supports the
      * features we need.
      */
@@ -534,6 +529,8 @@ class VulkanEngine {
      * longer compatible with it (e.g., on window resize).
      */
     void recreateSwapChain(void);
+
+    void _buildMultisampledRenderBuffers(VkExtent3D ext);
 
     /**
      * Create fixed-size color and depth attachments for rendering into.

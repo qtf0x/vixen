@@ -104,6 +104,7 @@ static const std::vector<const char*> validationLayers = {
 static const std::vector<const char*> deviceExtensions = {
     // version 1.0
     VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+    "VK_EXT_extended_dynamic_state3", // for rasterization sample count
 
     // version 1.2
     //"VK_KHR_buffer_device_address",
@@ -866,11 +867,11 @@ void VulkanEngine::_initGridPipeline() {
             .shader_stage(VK_SHADER_STAGE_FRAGMENT_BIT, fragmentShader)
             .dynamic_state(VK_DYNAMIC_STATE_VIEWPORT)
             .dynamic_state(VK_DYNAMIC_STATE_SCISSOR)
+            .dynamic_state(VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT)
             .color_format(this->stagingImage.format)
             .depth_format(this->depthImage.format)
             .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
             .enable_alpha_blending()
-            .enable_multisampling(this->msaaSamples)
             .enable_sample_shading(this->sampleShadingMinFrac)
             .managed_by(this->_globalObjects)
             .build();
@@ -1031,9 +1032,9 @@ void VulkanEngine::_initSkyboxPipeline() {
             .depth_format(this->depthImage.format)
             .dynamic_state(VK_DYNAMIC_STATE_SCISSOR)
             .dynamic_state(VK_DYNAMIC_STATE_VIEWPORT)
+            .dynamic_state(VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT)
             .enable_alpha_blending()
             .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
-            .enable_multisampling(this->msaaSamples)
             .enable_sample_shading(this->sampleShadingMinFrac)
             .culling(VK_CULL_MODE_BACK_BIT, VK_FRONT_FACE_CLOCKWISE)
             .managed_by(this->_globalObjects)
@@ -1829,24 +1830,6 @@ void VulkanEngine::createSurface(void) {
     //                        this->deletors);
 }
 
-VkSampleCountFlagBits
-VulkanEngine::getMaxUsableSampleCount(const VkPhysicalDeviceProperties& props) {
-    // selected sample count must be supported by both color and frame buffers
-    VkSampleCountFlags counts = props.limits.framebufferColorSampleCounts &
-                                props.limits.framebufferDepthSampleCounts;
-
-    // just select highest one
-    for (const auto& count : {VK_SAMPLE_COUNT_64_BIT, VK_SAMPLE_COUNT_32_BIT,
-                              VK_SAMPLE_COUNT_16_BIT, VK_SAMPLE_COUNT_8_BIT,
-                              VK_SAMPLE_COUNT_4_BIT, VK_SAMPLE_COUNT_2_BIT}) {
-        if (count & counts) {
-            return count;
-        }
-    }
-
-    return VK_SAMPLE_COUNT_1_BIT;
-}
-
 void VulkanEngine::pickPhysicalDevice(void) {
     // determine if there are any devices with Vulkan support
     uint32_t deviceCnt = 0;
@@ -1872,9 +1855,9 @@ void VulkanEngine::pickPhysicalDevice(void) {
         if (this->physicalDevice == VK_NULL_HANDLE &&
             this->isDeviceSuitable(device)) {
             this->physicalDevice = device;
-            this->msaaSamples =
-                vxn::VulkanEngine::getMaxUsableSampleCount(deviceProperties);
-            // std::cout << "USING " << this->msaaSamples << "x MSAA\n";
+            this->_renderAvailSampleCounts =
+                vkutils::getRenderAvailSampleCounts(deviceProperties);
+            assert(!this->_renderAvailSampleCounts.empty());
         }
     }
 
@@ -2045,9 +2028,20 @@ void VulkanEngine::createLogicalDevice(void) {
         .samplerAnisotropy = VK_TRUE, // enable anisotropic filtering
     };
 
+    VkPhysicalDeviceExtendedDynamicState3FeaturesEXT
+        extendedDynamicState3Features = {
+            .sType =
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT,
+
+            // dynamic state for MSAA samples (CANNOT toggle sample-rate
+            // shading, that requires real pipeline permutations)
+            .extendedDynamicState3RasterizationSamples = VK_TRUE,
+        };
+
     VkPhysicalDeviceVulkan12Features version12Features{};
     version12Features = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+        .pNext = &extendedDynamicState3Features,
 
         // features for bindless textures and buffers
         .descriptorIndexing = VK_TRUE,
@@ -2383,6 +2377,43 @@ void VulkanEngine::recreateSwapChain(void) {
     // buffer res this->createFramebuffers();
 }
 
+void VulkanEngine::_buildMultisampledRenderBuffers(const VkExtent3D ext) {
+    this->multisampledRenderBuffers.clear();
+
+    // build separate image per available sample count
+    for (const VkSampleCountFlagBits sampleCount :
+         this->_renderAvailSampleCounts) {
+        vkutils::AllocatedImage img =
+            vkutils::ImageBuilder(this->allocator)
+                .extent(ext)
+                .format(VK_FORMAT_R16G16B16A16_SFLOAT)
+                .samples(sampleCount)
+                .usage(
+                    // allows graphics pipeline to write into it
+                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+                .managed_by(this->_globalObjects)
+                .build();
+
+        img.imageView = vkutils::ImageViewBuilder(this->logicalDevice)
+                            .allocatedImage(img)
+                            .aspect_color()
+                            .managed_by(this->_globalObjects)
+                            .build();
+
+        // multisampled img never needs to transition again (aww it's passing)
+        this->immediate_submit(
+            vkutils::CommandType::GRAPHICS_CMD,
+            [img](VkCommandBuffer const cmd) {
+                vkutils::transition_image_layout(
+                    cmd, img.image, img.format, VK_IMAGE_LAYOUT_UNDEFINED,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            });
+
+        this->multisampledRenderBuffers.insert({sampleCount, img});
+    }
+} // VulkanEngine::_buildMultisampledRenderBuffers
+
 void VulkanEngine::_createRenderAttachments() {
     // find and use largest desktop resolution for internal canvas
     int count = 0;
@@ -2400,35 +2431,7 @@ void VulkanEngine::_createRenderAttachments() {
 
     /* -- Staging Image for Transfer to Swapchain -- */
 
-    // the multisampled image is the actual render attachment
-    this->multisampledStagingImage =
-        vkutils::ImageBuilder(this->allocator)
-            .extent(renderExtent)
-            .format(VK_FORMAT_R16G16B16A16_SFLOAT)
-            .samples(this->msaaSamples)
-            // used for transfer operations
-            .usage(
-                // allows graphics pipeline to write into it
-                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
-            .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
-            .managed_by(this->_globalObjects)
-            .build();
-
-    this->multisampledStagingImage.imageView =
-        vkutils::ImageViewBuilder(this->logicalDevice)
-            .allocatedImage(this->multisampledStagingImage)
-            .aspect_color()
-            .managed_by(this->_globalObjects)
-            .build();
-
-    // multisampled img will never need to transition again (aww it's passing)
-    this->immediate_submit(
-        vkutils::CommandType::GRAPHICS_CMD,
-        [img = this->multisampledStagingImage](VkCommandBuffer const cmd) {
-            vkutils::transition_image_layout(
-                cmd, img.image, img.format, VK_IMAGE_LAYOUT_UNDEFINED,
-                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        });
+    this->_buildMultisampledRenderBuffers(renderExtent);
 
     // this staging image is used as the resolve attachment and as a texture
     this->stagingImage =
@@ -4626,10 +4629,10 @@ void VulkanEngine::recordDynamicCommandBuffer(
 
     /* -- Transition Staging Image Layouts for Rendering -- */
 
-    vkutils::transition_image_layout(commandBuffer, this->stagingImage.image,
-                                     this->multisampledStagingImage.format,
-                                     VK_IMAGE_LAYOUT_UNDEFINED,
-                                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    vkutils::transition_image_layout(
+        commandBuffer, this->stagingImage.image,
+        this->multisampledRenderBuffers.at(this->msaaSamples).format,
+        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     vkutils::transition_image_layout(
         commandBuffer, this->depthImage.image, this->depthImage.format,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
@@ -4637,20 +4640,28 @@ void VulkanEngine::recordDynamicCommandBuffer(
     /* -- Begin Drawing -- */
 
     // begin a render pass attached to our staging image
-    const VkRenderingAttachmentInfo colorAttachment = {
+    VkRenderingAttachmentInfo colorAttachment = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
 
-        .imageView = this->multisampledStagingImage.imageView,
         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-
-        .resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT,
-        .resolveImageView = this->stagingImage.imageView,
-        .resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
 
         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
         .clearValue = {.color = {0.f, 0.f, 0.f, 1.f}},
     };
+
+    // do not do resolve op if we're not using MSAA
+    if (this->msaaSamples == VK_SAMPLE_COUNT_1_BIT) {
+        colorAttachment.imageView = this->stagingImage.imageView;
+    } else {
+        colorAttachment.imageView =
+            this->multisampledRenderBuffers.at(this->msaaSamples).imageView;
+
+        colorAttachment.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+        colorAttachment.resolveImageView = this->stagingImage.imageView;
+        colorAttachment.resolveImageLayout =
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
 
     const VkRenderingAttachmentInfo depthAttachment = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -4695,6 +4706,12 @@ void VulkanEngine::recordDynamicCommandBuffer(
             },
     };
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+
+    { // dynamically choose MSAA sample count
+        const auto func = reinterpret_cast<PFN_vkCmdSetRasterizationSamplesEXT>(
+            vkGetInstanceProcAddr(instance, "vkCmdSetRasterizationSamplesEXT"));
+        func(commandBuffer, this->msaaSamples);
+    }
 
     this->_draw_geometry(commandBuffer);
 

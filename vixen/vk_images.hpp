@@ -2,7 +2,20 @@
 
 #include "vk_types.hpp"
 
+#include <array>
+#include <ranges>
+#include <vector>
+
 namespace vxn::vkutils {
+
+constexpr std::array POSSIBLE_SAMPLE_COUNTS = {
+    VK_SAMPLE_COUNT_1_BIT,  VK_SAMPLE_COUNT_2_BIT,  VK_SAMPLE_COUNT_4_BIT,
+    VK_SAMPLE_COUNT_8_BIT,  VK_SAMPLE_COUNT_16_BIT, VK_SAMPLE_COUNT_32_BIT,
+    VK_SAMPLE_COUNT_64_BIT,
+};
+
+std::vector<VkSampleCountFlagBits>
+getRenderAvailSampleCounts(const VkPhysicalDeviceProperties& props);
 
 bool has_stencil_component(const VkFormat format);
 

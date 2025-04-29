@@ -4,6 +4,19 @@
 
 namespace vxn::vkutils {
 
+std::vector<VkSampleCountFlagBits>
+getRenderAvailSampleCounts(const VkPhysicalDeviceProperties& props) {
+    const VkSampleCountFlags counts =
+        props.limits.framebufferColorSampleCounts &
+        props.limits.framebufferDepthSampleCounts;
+
+    const auto available = [counts](const VkSampleCountFlagBits count) {
+        return count & counts;
+    };
+    return POSSIBLE_SAMPLE_COUNTS | std::views::filter(available) |
+           std::ranges::to<std::vector>();
+}
+
 bool has_stencil_component(const VkFormat format) {
     return format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
            format == VK_FORMAT_D24_UNORM_S8_UINT;
