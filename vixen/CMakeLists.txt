@@ -42,6 +42,7 @@ add_executable(vxnkit
         VulkanEngine.cpp
 )
 
+# hard require C++23 with no compiler-specific extensions
 target_compile_features(vxnkit PUBLIC cxx_std_23)
 set_target_properties(vxnkit PROPERTIES
         CXX_STANDARD_REQUIRED ON
