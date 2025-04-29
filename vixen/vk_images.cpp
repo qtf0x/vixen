@@ -17,6 +17,11 @@ getRenderAvailSampleCounts(const VkPhysicalDeviceProperties& props) {
            std::ranges::to<std::vector>();
 }
 
+std::string sampleCountStr(const VkSampleCountFlagBits cnt) {
+    return std::to_string(SAMPLE_COUNT_INTS.at(cnt)) + "x" +
+           (cnt == VK_SAMPLE_COUNT_1_BIT ? " (none)" : "");
+}
+
 bool has_stencil_component(const VkFormat format) {
     return format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
            format == VK_FORMAT_D24_UNORM_S8_UINT;

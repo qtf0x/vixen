@@ -1186,13 +1186,14 @@ void VulkanEngine::mainLoop(void) {
                 this->_modelScale = 1.f;
             }
             if (ImGui::BeginCombo(
-                    "MSAA", string_VkSampleCountFlagBits(this->msaaSamples),
+                    "MSAA", vkutils::sampleCountStr(this->msaaSamples).c_str(),
                     0)) {
                 for (const auto& count : this->_renderAvailSampleCounts) {
                     const bool isSelected = (count == this->msaaSamples);
 
-                    if (ImGui::Selectable(string_VkSampleCountFlagBits(count),
-                                          isSelected)) {
+                    if (ImGui::Selectable(
+                            vkutils::sampleCountStr(count).c_str(),
+                            isSelected)) {
                         this->msaaSamples = count;
                     }
 

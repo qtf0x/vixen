@@ -14,8 +14,17 @@ constexpr std::array POSSIBLE_SAMPLE_COUNTS = {
     VK_SAMPLE_COUNT_64_BIT,
 };
 
+const std::unordered_map<VkSampleCountFlagBits, u32> SAMPLE_COUNT_INTS = {
+    {VK_SAMPLE_COUNT_1_BIT, 1u},   {VK_SAMPLE_COUNT_2_BIT, 2u},
+    {VK_SAMPLE_COUNT_4_BIT, 4u},   {VK_SAMPLE_COUNT_8_BIT, 8u},
+    {VK_SAMPLE_COUNT_16_BIT, 16u}, {VK_SAMPLE_COUNT_32_BIT, 32u},
+    {VK_SAMPLE_COUNT_64_BIT, 64u},
+};
+
 std::vector<VkSampleCountFlagBits>
 getRenderAvailSampleCounts(const VkPhysicalDeviceProperties& props);
+
+std::string sampleCountStr(VkSampleCountFlagBits cnt);
 
 bool has_stencil_component(const VkFormat format);
 
