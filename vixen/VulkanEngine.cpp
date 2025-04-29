@@ -330,12 +330,12 @@ VkDescriptorSetLayout VulkanEngine::get_scene_layout() const {
     return this->_gpuSceneDataDescriptorLayout;
 }
 
-vkutils::AllocatedImage VulkanEngine::get_staging_image() const {
-    return this->stagingImage;
+vkutils::AllocatedImage VulkanEngine::getColorAttachment() const {
+    return this->multisampledColorAttachments.at(this->msaaSamples);
 }
 
-vkutils::AllocatedImage VulkanEngine::get_depth_image() const {
-    return this->depthImage;
+vkutils::AllocatedImage VulkanEngine::getDepthAttachment() const {
+    return this->multisampledDepthAttachments.at(this->msaaSamples);
 }
 
 VkSampleCountFlagBits VulkanEngine::getMsaaSamples() const {
@@ -823,8 +823,8 @@ void VulkanEngine::_initMeshPipeline() {
             .shader_stage(VK_SHADER_STAGE_FRAGMENT_BIT, fragmentShader)
             .dynamic_state(VK_DYNAMIC_STATE_VIEWPORT)
             .dynamic_state(VK_DYNAMIC_STATE_SCISSOR)
-            .color_format(this->stagingImage.format)
-            .depth_format(this->depthImage.format)
+            .color_format(this->getColorAttachment().format)
+            .depth_format(this->getDepthAttachment().format)
             .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
             .enable_alpha_blending()
             .managed_by(this->_globalObjects)
@@ -868,8 +868,8 @@ void VulkanEngine::_initGridPipeline() {
             .dynamic_state(VK_DYNAMIC_STATE_VIEWPORT)
             .dynamic_state(VK_DYNAMIC_STATE_SCISSOR)
             .dynamic_state(VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT)
-            .color_format(this->stagingImage.format)
-            .depth_format(this->depthImage.format)
+            .color_format(this->getColorAttachment().format)
+            .depth_format(this->getDepthAttachment().format)
             .enable_depth_test(VK_TRUE, VK_COMPARE_OP_GREATER_OR_EQUAL)
             .enable_alpha_blending()
             .enable_sample_shading(this->sampleShadingMinFrac)
@@ -1028,8 +1028,8 @@ void VulkanEngine::_initSkyboxPipeline() {
             .layout(this->_skyboxPipeline.layout)
             .shader_stage(VK_SHADER_STAGE_VERTEX_BIT, vertShader)
             .shader_stage(VK_SHADER_STAGE_FRAGMENT_BIT, fragShader)
-            .color_format(this->stagingImage.format)
-            .depth_format(this->depthImage.format)
+            .color_format(this->getColorAttachment().format)
+            .depth_format(this->getDepthAttachment().format)
             .dynamic_state(VK_DYNAMIC_STATE_SCISSOR)
             .dynamic_state(VK_DYNAMIC_STATE_VIEWPORT)
             .dynamic_state(VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT)
@@ -1184,6 +1184,23 @@ void VulkanEngine::mainLoop(void) {
             ImGui::SameLine();
             if (ImGui::Button("Reset")) {
                 this->_modelScale = 1.f;
+            }
+            if (ImGui::BeginCombo(
+                    "MSAA", string_VkSampleCountFlagBits(this->msaaSamples),
+                    0)) {
+                for (const auto& count : this->_renderAvailSampleCounts) {
+                    const bool isSelected = (count == this->msaaSamples);
+
+                    if (ImGui::Selectable(string_VkSampleCountFlagBits(count),
+                                          isSelected)) {
+                        this->msaaSamples = count;
+                    }
+
+                    if (isSelected) {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+                ImGui::EndCombo();
             }
 
             ImGui::Spacing();
@@ -2378,12 +2395,15 @@ void VulkanEngine::recreateSwapChain(void) {
 }
 
 void VulkanEngine::_buildMultisampledRenderBuffers(const VkExtent3D ext) {
-    this->multisampledRenderBuffers.clear();
+    this->multisampledColorAttachments.clear();
 
     // build separate image per available sample count
     for (const VkSampleCountFlagBits sampleCount :
          this->_renderAvailSampleCounts) {
-        vkutils::AllocatedImage img =
+
+        /* -- Color attachments -- */
+
+        vkutils::AllocatedImage colorImg =
             vkutils::ImageBuilder(this->allocator)
                 .extent(ext)
                 .format(VK_FORMAT_R16G16B16A16_SFLOAT)
@@ -2395,22 +2415,52 @@ void VulkanEngine::_buildMultisampledRenderBuffers(const VkExtent3D ext) {
                 .managed_by(this->_globalObjects)
                 .build();
 
-        img.imageView = vkutils::ImageViewBuilder(this->logicalDevice)
-                            .allocatedImage(img)
-                            .aspect_color()
-                            .managed_by(this->_globalObjects)
-                            .build();
+        colorImg.imageView = vkutils::ImageViewBuilder(this->logicalDevice)
+                                 .allocatedImage(colorImg)
+                                 .aspect_color()
+                                 .managed_by(this->_globalObjects)
+                                 .build();
 
         // multisampled img never needs to transition again (aww it's passing)
         this->immediate_submit(
             vkutils::CommandType::GRAPHICS_CMD,
-            [img](VkCommandBuffer const cmd) {
+            [colorImg](VkCommandBuffer const cmd) {
                 vkutils::transition_image_layout(
-                    cmd, img.image, img.format, VK_IMAGE_LAYOUT_UNDEFINED,
+                    cmd, colorImg.image, colorImg.format,
+                    VK_IMAGE_LAYOUT_UNDEFINED,
                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             });
 
-        this->multisampledRenderBuffers.insert({sampleCount, img});
+        this->multisampledColorAttachments.insert({sampleCount, colorImg});
+
+        /* -- Depth attachments -- */
+
+        vkutils::AllocatedImage depthImg =
+            vkutils::ImageBuilder(this->allocator)
+                .extent(ext)
+                .format(this->findDepthFormat())
+                .samples(sampleCount)
+                .usage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+                .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
+                .managed_by(this->_globalObjects)
+                .build();
+
+        depthImg.imageView = vkutils::ImageViewBuilder(this->logicalDevice)
+                                 .allocatedImage(depthImg)
+                                 .aspect_depth()
+                                 .managed_by(this->_globalObjects)
+                                 .build();
+
+        this->immediate_submit(
+            vkutils::CommandType::GRAPHICS_CMD,
+            [depthImg](VkCommandBuffer const cmd) {
+                vkutils::transition_image_layout(
+                    cmd, depthImg.image, depthImg.format,
+                    VK_IMAGE_LAYOUT_UNDEFINED,
+                    VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+            });
+
+        this->multisampledDepthAttachments.insert({sampleCount, depthImg});
     }
 } // VulkanEngine::_buildMultisampledRenderBuffers
 
@@ -2476,23 +2526,6 @@ void VulkanEngine::_createRenderAttachments() {
                          .a = VK_COMPONENT_SWIZZLE_ONE})
             .managed_by(this->_globalObjects)
             .build();
-
-    /* -- Depth image -- */
-
-    this->depthImage = vkutils::ImageBuilder(this->allocator)
-                           .extent(renderExtent)
-                           .format(this->findDepthFormat())
-                           .samples(this->msaaSamples)
-                           .usage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
-                           .memory_usage(VMA_MEMORY_USAGE_GPU_ONLY)
-                           .managed_by(this->_globalObjects)
-                           .build();
-
-    this->depthImage.imageView = vkutils::ImageViewBuilder(this->logicalDevice)
-                                     .allocatedImage(this->depthImage)
-                                     .aspect_depth()
-                                     .managed_by(this->_globalObjects)
-                                     .build();
 }
 
 // VkImageView VulkanEngine::createImageView(const VkImage image,
@@ -4630,12 +4663,8 @@ void VulkanEngine::recordDynamicCommandBuffer(
     /* -- Transition Staging Image Layouts for Rendering -- */
 
     vkutils::transition_image_layout(
-        commandBuffer, this->stagingImage.image,
-        this->multisampledRenderBuffers.at(this->msaaSamples).format,
+        commandBuffer, this->stagingImage.image, this->stagingImage.format,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    vkutils::transition_image_layout(
-        commandBuffer, this->depthImage.image, this->depthImage.format,
-        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 
     /* -- Begin Drawing -- */
 
@@ -4654,8 +4683,7 @@ void VulkanEngine::recordDynamicCommandBuffer(
     if (this->msaaSamples == VK_SAMPLE_COUNT_1_BIT) {
         colorAttachment.imageView = this->stagingImage.imageView;
     } else {
-        colorAttachment.imageView =
-            this->multisampledRenderBuffers.at(this->msaaSamples).imageView;
+        colorAttachment.imageView = this->getColorAttachment().imageView;
 
         colorAttachment.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
         colorAttachment.resolveImageView = this->stagingImage.imageView;
@@ -4666,7 +4694,7 @@ void VulkanEngine::recordDynamicCommandBuffer(
     const VkRenderingAttachmentInfo depthAttachment = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
 
-        .imageView = this->depthImage.imageView,
+        .imageView = this->getDepthAttachment().imageView,
         .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
 
         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,

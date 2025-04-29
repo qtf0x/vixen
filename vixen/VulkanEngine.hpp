@@ -80,9 +80,9 @@ class VulkanEngine {
 
     VkDescriptorSetLayout get_scene_layout() const;
 
-    vkutils::AllocatedImage get_staging_image() const;
+    vkutils::AllocatedImage getColorAttachment() const;
 
-    vkutils::AllocatedImage get_depth_image() const;
+    vkutils::AllocatedImage getDepthAttachment() const;
 
     VkSampleCountFlagBits getMsaaSamples() const;
     f32 getSampleShadingMinFrac() const;
@@ -132,10 +132,11 @@ class VulkanEngine {
 
     // draw resources
     std::unordered_map<VkSampleCountFlagBits, vkutils::AllocatedImage>
-        multisampledRenderBuffers;
+        multisampledColorAttachments;
+    std::unordered_map<VkSampleCountFlagBits, vkutils::AllocatedImage>
+        multisampledDepthAttachments;
     vkutils::AllocatedImage stagingImage;
     VkImageView stagingImageNoAlphaView = VK_NULL_HANDLE;
-    vkutils::AllocatedImage depthImage;
     VkExtent2D _drawExtent = {0U, 0U}; // area of staging image to draw into
     VkExtent2D _viewportExt = {0U, 0U};
     float _renderScale = 1.f; // ratio internal/external resolution
