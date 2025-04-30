@@ -352,9 +352,11 @@ void Engine::_update_scene() {
     // update model transforms for all meshes
     this->_mainDrawList.opaqueSurfaces.clear();
     this->_mainDrawList.transparentSurfaces.clear();
-    this->_currentScene->draw(
-        glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
-        this->_mainDrawList);
+    if (this->_currentScene) {
+        this->_currentScene->draw(
+            glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
+            this->_mainDrawList);
+    }
 
     // for (const auto& node : this->_loadedNodes | std::views::values) {
     //     node->draw(glm::scale(glm::mat4(1.f), glm::vec3(this->_modelScale)),
@@ -1206,11 +1208,6 @@ void Engine::mainLoop(void) {
                     entry.path().extension() == ".gltf") {
                     this->_glbFiles.insert(entry.path());
                 }
-            }
-
-            // need something to default to
-            if (this->_selectedGlb.empty() && !this->_glbFiles.empty()) {
-                this->_selectedGlb = *this->_glbFiles.begin();
             }
 
             if (ImGui::BeginCombo("glTF Scene File", this->_selectedGlb.c_str(),
@@ -2132,7 +2129,7 @@ VkSurfaceFormatKHR Engine::chooseSwapSurfaceFormat(
     // format specifies color channels and types, colorSpace indicates
     // whether SRGB is supported or not
     for (const auto& availableFormat : availableFormats) {
-        if (availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB &&
+        if (availableFormat.format == VK_FORMAT_B8G8R8A8_UNORM &&
             availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
             return availableFormat;
         }

@@ -6,6 +6,7 @@
 #include "material_descriptors.glsl"
 #include "push_constants.glsl"
 #include "pbr.glsl"
+#include "sRGB.glsl"
 
 const float PI = 3.141592653589793238462643383279502884;
 
@@ -141,10 +142,11 @@ void main() {
         indirectLight = specular + ((k_d * diffuse) * occlusion);
     }
 
-    vec3 color = emissive + indirectLight + directLight;
+    vec3 color = emissive + indirectLight /*+ directLight*/;
 
-    // tone mapping HDR -> LDR
-    color /= color + vec3(1.0);
+    // tone mapping and gamma correction
+    color = toneMapReinhard(color);
+    color = gammaCorrectLinearToSrgb(color);
 
     outColor = vec4(color, 1.0);
 }
