@@ -6,7 +6,7 @@
 #include "material_descriptors.glsl"
 #include "push_constants.glsl"
 #include "pbr.glsl"
-#include "sRGB.glsl"
+#include "color_conversions.glsl"
 
 const float PI = 3.141592653589793238462643383279502884;
 
@@ -145,7 +145,7 @@ void main() {
     vec3 color = emissive + indirectLight /*+ directLight*/;
 
     // tone mapping and gamma correction
-    color = toneMapReinhard(color);
+    color = toneMapUncharted2(color);
     color = gammaCorrectLinearToSrgb(color);
 
     outColor = vec4(color, 1.0);
