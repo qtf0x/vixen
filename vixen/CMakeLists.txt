@@ -39,7 +39,8 @@ add_executable(vxnkit
         vk_builders/TextureBuilder.cpp
         vk_images.cpp
         vk_initializers.cpp
-        VulkanEngine.cpp
+        Engine.cpp
+        widgets.cpp
 )
 
 # hard require C++23 with no compiler-specific extensions
@@ -53,6 +54,7 @@ target_include_directories(vxnkit PRIVATE
         ${IMGUI_DIR}
         ${IMGUI_DIR}/backends
         "${PROJECT_SOURCE_DIR}/extern/nfd/src/include/"
+        "${PROJECT_SOURCE_DIR}"
 )
 
 target_link_libraries(vxnkit PRIVATE

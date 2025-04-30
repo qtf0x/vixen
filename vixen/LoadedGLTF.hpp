@@ -23,7 +23,7 @@
 
 namespace vxn {
 
-class VulkanEngine; // forward declaration
+class Engine; // forward declaration
 
 class LoadedGLTF : sg::IRenderable {
   public:
@@ -37,7 +37,7 @@ class LoadedGLTF : sg::IRenderable {
 
     /* Setters -------------------------------------------------------------- */
 
-    auto setCreator(VulkanEngine* engine) -> void;
+    auto setCreator(Engine* engine) -> void;
     auto setMaterialBuffer(vkutils::AllocatedBuffer buffer) -> void;
 
     auto addSampler(VkSampler sampler) -> void;
@@ -67,7 +67,7 @@ class LoadedGLTF : sg::IRenderable {
     // one big buffer for every material in the file
     vkutils::AllocatedBuffer _materialDataBuffer = {};
 
-    VulkanEngine* _creator = nullptr;
+    Engine* _creator = nullptr;
 };
 
 } // namespace vxn

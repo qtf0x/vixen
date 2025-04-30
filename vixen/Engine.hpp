@@ -24,6 +24,8 @@
 #include "scene_graph/Node.hpp"
 #include "scene_graph/types.hpp"
 
+#include <vixen/widgets.hpp>
+
 #include <functional>
 #include <memory> // for shared_ptr
 #include <string>
@@ -32,10 +34,10 @@
 
 namespace vxn {
 
-class VulkanEngine {
+class Engine {
   public:
-    VulkanEngine();
-    ~VulkanEngine();
+    Engine();
+    ~Engine();
 
     void run(void);
 
@@ -88,7 +90,7 @@ class VulkanEngine {
     f32 getSampleShadingMinFrac() const;
 
   private:
-    vkutils::EngineStats _engineStats = {};
+    gui::EngineStatsWidgetInfo _engineStats;
 
     bool _drawGrid = true;
     VkBool32 _materialAlbedo = VK_TRUE;
@@ -98,12 +100,12 @@ class VulkanEngine {
     VkBool32 _materialEmissive = VK_TRUE;
     VkBool32 _materialNormal = VK_TRUE;
     VkBool32 _lightAttenuation = VK_TRUE;
-    Camera::ProjectionType _cameraProjection =
-        Camera::ProjectionType::PERSPECTIVE;
+    ProjectionType _cameraProjection =
+        ProjectionType::PERSPECTIVE;
 
     std::vector<std::shared_ptr<vkutils::Mesh>> _testMeshes;
     bool _meshLoaded = false;
-    std::unordered_set<std::filesystem::path> _glbFiles;
+    std::set<std::filesystem::path> _glbFiles;
     std::unordered_set<std::filesystem::path> _hdriFiles;
     std::filesystem::path _selectedGlb;
     std::filesystem::path _selectedHDRi;
@@ -139,7 +141,7 @@ class VulkanEngine {
     VkImageView stagingImageNoAlphaView = VK_NULL_HANDLE;
     VkExtent2D _drawExtent = {0U, 0U}; // area of staging image to draw into
     VkExtent2D _viewportExt = {0U, 0U};
-    float _renderScale = 1.f; // ratio internal/external resolution
+    f32 _renderScale = 1.f; // ratio internal/external resolution
 
     VkDescriptorSet _editorViewportDS = VK_NULL_HANDLE;
 

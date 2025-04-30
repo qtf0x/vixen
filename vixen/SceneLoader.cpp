@@ -9,7 +9,7 @@
 
 #include "SceneLoader.hpp"
 
-#include "VulkanEngine.hpp"
+#include "Engine.hpp"
 #include "scene_graph/MeshNode.hpp"
 #include "vk_builders/BufferBuilder.hpp"
 #include "vk_builders/SamplerBuilder.hpp"
@@ -26,7 +26,7 @@
 
 namespace vxn {
 
-auto SceneLoader::loadGLTF(VulkanEngine* const engine,
+auto SceneLoader::loadGLTF(Engine* const engine,
                            const std::filesystem::path& file)
     -> std::optional<std::shared_ptr<LoadedGLTF>> {
     if (std::filesystem::exists(file)) {
@@ -503,7 +503,7 @@ auto SceneLoader::cleanup() -> void { this->_manager.flush(); }
 
 /* Private Helpers ---------------------------------------------------------- */
 
-auto SceneLoader::_loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
+auto SceneLoader::_loadImage(Engine* engine, fastgltf::Asset& asset,
                              const std::size_t idx, const VkFormat fmt)
     -> vkutils::AllocatedImage {
     auto builder =

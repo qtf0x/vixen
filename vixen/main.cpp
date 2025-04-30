@@ -10,10 +10,10 @@
 
 #include <cstdlib> // for EXIT_(FAILURE|SUCCESS)
 
-#include "VulkanEngine.hpp"
+#include "Engine.hpp"
 
 int main(void) {
-    vxn::VulkanEngine app;
+    vxn::Engine app;
 
     try {
         app.run();

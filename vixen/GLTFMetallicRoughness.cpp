@@ -9,7 +9,7 @@
 
 #include "GLTFMetallicRoughness.hpp"
 
-#include "VulkanEngine.hpp"
+#include "Engine.hpp"
 #include "vk_builders/DescriptorSetLayoutBuilder.hpp"
 #include "vk_builders/GraphicsPipelineBuilder.hpp"
 #include "vk_builders/PipelineLayoutBuilder.hpp"
@@ -17,7 +17,7 @@
 
 namespace vxn {
 
-void GLTFMetallicRoughness::build_pipelines(VulkanEngine* const engine) {
+void GLTFMetallicRoughness::build_pipelines(Engine* const engine) {
     const auto meshFragShader =
         vkutils::ShaderModuleBuilder(engine->get_logical_device(),
                                      "assets/shaders/mesh.frag.spv")

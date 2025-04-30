@@ -15,7 +15,7 @@
 
 namespace vxn {
 
-class VulkanEngine; // forward declaration
+class Engine; // forward declaration
 
 class GLTFMetallicRoughness {
   public:
@@ -54,7 +54,7 @@ class GLTFMetallicRoughness {
      *
      * @brief Compiles the PBR pipelines for this material.
      */
-    void build_pipelines(VulkanEngine* engine);
+    void build_pipelines(Engine* engine);
 
     /**
      * @param[in] device Used for updating the descriptor set

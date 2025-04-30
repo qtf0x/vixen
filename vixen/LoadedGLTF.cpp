@@ -9,7 +9,7 @@
 
 #include "LoadedGLTF.hpp"
 
-#include "VulkanEngine.hpp"
+#include "Engine.hpp"
 
 namespace vxn {
 
@@ -36,7 +36,7 @@ auto LoadedGLTF::getSampler(const std::size_t& idx) const -> VkSampler {
 
 /* Setters ------------------------------------------------------------------ */
 
-auto LoadedGLTF::setCreator(VulkanEngine* const engine) -> void {
+auto LoadedGLTF::setCreator(Engine* const engine) -> void {
     this->_creator = engine;
 }
 

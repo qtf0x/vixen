@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <vixen/types.hpp>
+
 #include <cstdint> // for uint8_t
 
 #define GLM_FORCE_RADIANS
@@ -25,11 +27,6 @@ class Camera {
   public:
     Camera() = default;
     virtual ~Camera() = default;
-
-    /** Controls the type of projection transformation that is performed by the
-     * camera. In particular, this determines the shape of the view frustum
-     * before it gets transformed to clip space. */
-    enum class ProjectionType : uint8_t { PERSPECTIVE, ORTHOGRAPHIC };
 
     /**
      * @brief Register GLFW callbacks for handling user input on the specified

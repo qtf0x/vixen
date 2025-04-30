@@ -22,13 +22,13 @@
 
 namespace vxn {
 
-class VulkanEngine; // forward declaration
+class Engine; // forward declaration
 
 struct Scene; // forward declaration
 
 class SceneLoader {
   public:
-    auto loadGLTF(VulkanEngine* engine, const std::filesystem::path& file)
+    auto loadGLTF(Engine* engine, const std::filesystem::path& file)
         -> std::optional<std::shared_ptr<LoadedGLTF>>;
 
     // TODO: Have SceneLoader handle resource management in an opaque manner
@@ -40,7 +40,7 @@ class SceneLoader {
   private:
     vkutils::ObjectManager _manager = {};
 
-    auto _loadImage(VulkanEngine* engine, fastgltf::Asset& asset,
+    auto _loadImage(Engine* engine, fastgltf::Asset& asset,
                     std::size_t idx, VkFormat fmt) -> vkutils::AllocatedImage;
 
     // glTF uses sampler format from OpenGL, must convert to Vulkan
