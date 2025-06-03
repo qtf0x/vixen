@@ -13,6 +13,7 @@
 #include "vk_builders/TextureBuilder.hpp"
 #include "vk_images.hpp"
 #include "vk_initializers.hpp"
+#include <vixen/ArcballCam.hpp>
 
 #include <vixen/widgets.hpp>
 
@@ -1010,7 +1011,9 @@ void Engine::_initSkyboxPipeline() {
         vkutils::PipelineLayoutBuilder(this->logicalDevice)
             .descriptor_set_layout(this->_gpuSceneDataDescriptorLayout)
             .descriptor_set_layout(this->_singleCubemapLayout)
-            .push_constant(VK_SHADER_STAGE_VERTEX_BIT, sizeof(VkDeviceAddress))
+            .push_constant(VK_SHADER_STAGE_VERTEX_BIT |
+                               VK_SHADER_STAGE_FRAGMENT_BIT,
+                           sizeof(vkutils::GPUDrawPushConstants))
             .managed_by(this->_globalObjects)
             .build();
 
@@ -1172,6 +1175,7 @@ void Engine::mainLoop(void) {
             .sampleShadingMinimumFraction = this->sampleShadingMinFrac,
             .pLightAttenuationEnable =
                 reinterpret_cast<bool*>(&this->_lightAttenuation),
+            .pToneMappingOperator = &this->_tmo,
         });
 
         gui::drawEngineSettingsWidget({
@@ -1189,77 +1193,78 @@ void Engine::mainLoop(void) {
             .pNormalMapEnable = reinterpret_cast<bool*>(&this->_materialNormal),
         });
 
-        std::filesystem::path testPath;
         gui::drawSceneWidget({
-            .pSelectedSceneFile = &testPath,
+            .pSelectedSceneFile = &this->_selectedGlb,
             .pLoadedSceneFiles = &this->_glbFiles,
+            .pSelectedEnvFile = &this->_selectedHDRi,
+            .pLoadedEnvFiles = &this->_hdriFiles,
+            .pModelScale = &this->_modelScale,
         });
 
-        if (!testPath.empty()) {
-            std::print(std::clog, "{:s}\n", testPath.string());
+        // need something to default to
+        if (this->_selectedHDRi.empty()) {
+            this->_selectedHDRi = "assets/textures/white.hdr";
         }
 
         // ImGui window to control push constants
-        if (ImGui::Begin("Controls")) {
-            // enumerate model files
-            for (const auto& entry :
-                 std::filesystem::directory_iterator("assets/models/")) {
-                if (entry.path().extension() == ".glb" ||
-                    entry.path().extension() == ".gltf") {
-                    this->_glbFiles.insert(entry.path());
-                }
-            }
-
-            if (ImGui::BeginCombo("glTF Scene File", this->_selectedGlb.c_str(),
-                                  0)) {
-                for (const auto& file : this->_glbFiles) {
-                    const bool isSelected = (file == this->_selectedGlb);
-
-                    if (ImGui::Selectable(file.c_str(), isSelected)) {
-                        this->_selectedGlb = file;
-                        this->_meshLoaded = false;
-                    }
-
-                    if (isSelected) {
-                        ImGui::SetItemDefaultFocus();
-                    }
-                }
-
-                ImGui::EndCombo();
-            }
-
-            // enumerate hdri files
-            for (const auto& entry :
-                 std::filesystem::directory_iterator("assets/textures/")) {
-                if (entry.path().extension() == ".hdr") {
-                    this->_hdriFiles.insert(entry.path());
-                }
-            }
-
-            // need something to default to
-            if (this->_selectedHDRi.empty() && !this->_hdriFiles.empty()) {
-                this->_selectedHDRi = *this->_hdriFiles.begin();
-            }
-
-            if (ImGui::BeginCombo("HDRi Environment Map",
-                                  this->_selectedHDRi.c_str(), 0)) {
-                for (const auto& file : this->_hdriFiles) {
-                    const bool isSelected = (file == this->_selectedHDRi);
-
-                    if (ImGui::Selectable(file.c_str(), isSelected)) {
-                        this->_selectedHDRi = file;
-                        // this->_meshLoaded = false;
-                    }
-
-                    if (isSelected) {
-                        ImGui::SetItemDefaultFocus();
-                    }
-                }
-
-                ImGui::EndCombo();
-            }
-        }
-        ImGui::End();
+        // if (ImGui::Begin("Controls")) {
+        //     // enumerate model files
+        //     for (const auto& entry :
+        //          std::filesystem::directory_iterator("assets/models/")) {
+        //         if (entry.path().extension() == ".glb" ||
+        //             entry.path().extension() == ".gltf") {
+        //             this->_glbFiles.insert(entry.path());
+        //         }
+        //     }
+        //
+        //     // if (ImGui::BeginCombo("glTF Scene File",
+        //     // this->_selectedGlb.c_str(),
+        //     //                       0)) {
+        //     //     for (const auto& file : this->_glbFiles) {
+        //     //         const bool isSelected = (file == this->_selectedGlb);
+        //     //
+        //     //         if (ImGui::Selectable(file.c_str(), isSelected)) {
+        //     //             this->_selectedGlb = file;
+        //     //             this->_meshLoaded = false;
+        //     //         }
+        //     //
+        //     //         if (isSelected) {
+        //     //             ImGui::SetItemDefaultFocus();
+        //     //         }
+        //     //     }
+        //     //
+        //     //     ImGui::EndCombo();
+        //     // }
+        //
+        //     // enumerate hdri files
+        //     // for (const auto& entry :
+        //     //      std::filesystem::directory_iterator("assets/textures/"))
+        //     {
+        //     //     if (entry.path().extension() == ".hdr") {
+        //     //         this->_hdriFiles.insert(entry.path());
+        //     //     }
+        //     // }
+        //
+        //     //
+        //     // if (ImGui::BeginCombo("HDRi Environment Map",
+        //     //                       this->_selectedHDRi.c_str(), 0)) {
+        //     //     for (const auto& file : this->_hdriFiles) {
+        //     //         const bool isSelected = (file == this->_selectedHDRi);
+        //     //
+        //     //         if (ImGui::Selectable(file.c_str(), isSelected)) {
+        //     //             this->_selectedHDRi = file;
+        //     //             // this->_meshLoaded = false;
+        //     //         }
+        //     //
+        //     //         if (isSelected) {
+        //     //             ImGui::SetItemDefaultFocus();
+        //     //         }
+        //     //     }
+        //     //
+        //     //     ImGui::EndCombo();
+        //     // }
+        // }
+        // ImGui::End();
 
         // render the viewport last so that controls can affect rendering in
         // real-time
@@ -5043,6 +5048,7 @@ auto Engine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
                 .emissive = this->_materialEmissive,
                 .normal = this->_materialNormal,
                 .attenuaton = this->_lightAttenuation,
+                .tmo = this->_tmo,
             };
 
             vkCmdPushConstants(commandBuffer, matPipeline->layout,
@@ -5110,9 +5116,15 @@ auto Engine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
 
     const auto cube = this->_loadedObjects.at("assets/models/cube.obj");
 
+    vkutils::GPUDrawPushConstants pushes = {
+        .vertexBufferAddress = cube.buffers.vertexBufferAddress,
+        .tmo = this->_tmo,
+    };
+
     vkCmdPushConstants(commandBuffer, this->_skyboxPipeline.layout,
-                       VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(VkDeviceAddress),
-                       &cube.buffers.vertexBufferAddress);
+                       VK_SHADER_STAGE_VERTEX_BIT |
+                           VK_SHADER_STAGE_FRAGMENT_BIT,
+                       0, sizeof(pushes), &pushes);
 
     vkCmdBindIndexBuffer(commandBuffer, cube.buffers.indexBuffer.buffer, 0,
                          VK_INDEX_TYPE_UINT32);

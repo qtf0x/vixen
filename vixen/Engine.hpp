@@ -100,13 +100,14 @@ class Engine {
     VkBool32 _materialEmissive = VK_TRUE;
     VkBool32 _materialNormal = VK_TRUE;
     VkBool32 _lightAttenuation = VK_TRUE;
+    u32 _tmo = 0u;
     ProjectionType _cameraProjection =
         ProjectionType::PERSPECTIVE;
 
     std::vector<std::shared_ptr<vkutils::Mesh>> _testMeshes;
     bool _meshLoaded = false;
     std::set<std::filesystem::path> _glbFiles;
-    std::unordered_set<std::filesystem::path> _hdriFiles;
+    std::set<std::filesystem::path> _hdriFiles;
     std::filesystem::path _selectedGlb;
     std::filesystem::path _selectedHDRi;
 
