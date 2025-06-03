@@ -41,6 +41,7 @@ add_executable(vxnkit
         vk_initializers.cpp
         Engine.cpp
         widgets.cpp
+        ArcballCam.cpp
 )
 
 # hard require C++23 with no compiler-specific extensions
