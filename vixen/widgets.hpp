@@ -57,6 +57,7 @@ struct RenderSettingsWidgetInfo {
     bool* pSampleShadingEnable = nullptr;
     f32 sampleShadingMinimumFraction = 0.f;
     bool* pLightAttenuationEnable = nullptr;
+    u32* pToneMappingOperator = 0u;
 };
 
 void drawRenderSettingsWidget(const RenderSettingsWidgetInfo& info);
@@ -93,6 +94,9 @@ void drawEngineStatsWidget(const EngineStatsWidgetInfo& info);
 struct SceneWidgetInfo {
     std::filesystem::path* pSelectedSceneFile = nullptr;
     std::set<std::filesystem::path>* pLoadedSceneFiles = nullptr;
+    std::filesystem::path* pSelectedEnvFile = nullptr;
+    std::set<std::filesystem::path>* pLoadedEnvFiles = nullptr;
+    float* pModelScale = nullptr;
 };
 
 void drawSceneWidget(const SceneWidgetInfo& info);

@@ -166,6 +166,7 @@ struct GPUDrawPushConstants {
     alignas(4) VkBool32 emissive;
     alignas(4) VkBool32 normal;
     alignas(4) VkBool32 attenuaton;
+    alignas(4) u32 tmo;
 };
 
 /** Push constants for drawing the infinite grid. */

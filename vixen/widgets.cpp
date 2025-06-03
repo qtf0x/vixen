@@ -19,6 +19,7 @@
 #include <array>
 #include <cmath>    // ceil
 #include <iostream> // cerr
+#include <map>
 #include <print>
 
 namespace vxn::gui {
@@ -95,7 +96,8 @@ void drawRenderSettingsWidget(const RenderSettingsWidgetInfo& info) {
 
     const auto [pInternalResolutionScale, msaaSampleCountsAvailable,
                 pMsaaSampleCount, pSampleShadingEnable,
-                sampleShadingMinimumFraction, pLightAttenuationEnable] = info;
+                sampleShadingMinimumFraction, pLightAttenuationEnable,
+                pToneMappingOperator] = info;
 
     if (ImGui::Begin("Renderer settings")) {
         ImGui::SliderFloat("Resolution scale",
@@ -115,6 +117,24 @@ void drawRenderSettingsWidget(const RenderSettingsWidgetInfo& info) {
                         pSampleShadingEnable);
         ImGui::Checkbox("Direct light attenuation (inverse-square law)",
                         pLightAttenuationEnable);
+
+        std::map<u32, std::string> tmos = {
+            {0, "Uncharted 2"}, {1, "Reinhard"}, {2, "ACES Fitted"}};
+        std::string tmo = tmos.at(*pToneMappingOperator);
+        if (ImGui::BeginCombo("HDR Tone Mapping Operator", tmo.c_str(), 0)) {
+            for (const auto& option : tmos) {
+                const bool selected = (option.first == *pToneMappingOperator);
+
+                if (ImGui::Selectable(option.second.c_str(), selected)) {
+                    *pToneMappingOperator = option.first;
+                }
+
+                if (selected) {
+                    ImGui::SetItemDefaultFocus();
+                }
+            }
+            ImGui::EndCombo();
+        }
     }
     ImGui::End();
 };
@@ -173,19 +193,32 @@ void drawEngineStatsWidget(const EngineStatsWidgetInfo& info) {
 void drawSceneWidget(const SceneWidgetInfo& info) {
     assert(ImGui::GetCurrentContext());
 
-    const auto [pSelectedSceneFile, pLoadedSceneFiles] = info;
+    const auto [pSelectedSceneFile, pLoadedSceneFiles, pSelectedEnvFile,
+                pLoadedEnvFiles, pModelScale] = info;
 
     if (ImGui::Begin("Scene")) {
-        const std::array<std::filesystem::path, 2> fileExtensionFilters = {
+        const std::array<std::filesystem::path, 2> fileExtensionFiltersGltf = {
             "gltf", "glb"};
+        const std::array<std::filesystem::path, 2> fileExtensionFiltersHdr = {
+            "hdr"};
 
         drawFileSelectButton({
             .label = "Load glTF scene from file",
             .startingPath =
                 std::filesystem::current_path().string() + "/assets/models",
-            .fileExtensionFilters = fileExtensionFilters,
+            .fileExtensionFilters = fileExtensionFiltersGltf,
             .pSelectedPath = pSelectedSceneFile,
         });
+
+        drawFileSelectButton({
+            .label = "Load Radiance HDR environment map",
+            .startingPath =
+                std::filesystem::current_path().string() + "/assets/textures",
+            .fileExtensionFilters = fileExtensionFiltersHdr,
+            .pSelectedPath = pSelectedEnvFile,
+        });
+
+        ImGui::SliderFloat("Model Scale", pModelScale, 0.001f, 20.f);
     }
     ImGui::End();
 }
