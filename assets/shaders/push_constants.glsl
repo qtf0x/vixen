@@ -11,4 +11,5 @@ layout (std430, push_constant) uniform Registers {
     bool emissive;
     bool normal;
     bool attenuation;
+    int tmo;
 } registers;

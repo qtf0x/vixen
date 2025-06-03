@@ -3,6 +3,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "color_conversions.glsl"
+#include "push_constants.glsl"
 
 layout (set = 1, binding = 0) uniform textureCube sbTex;
 layout (set = 1, binding = 1) uniform sampler sbSmp;
@@ -15,7 +16,17 @@ void main() {
     vec3 envColor = texture(samplerCube(sbTex, sbSmp), texCoord).rgb;
 
     // tone mapping and gamma correction
-    envColor = toneMapUncharted2(envColor);
+    switch(registers.tmo) {
+        case 0:
+            envColor = toneMapUncharted2(envColor);
+            break;
+        case 1:
+            envColor = toneMapReinhard(envColor);
+            break;
+        case 2:
+            envColor = toneMapAcesFitted(envColor);
+            break;
+    }
     envColor = gammaCorrectLinearToSrgb(envColor);
 
     fragColor = vec4(envColor, 1.0);

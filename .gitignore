@@ -15,6 +15,9 @@
 # Unignore TODO list
 !TODO
 
+assets/textures/
+assets/models/
+
 # SPIR-V binary files
 *.spv
 

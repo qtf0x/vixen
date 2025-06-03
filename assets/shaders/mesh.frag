@@ -145,7 +145,17 @@ void main() {
     vec3 color = emissive + indirectLight /*+ directLight*/;
 
     // tone mapping and gamma correction
-    color = toneMapUncharted2(color);
+    switch(registers.tmo) {
+        case 0:
+            color = toneMapUncharted2(color);
+            break;
+        case 1:
+            color = toneMapReinhard(color);
+            break;
+        case 2:
+            color = toneMapAcesFitted(color);
+            break;
+    }
     color = gammaCorrectLinearToSrgb(color);
 
     outColor = vec4(color, 1.0);
