@@ -1,6 +1,7 @@
 #include "Engine.hpp"
 #include "DescriptorWriter.hpp"
 #include "Utils.hpp"
+#include "scene_graph/types.hpp"
 #include "vixen/vk_types.hpp"
 #include "vk_builders/BufferBuilder.hpp"
 #include "vk_builders/ComputePipelineBuilder.hpp"
@@ -14,6 +15,7 @@
 #include "vk_builders/TextureBuilder.hpp"
 #include "vk_images.hpp"
 #include "vk_initializers.hpp"
+#include <numeric>
 #include <vixen/ArcballCam.hpp>
 
 #include <vixen/widgets.hpp>
@@ -5031,7 +5033,7 @@ auto Engine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
                 // material changed; need to rebind associated descriptor set
                 vkCmdBindDescriptorSets(commandBuffer,
                                         VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                        matPipeline->layout, 0, 1,
+                                        matPipeline->layout, 1, 1,
                                         &material->descriptorSet, 0, nullptr);
 
                 if (matPipeline != lastPipeline) {
@@ -5083,9 +5085,23 @@ auto Engine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
             this->_engineStats.triangleCount += obj.idxCount / 3;
         };
 
+        std::vector<std::vector<sg::RenderObject>::iterator>
+            opaqueSurfacesSorted(this->_mainDrawList.opaqueSurfaces.size());
+        std::iota(opaqueSurfacesSorted.begin(), opaqueSurfacesSorted.end(),
+                  this->_mainDrawList.opaqueSurfaces.begin());
+
+        std::sort(opaqueSurfacesSorted.begin(), opaqueSurfacesSorted.end(),
+                  [](const auto& iLHS, const auto& iRHS) {
+                      if (iLHS->material == iRHS->material) {
+                          return iLHS->idxBuffer < iRHS->idxBuffer;
+                      } else {
+                          return iLHS->material < iRHS->material;
+                      }
+                  });
+
         // draw all the opaque surfaces first to avoid depth buffer glitches
-        for (auto& surface : this->_mainDrawList.opaqueSurfaces) {
-            drawSurface(surface);
+        for (auto& surface : opaqueSurfacesSorted) {
+            drawSurface(*surface);
         }
         for (auto& surface : this->_mainDrawList.transparentSurfaces) {
             drawSurface(surface);
