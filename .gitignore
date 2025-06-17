@@ -18,6 +18,8 @@
 assets/textures/
 assets/models/
 
+.idea/
+
 # SPIR-V binary files
 *.spv
 
