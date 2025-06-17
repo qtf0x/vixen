@@ -1,6 +1,7 @@
 #include "Engine.hpp"
 #include "DescriptorWriter.hpp"
 #include "Utils.hpp"
+#include "vixen/vk_types.hpp"
 #include "vk_builders/BufferBuilder.hpp"
 #include "vk_builders/ComputePipelineBuilder.hpp"
 #include "vk_builders/DescriptorSetLayoutBuilder.hpp"
@@ -16,6 +17,7 @@
 #include <vixen/ArcballCam.hpp>
 
 #include <vixen/widgets.hpp>
+#include <vulkan/vulkan_core.h>
 
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
@@ -5008,34 +5010,52 @@ auto Engine::_draw_geometry(VkCommandBuffer const commandBuffer) -> void {
     //                         0, nullptr);
 
     {
+        // this is the state we'll try to batch bind calls by
+        const vkutils::MaterialInstance* lastMaterial{nullptr};
+        const vkutils::MaterialPipeline* lastPipeline{nullptr};
+        VkBuffer lastIndexBuffer{VK_NULL_HANDLE};
+
         // draw all the surfaces provided by the scene graph
         auto drawSurface = [&](const sg::RenderObject obj) {
-            std::array descSets = {
-                sceneDataDescriptorSet,
-                static_cast<VkDescriptorSet>(VK_NULL_HANDLE),
-            };
-
-            // TODO: Probably shouldn't re-bind data every draw...
             const auto [idxCount, firstIdx, idxBuffer, vtxBufferAddr, material,
                         transform] = obj;
 
             // choose to use pipeline with/without sample-rate shading
-            const vkutils::MaterialPipeline* const matPipeline =
+            const vkutils::MaterialPipeline* const matPipeline{
                 this->sampleShadingEnabled ? material->matPipelineSampleShading
-                                           : material->matPipeline;
+                                           : material->matPipeline};
 
-            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                              matPipeline->pipeline);
+            if (material != lastMaterial) {
+                lastMaterial = material;
 
-            // bind both the global scene data and material-specific data
-            descSets.at(1) = material->descriptorSet;
-            vkCmdBindDescriptorSets(commandBuffer,
-                                    VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                    matPipeline->layout, 0, descSets.size(),
-                                    descSets.data(), 0, nullptr);
+                // material changed; need to rebind associated descriptor set
+                vkCmdBindDescriptorSets(commandBuffer,
+                                        VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                        matPipeline->layout, 0, 1,
+                                        &material->descriptorSet, 0, nullptr);
 
-            vkCmdBindIndexBuffer(commandBuffer, idxBuffer, 0,
-                                 VK_INDEX_TYPE_UINT32);
+                if (matPipeline != lastPipeline) {
+                    lastPipeline = matPipeline;
+
+                    // pipeline changed; need to rebind that and global
+                    // descriptor set
+                    vkCmdBindPipeline(commandBuffer,
+                                      VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                      matPipeline->pipeline);
+                    vkCmdBindDescriptorSets(
+                        commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                        matPipeline->layout, 0, 1, &sceneDataDescriptorSet, 0,
+                        nullptr);
+                }
+            }
+
+            if (lastIndexBuffer != idxBuffer) {
+                lastIndexBuffer = idxBuffer;
+
+                // index buffer changed; rebind it
+                vkCmdBindIndexBuffer(commandBuffer, idxBuffer, 0,
+                                     VK_INDEX_TYPE_UINT32);
+            }
 
             // push constants provide surface-specific data
             const vkutils::GPUDrawPushConstants pushConstants = {
