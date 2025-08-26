@@ -15,11 +15,6 @@ target_sources(${PROJECT_NAME}
 		math/trig.cpp
 )
 
-#target_link_libraries(${PROJECT_NAME}
-#	PUBLIC
-#		${PROJECT_NAME}::math
-#)
-
 # no include dirs needed for interface; private headers still accessible
 target_include_directories(${PROJECT_NAME}
 	PRIVATE
@@ -53,6 +48,3 @@ if(result)
 			INTERPROCEDURAL_OPTIMIZATION TRUE
 	)
 endif()
-
-# sub-libraries
-#add_subdirectory(math)
