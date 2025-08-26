@@ -1,12 +1,12 @@
-# requires 3.30 for import std; use latest policies from 4.0
-cmake_minimum_required(VERSION 3.30...4.0)
+# requires 3.30 for import std; use latest policies from 4.1
+cmake_minimum_required(VERSION 3.30...4.1)
 
 # see <https://github.com/Kitware/CMake/blob/[TAG]/Help/dev/experimental.rst#c-import-std-support/>
 set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "d0edc3af-4c50-42ea-a356-e2862fe7a444")
 
 project(vxn
 		VERSION 0.1
-		DESCRIPTION "Modern 3D rendering engine built on Vulkan"
+		DESCRIPTION "Modular game egnine"
 		LANGUAGES CXX)
 
 # only do these if this is the main project, not if included via add_subdirectory
