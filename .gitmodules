@@ -1,9 +1,0 @@
-[submodule "extern/imgui"]
-	path = extern/imgui
-	url = git@github.com:ocornut/imgui.git
-[submodule "extern/glTF-Sample-Assets"]
-	path = extern/glTF-Sample-Assets
-	url = git@github.com:KhronosGroup/glTF-Sample-Assets.git
-[submodule "extern/nfd"]
-	path = extern/nfd
-	url = git@github.com:mlabbe/nativefiledialog.git
