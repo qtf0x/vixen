@@ -1,4 +1,4 @@
-### VixEn 🦊
+### Vixen 🦊
 
 A physically-based, real-time 3D rendering engine built from scratch using
 Vulkan.
@@ -15,7 +15,7 @@ Vulkan.
 the user along the side and bottom, and a viewport window shows the rendered
 scene. In it, a sci-fi helmet with shiny metal and dull non-metal parts is
 displayed, reflecting ambient and direct light from its
-environment.](images/vixen.jpg "VixEn rendering engine")
+environment.](images/vixen.webp "Vixen rendering engine")
 
 Importantly, I __taught myself__ Vulkan, physically-based shading, and modern
 C++ using this project, and it's still very much under development 🚧.
