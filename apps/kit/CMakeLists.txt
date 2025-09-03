@@ -1,6 +1,14 @@
 set(KIT_EXE_NAME ${PROJECT_NAME}-kit)
 add_executable(${KIT_EXE_NAME} main.cpp)
 
+target_precompile_headers(${KIT_EXE_NAME}
+	PRIVATE
+		# add any headers that export macros you need here
+		<cassert> # for assert
+		<cstdlib> # for EXIT_SUCCESS
+		<cstdio>  # for stdout
+)
+
 target_compile_features(${KIT_EXE_NAME}
 	PRIVATE
 		cxx_std_23

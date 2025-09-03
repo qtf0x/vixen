@@ -6,12 +6,17 @@ target_sources(${PROJECT_NAME}
 			CXX_MODULES
 		FILES
 			# primary module interface units
-			vxn.mpp
-			math/math.mpp
+			vxn.cppm
+			core/core.cppm
+			math/math.cppm
+
+			# module partition interface units
+			core/Application.cppm
 )
 target_sources(${PROJECT_NAME}
 	PRIVATE
 		# module implemenation units
+		core/Logging.cpp
 		math/trig.cpp
 )
 
