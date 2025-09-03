@@ -1,3 +1,11 @@
+Valid-License-Identifier: AGPL-3.0-only
+SPDX-URL: https://spdx.org/licenses/AGPL-3.0-only.html
+Usage-Guide:
+  To use this license in source code, put the following SPDX tag/value pair
+  into a comment according to the placement guidelines in the licensing rules
+  documentation:
+    SPDX-License-Identifier: AGPL-3.0-only
+License-Text:
                     GNU AFFERO GENERAL PUBLIC LICENSE
                        Version 3, 19 November 2007
 
